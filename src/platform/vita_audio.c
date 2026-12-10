@@ -1,0 +1,509 @@
+#include "platform/vita_audio.h"
+#include "platform/vita_sys.h"
+
+#include <psp2/audioout.h>
+#include <psp2/kernel/threadmgr.h>
+#include <mpg123.h>
+
+#define STB_VORBIS_HEADER_ONLY
+#define STB_VORBIS_NO_PUSHDATA_API
+#include "stb_vorbis.c"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+#define AUDIO_SAMPLES 512
+#define AUDIO_RATE    48000
+#define SFX_VOICES    8
+#define SFX_QUEUE_SZ  16
+#define SFX_QUEUE_MSK (SFX_QUEUE_SZ - 1)
+
+typedef struct {
+    int16_t *pcm;
+    int frames;
+} SfxClip;
+
+static SfxClip s_sfx_click = { NULL, 0 };
+static SfxClip s_sfx_ps    = { NULL, 0 };
+static SfxClip s_sfx_dk_nav    = { NULL, 0 };
+static SfxClip s_sfx_dk_act    = { NULL, 0 };
+static SfxClip s_sfx_dk_tab    = { NULL, 0 };
+static SfxClip s_sfx_dk_mopen  = { NULL, 0 };
+static SfxClip s_sfx_dk_mclose = { NULL, 0 };
+static SfxClip s_sfx_dk_launch = { NULL, 0 };
+
+static volatile bool s_sfx_enabled = true;
+static volatile bool s_deck_mode = false;
+static volatile bool s_running = false;
+static SceUID s_audio_mutex = -1;
+static SceUID s_audio_thread = -1;
+static int s_audio_port = -1;
+
+typedef struct {
+    const SfxClip *clip;
+    int pos;
+    int fade_out;
+    int fade_total;
+    bool active;
+} ActiveSfx;
+
+typedef struct {
+    const SfxClip *clip;
+    bool force;
+} SfxCmd;
+
+static ActiveSfx s_active_sfx[SFX_VOICES];
+static int s_sfx_next = 0;
+static uint64_t s_last_click_ms = 0;
+
+static SfxCmd s_sfx_q[SFX_QUEUE_SZ];
+static volatile uint32_t s_sfx_q_r = 0;
+static volatile uint32_t s_sfx_q_w = 0;
+
+typedef enum {
+    BGM_NONE = 0,
+    BGM_OGG,
+    BGM_MP3
+} BgmKind;
+
+static BgmKind s_bgm_kind = BGM_NONE;
+static stb_vorbis *s_bgm_ogg = NULL;
+static mpg123_handle *s_bgm_mp3 = NULL;
+static int s_bgm_rate = 48000;
+static int s_bgm_channels = 2;
+
+static bool ends_with_ci(const char *s, const char *suf) {
+    size_t ls = strlen(s), lsf = strlen(suf);
+    if (ls < lsf) return false;
+    return strcasecmp(s + ls - lsf, suf) == 0;
+}
+
+static bool load_ogg_clip(const char *path, SfxClip *out) {
+    memset(out, 0, sizeof(*out));
+    int ch = 0, rate = 0;
+    short *raw = NULL;
+    int samples = stb_vorbis_decode_filename(path, &ch, &rate, &raw);
+    if (samples <= 0 || !raw) return false;
+
+    double ratio = (double)AUDIO_RATE / (double)(rate > 0 ? rate : AUDIO_RATE);
+    int out_frames = (int)((double)samples * ratio);
+    if (out_frames <= 0) { free(raw); return false; }
+
+    int16_t *pcm = (int16_t *)malloc((size_t)out_frames * 2 * sizeof(int16_t));
+    if (!pcm) { free(raw); return false; }
+
+    for (int i = 0; i < out_frames; i++) {
+        double src_pos = (double)i / ratio;
+        int i0 = (int)src_pos;
+        double frac = src_pos - (double)i0;
+        if (i0 >= samples) i0 = samples - 1;
+        int i1 = (i0 + 1 < samples) ? (i0 + 1) : i0;
+        if (ch == 1) {
+            double v = (double)raw[i0] * (1.0 - frac) + (double)raw[i1] * frac;
+            int16_t s = (int16_t)(v > 32767.0 ? 32767 : (v < -32768.0 ? -32768 : v));
+            pcm[i * 2 + 0] = s;
+            pcm[i * 2 + 1] = s;
+        } else {
+            double vl = (double)raw[i0 * ch + 0] * (1.0 - frac) + (double)raw[i1 * ch + 0] * frac;
+            double vr = (double)raw[i0 * ch + 1] * (1.0 - frac) + (double)raw[i1 * ch + 1] * frac;
+            pcm[i * 2 + 0] = (int16_t)(vl > 32767.0 ? 32767 : (vl < -32768.0 ? -32768 : vl));
+            pcm[i * 2 + 1] = (int16_t)(vr > 32767.0 ? 32767 : (vr < -32768.0 ? -32768 : vr));
+        }
+    }
+    free(raw);
+    out->pcm = pcm;
+    out->frames = out_frames;
+    return true;
+}
+
+static uint16_t rd_u16le(const uint8_t *p) {
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t rd_u32le(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static bool load_wav_clip(const char *path, SfxClip *out) {
+    memset(out, 0, sizeof(*out));
+    size_t sz = 0;
+    uint8_t *buf = (uint8_t *)sys_read_file_all(path, &sz);
+    if (!buf || sz < 44) { free(buf); return false; }
+    if (memcmp(buf, "RIFF", 4) != 0 || memcmp(buf + 8, "WAVE", 4) != 0) { free(buf); return false; }
+
+    int fmt = 0, ch = 0, rate = 0, bits = 0;
+    const uint8_t *data_ptr = NULL;
+    uint32_t data_sz = 0;
+
+    size_t pos = 12;
+    while (pos + 8 <= sz) {
+        uint32_t csz = rd_u32le(buf + pos + 4);
+        if (pos + 8 + csz > sz) break;
+        if (memcmp(buf + pos, "fmt ", 4) == 0 && csz >= 16) {
+            fmt  = (int)rd_u16le(buf + pos + 8);
+            ch   = (int)rd_u16le(buf + pos + 10);
+            rate = (int)rd_u32le(buf + pos + 12);
+            bits = (int)rd_u16le(buf + pos + 22);
+        } else if (memcmp(buf + pos, "data", 4) == 0) {
+            data_ptr = buf + pos + 8;
+            data_sz  = csz;
+        }
+        pos += 8 + csz + (csz & 1U);
+    }
+
+    if (fmt != 1 || bits != 16 || (ch != 1 && ch != 2) || rate <= 0 || !data_ptr || data_sz < 2) {
+        free(buf);
+        return false;
+    }
+
+    int samples = (int)(data_sz / (uint32_t)(ch * 2));
+    const int16_t *src = (const int16_t *)data_ptr;
+    double ratio = (double)AUDIO_RATE / (double)rate;
+    int out_frames = (int)((double)samples * ratio);
+    if (out_frames <= 0) { free(buf); return false; }
+
+    int16_t *pcm = (int16_t *)malloc((size_t)out_frames * 2 * sizeof(int16_t));
+    if (!pcm) { free(buf); return false; }
+
+    for (int i = 0; i < out_frames; i++) {
+        double sp = (double)i / ratio;
+        int i0 = (int)sp;
+        double frac = sp - (double)i0;
+        if (i0 >= samples) i0 = samples - 1;
+        int i1 = (i0 + 1 < samples) ? (i0 + 1) : i0;
+        if (ch == 1) {
+            double v = (double)src[i0] * (1.0 - frac) + (double)src[i1] * frac;
+            int16_t s = (int16_t)(v > 32767.0 ? 32767 : (v < -32768.0 ? -32768 : v));
+            pcm[i * 2 + 0] = s;
+            pcm[i * 2 + 1] = s;
+        } else {
+            double vl = (double)src[i0 * 2 + 0] * (1.0 - frac) + (double)src[i1 * 2 + 0] * frac;
+            double vr = (double)src[i0 * 2 + 1] * (1.0 - frac) + (double)src[i1 * 2 + 1] * frac;
+            pcm[i * 2 + 0] = (int16_t)(vl > 32767.0 ? 32767 : (vl < -32768.0 ? -32768 : vl));
+            pcm[i * 2 + 1] = (int16_t)(vr > 32767.0 ? 32767 : (vr < -32768.0 ? -32768 : vr));
+        }
+    }
+    free(buf);
+    out->pcm = pcm;
+    out->frames = out_frames;
+    return true;
+}
+
+static void stop_bgm_locked(void) {
+    if (s_bgm_ogg) {
+        stb_vorbis_close(s_bgm_ogg);
+        s_bgm_ogg = NULL;
+    }
+    if (s_bgm_mp3) {
+        mpg123_close(s_bgm_mp3);
+        mpg123_delete(s_bgm_mp3);
+        s_bgm_mp3 = NULL;
+    }
+    s_bgm_kind = BGM_NONE;
+}
+
+static inline int16_t soft_limit_s16(int32_t v) {
+
+    const int32_t knee = 24576;
+    const int32_t head = 8191;
+    if (v > knee) {
+        int32_t ex = v - knee;
+        return (int16_t)(knee + (int32_t)(((int64_t)ex * head) / (ex + head)));
+    }
+    if (v < -knee) {
+        int32_t ex = -v - knee;
+        return (int16_t)(-knee - (int32_t)(((int64_t)ex * head) / (ex + head)));
+    }
+    return (int16_t)v;
+}
+
+static void consume_sfx_queue(void) {
+    while (s_sfx_q_r != s_sfx_q_w) {
+        uint32_t r = s_sfx_q_r;
+        const SfxClip *clip = s_sfx_q[r & SFX_QUEUE_MSK].clip;
+        bool force = s_sfx_q[r & SFX_QUEUE_MSK].force;
+        __sync_synchronize();
+        s_sfx_q_r = r + 1;
+
+        if (!clip || !clip->pcm) continue;
+
+        int same_cnt = 0;
+        int oldest_same = -1;
+        int oldest_pos = -1;
+        for (int i = 0; i < SFX_VOICES; i++) {
+            if (s_active_sfx[i].active && s_active_sfx[i].clip == clip && s_active_sfx[i].fade_out == 0) {
+                same_cnt++;
+                if (s_active_sfx[i].pos > oldest_pos) {
+                    oldest_pos = s_active_sfx[i].pos;
+                    oldest_same = i;
+                }
+            }
+        }
+        if (same_cnt >= 3 && oldest_same >= 0) {
+            s_active_sfx[oldest_same].fade_out = 128;
+            s_active_sfx[oldest_same].fade_total = 128;
+        }
+
+        int slot = -1;
+        for (int i = 0; i < SFX_VOICES; i++) {
+            int idx = (s_sfx_next + i) % SFX_VOICES;
+            if (!s_active_sfx[idx].active) { slot = idx; break; }
+        }
+        if (slot < 0) {
+            if (!force) continue;
+
+            int best = 0, min_rem = 0x7FFFFFFF;
+            for (int i = 0; i < SFX_VOICES; i++) {
+                int rem = s_active_sfx[i].clip ? (s_active_sfx[i].clip->frames - s_active_sfx[i].pos) : 0;
+                if (rem < min_rem) { min_rem = rem; best = i; }
+            }
+            slot = best;
+        }
+        s_active_sfx[slot].clip = clip;
+        s_active_sfx[slot].pos = 0;
+        s_active_sfx[slot].fade_out = 0;
+        s_active_sfx[slot].fade_total = 0;
+        s_active_sfx[slot].active = true;
+        s_sfx_next = (slot + 1) % SFX_VOICES;
+    }
+}
+
+static int audio_thread_fn(SceSize args, void *argp) {
+    (void)args; (void)argp;
+    int32_t acc[AUDIO_SAMPLES * 2];
+    int16_t mix[AUDIO_SAMPLES * 2];
+    int16_t bgm_tmp[AUDIO_SAMPLES * 2];
+
+    while (s_running) {
+        memset(acc, 0, sizeof(acc));
+
+        sceKernelLockMutex(s_audio_mutex, 1, NULL);
+        if (s_bgm_kind == BGM_OGG && s_bgm_ogg) {
+            int got = stb_vorbis_get_samples_short_interleaved(s_bgm_ogg, 2, bgm_tmp, AUDIO_SAMPLES * 2);
+            if (got <= 0) {
+                stop_bgm_locked();
+            } else {
+                for (int i = 0; i < got * 2; i++) {
+                    acc[i] = ((int32_t)bgm_tmp[i] * 3) >> 2;
+                }
+            }
+        } else if (s_bgm_kind == BGM_MP3 && s_bgm_mp3) {
+            size_t done = 0;
+            int err = mpg123_read(s_bgm_mp3, (unsigned char *)bgm_tmp, sizeof(bgm_tmp), &done);
+            int frames = (int)(done / (2 * sizeof(int16_t)));
+            for (int i = 0; i < frames * 2; i++) {
+                acc[i] = ((int32_t)bgm_tmp[i] * 3) >> 2;
+            }
+            if (err == MPG123_DONE || (err != MPG123_OK && frames == 0)) {
+                stop_bgm_locked();
+            }
+        }
+        sceKernelUnlockMutex(s_audio_mutex, 1);
+
+        consume_sfx_queue();
+        for (int s = 0; s < SFX_VOICES; s++) {
+            ActiveSfx *v = &s_active_sfx[s];
+            if (!v->active || !v->clip) continue;
+            const SfxClip *c = v->clip;
+            int rem = c->frames - v->pos;
+            int n = rem < AUDIO_SAMPLES ? rem : AUDIO_SAMPLES;
+            if (v->fade_out > 0 && v->fade_total > 0) {
+                for (int f = 0; f < n; f++) {
+                    int gain = (v->fade_out > 0) ? ((v->fade_out * 256) / v->fade_total) : 0;
+                    int si = (v->pos + f) * 2;
+                    acc[f * 2 + 0] += ((int32_t)c->pcm[si + 0] * gain) >> 8;
+                    acc[f * 2 + 1] += ((int32_t)c->pcm[si + 1] * gain) >> 8;
+                    if (v->fade_out > 0) v->fade_out--;
+                    if (v->fade_out == 0) { v->active = false; break; }
+                }
+            } else {
+
+                for (int f = 0; f < n; f++) {
+                    int si = (v->pos + f) * 2;
+                    acc[f * 2 + 0] += ((int32_t)c->pcm[si + 0] * 7) >> 3;
+                    acc[f * 2 + 1] += ((int32_t)c->pcm[si + 1] * 7) >> 3;
+                }
+            }
+            v->pos += n;
+            if (v->pos >= c->frames) {
+                v->active = false;
+            }
+        }
+
+        for (int i = 0; i < AUDIO_SAMPLES * 2; i++) {
+            mix[i] = soft_limit_s16(acc[i]);
+        }
+
+        sceAudioOutOutput(s_audio_port, mix);
+    }
+    return 0;
+}
+
+void audio_init(void) {
+    if (s_running) return;
+    mpg123_init();
+
+    load_ogg_clip("app0:/DATA/click1.ogg", &s_sfx_click);
+    load_ogg_clip("app0:/DATA/click_ps.ogg", &s_sfx_ps);
+    load_wav_clip("app0:/DATA/deck_ui_navigation.wav", &s_sfx_dk_nav);
+    load_wav_clip("app0:/DATA/deck_ui_default_activation.wav", &s_sfx_dk_act);
+    load_wav_clip("app0:/DATA/deck_ui_tab_transition_01.wav", &s_sfx_dk_tab);
+    load_wav_clip("app0:/DATA/deck_ui_show_modal.wav", &s_sfx_dk_mopen);
+    load_wav_clip("app0:/DATA/deck_ui_hide_modal.wav", &s_sfx_dk_mclose);
+    load_wav_clip("app0:/DATA/deck_ui_launch_game.wav", &s_sfx_dk_launch);
+
+    s_audio_port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM, AUDIO_SAMPLES, AUDIO_RATE, SCE_AUDIO_OUT_MODE_STEREO);
+    if (s_audio_port < 0) {
+        s_audio_port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, AUDIO_SAMPLES, AUDIO_RATE, SCE_AUDIO_OUT_MODE_STEREO);
+    }
+    if (s_audio_port < 0) return;
+
+    int vols[2] = { SCE_AUDIO_VOLUME_0DB, SCE_AUDIO_VOLUME_0DB };
+    sceAudioOutSetVolume(s_audio_port, SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH, vols);
+
+    s_audio_mutex = sceKernelCreateMutex("mf_aud_mtx", 0, 0, NULL);
+    s_running = true;
+
+    s_audio_thread = sceKernelCreateThread("mf_audio", audio_thread_fn, 0x40, 0x10000, 0, 0, NULL);
+    if (s_audio_thread >= 0) {
+        sceKernelStartThread(s_audio_thread, 0, NULL);
+    }
+}
+
+void audio_shutdown(void) {
+    if (!s_running) return;
+    s_running = false;
+    if (s_audio_thread >= 0) {
+        sceKernelWaitThreadEnd(s_audio_thread, NULL, NULL);
+        sceKernelDeleteThread(s_audio_thread);
+        s_audio_thread = -1;
+    }
+    sceKernelLockMutex(s_audio_mutex, 1, NULL);
+    stop_bgm_locked();
+    sceKernelUnlockMutex(s_audio_mutex, 1);
+
+    if (s_audio_port >= 0) {
+        sceAudioOutReleasePort(s_audio_port);
+        s_audio_port = -1;
+    }
+    if (s_audio_mutex >= 0) {
+        sceKernelDeleteMutex(s_audio_mutex);
+        s_audio_mutex = -1;
+    }
+    free(s_sfx_click.pcm); s_sfx_click.pcm = NULL;
+    free(s_sfx_ps.pcm);    s_sfx_ps.pcm = NULL;
+    free(s_sfx_dk_nav.pcm);    s_sfx_dk_nav.pcm = NULL;
+    free(s_sfx_dk_act.pcm);    s_sfx_dk_act.pcm = NULL;
+    free(s_sfx_dk_tab.pcm);    s_sfx_dk_tab.pcm = NULL;
+    free(s_sfx_dk_mopen.pcm);  s_sfx_dk_mopen.pcm = NULL;
+    free(s_sfx_dk_mclose.pcm); s_sfx_dk_mclose.pcm = NULL;
+    free(s_sfx_dk_launch.pcm); s_sfx_dk_launch.pcm = NULL;
+    mpg123_exit();
+}
+
+void audio_set_sfx_enabled(bool enabled) {
+    s_sfx_enabled = enabled;
+}
+
+void audio_set_deck_mode(bool enabled) {
+    s_deck_mode = enabled;
+}
+
+static void trigger_sfx(const SfxClip *clip, bool force) {
+    if (!s_sfx_enabled || !s_running || !clip || !clip->pcm) return;
+    uint32_t w = s_sfx_q_w;
+    if ((w - s_sfx_q_r) >= SFX_QUEUE_SZ) return;
+    s_sfx_q[w & SFX_QUEUE_MSK].clip = clip;
+    s_sfx_q[w & SFX_QUEUE_MSK].force = force;
+    __sync_synchronize();
+    s_sfx_q_w = w + 1;
+}
+
+void audio_play_click(void) {
+
+    uint64_t now = sys_get_time_ms();
+    if (now >= s_last_click_ms && (now - s_last_click_ms) < 45ULL) return;
+    s_last_click_ms = now;
+    const SfxClip *c = s_sfx_ps.pcm ? &s_sfx_ps : &s_sfx_click;
+    trigger_sfx(c, false);
+}
+
+void audio_play_ps_click(void) {
+
+    s_last_click_ms = sys_get_time_ms();
+    const SfxClip *c = s_sfx_ps.pcm ? &s_sfx_ps : &s_sfx_click;
+    trigger_sfx(c, true);
+}
+
+void audio_play_land_click(void) {
+
+    const SfxClip *c = s_sfx_click.pcm ? &s_sfx_click : &s_sfx_ps;
+    trigger_sfx(c, true);
+}
+
+void audio_play_deck_tab(void) {
+    audio_play_click();
+}
+
+void audio_play_deck_modal(bool open) {
+    (void)open;
+    audio_play_click();
+}
+
+void audio_play_deck_launch(void) {
+    audio_play_ps_click();
+}
+
+void audio_play_bgm(const char *path) {
+    if (!s_running || !path || !path[0]) return;
+    sceKernelLockMutex(s_audio_mutex, 1, NULL);
+    stop_bgm_locked();
+
+    if (ends_with_ci(path, ".ogg")) {
+        int err = 0;
+        s_bgm_ogg = stb_vorbis_open_filename(path, &err, NULL);
+        if (s_bgm_ogg) {
+            stb_vorbis_info info = stb_vorbis_get_info(s_bgm_ogg);
+            s_bgm_rate = (int)info.sample_rate;
+            s_bgm_channels = info.channels;
+            s_bgm_kind = BGM_OGG;
+        }
+    } else if (ends_with_ci(path, ".mp3")) {
+        int err = 0;
+        s_bgm_mp3 = mpg123_new(NULL, &err);
+        if (s_bgm_mp3) {
+            mpg123_param(s_bgm_mp3, MPG123_FORCE_RATE, AUDIO_RATE, 0);
+            mpg123_param(s_bgm_mp3, MPG123_FLAGS, MPG123_FORCE_STEREO, 0);
+            if (mpg123_open(s_bgm_mp3, path) == MPG123_OK) {
+                long rate = 0;
+                int ch = 0, enc = 0;
+                mpg123_getformat(s_bgm_mp3, &rate, &ch, &enc);
+                s_bgm_rate = (int)rate;
+                s_bgm_channels = ch;
+                s_bgm_kind = BGM_MP3;
+            } else {
+                mpg123_delete(s_bgm_mp3);
+                s_bgm_mp3 = NULL;
+            }
+        }
+    }
+
+    sceKernelUnlockMutex(s_audio_mutex, 1);
+}
+
+void audio_stop_bgm(void) {
+    if (!s_running) return;
+    sceKernelLockMutex(s_audio_mutex, 1, NULL);
+    stop_bgm_locked();
+    sceKernelUnlockMutex(s_audio_mutex, 1);
+}
+
+bool audio_is_bgm_playing(void) {
+    if (!s_running) return false;
+    sceKernelLockMutex(s_audio_mutex, 1, NULL);
+    bool playing = (s_bgm_kind != BGM_NONE);
+    sceKernelUnlockMutex(s_audio_mutex, 1);
+    return playing;
+}

@@ -1,0 +1,43 @@
+#ifndef MODERNFLOW_CORE_PLUGINS_H
+#define MODERNFLOW_CORE_PLUGINS_H
+
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    MF_PLUGIN_RETURN = 0,
+    MF_PLUGIN_TRACKPLUG = 1,
+    MF_PLUGIN_AUTOBOOT = 2
+} MfPluginId;
+
+bool plugin_is_enabled(MfPluginId id);
+bool plugin_is_managed(MfPluginId id);
+bool plugin_legacy_return_present(void);
+bool plugin_install(MfPluginId id, char *err_buf, int err_max);
+bool plugin_remove(MfPluginId id, char *err_buf, int err_max);
+
+void plugin_mark_launch_req(void);
+void plugin_clear_stale_launch_req(void);
+
+bool plugin_get_playtime(const char *title_id, char *out, int out_max);
+
+bool rtl_config_get(const char *key, char *out, int out_max);
+bool rtl_config_set(const char *key, const char *value);
+int  rtl_get_int(const char *key, int def);
+bool rtl_launchers_has_self(void);
+bool rtl_launchers_has_others(void);
+bool rtl_launchers_set_self(bool enable);
+bool rtl_write_defaults(void);
+
+bool autoboot_get_target(char *out, int max_len);
+bool autoboot_is_set_to_self(void);
+bool autoboot_set_self(bool enable);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

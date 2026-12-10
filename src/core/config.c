@@ -1,0 +1,1466 @@
+#include "core/config.h"
+#include "core/systems.h"
+#include "core/lang.h"
+#include "platform/vita_sys.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+AppState g_app;
+
+const uint8_t COLOR_WHEEL_RGB[MF_COLOR_WHEEL_COUNT][3] = {
+    {220,  30,  30},
+    {255,  10,  50},
+    {235,  80,  30},
+    {245, 130,  20},
+    {250, 175,  20},
+    {250, 225,  30},
+    {150, 205,  45},
+    { 40, 160,  65},
+    { 16, 124,  16},
+    { 15, 155, 145},
+    {  0, 180, 255},
+    { 25, 100, 220},
+    {  2,  72, 158},
+    { 85,  65, 205},
+    {145,  50, 190},
+    {195,  35, 125},
+    {  0,   0,   0},
+    {128, 128, 128},
+    {255, 255, 255},
+};
+
+const char *COLOR_WHEEL_NAMES[MF_COLOR_WHEEL_COUNT] = {
+    "Red", "Neon Red", "Red-Orange", "Orange", "Yellow-Orange", "Yellow", "Yellow-Green",
+    "Green", "Xbox Green", "Blue-Green", "Neon Blue", "Blue", "PlayStation Blue", "Blue-Violet",
+    "Violet", "Red-Violet", "Black", "Grey", "White"
+};
+
+void gamelist_init(GameList *gl) {
+    gl->items = NULL;
+    gl->count = 0;
+    gl->capacity = 0;
+}
+
+void gamelist_free(GameList *gl) {
+    free(gl->items);
+    gl->items = NULL;
+    gl->count = 0;
+    gl->capacity = 0;
+}
+
+void gamelist_clear(GameList *gl) {
+    gl->count = 0;
+}
+
+GameEntry *gamelist_add(GameList *gl, const GameEntry *entry) {
+    if (gl->count >= gl->capacity) {
+        int nc = gl->capacity == 0 ? 16 : gl->capacity * 2;
+        GameEntry *tmp = (GameEntry *)realloc(gl->items, (size_t)nc * sizeof(GameEntry));
+        if (!tmp) return NULL;
+        gl->items = tmp;
+        gl->capacity = nc;
+    }
+    gl->items[gl->count] = *entry;
+    return &gl->items[gl->count++];
+}
+
+void gamelist_remove_at(GameList *gl, int idx) {
+    if (idx < 0 || idx >= gl->count) return;
+    if (idx < gl->count - 1) {
+        memmove(&gl->items[idx], &gl->items[idx + 1], (size_t)(gl->count - 1 - idx) * sizeof(GameEntry));
+    }
+    gl->count--;
+}
+
+typedef struct { char key[280]; int val; } IntMapItem;
+static IntMapItem *s_compat_map = NULL; static int s_compat_n = 0; static int s_compat_cap = 0;
+static char (*s_hidden_cats)[64] = NULL; static int s_hcat_n = 0; static int s_hcat_cap = 0;
+static char (*s_hidden_cols)[128] = NULL; static int s_hcol_n = 0; static int s_hcol_cap = 0;
+static char (*s_fav_names)[256] = NULL; static int s_fav_n = 0; static int s_fav_cap = 0;
+static IntMapItem *s_ov_map = NULL; static int s_ov_n = 0; static int s_ov_cap = 0;
+typedef struct { char key[256]; int cover; int bg; int logo; int enlarged; int square; } ArtSrcItem;
+static ArtSrcItem *s_art_src = NULL; static int s_art_src_n = 0; static int s_art_src_cap = 0;
+
+void config_theme_defaults(AppConfig *cfg) {
+    cfg->themeColor = 17;
+    cfg->deckThemeColor = 14;
+    cfg->xishThemeColor = 8;
+    cfg->nswThemeColor = 1;
+
+    cfg->ps5PanelColor = 0;
+    cfg->deckPanelColor = 0;
+    cfg->xishPanelColor = 0;
+    cfg->nswPanelColor = 11;
+
+    cfg->ps5HighlightColor = 19;
+    cfg->deckHighlightColor = 19;
+    cfg->xishHighlightColor = 9;
+    cfg->nswHighlightColor = 19;
+
+    cfg->ps5ViewStyle = 1;
+    for (int v = 0; v < MF_VIEW_COUNT; v++) {
+        cfg->viewBgMode[v] = 0;
+        cfg->viewWall[v] = 1;
+    }
+    cfg->viewCoverShape[0] = 2; cfg->viewCoverShape[1] = 1; cfg->viewCoverShape[2] = 2; cfg->viewCoverShape[3] = 2; cfg->viewCoverShape[4] = 2;
+    cfg->viewCoverEdge[0] = 2;  cfg->viewCoverEdge[1] = 1;  cfg->viewCoverEdge[2] = 1;  cfg->viewCoverEdge[3] = 1;  cfg->viewCoverEdge[4] = 0;
+    cfg->ps5CarouselLayout = 0;
+    cfg->ps5SmoothBounce   = 0;
+    cfg->ps5DynamicTheme   = 0;
+    cfg->deckLayoutMode    = 1;
+    cfg->deckUiSounds      = 1;
+    cfg->setBackground = cfg->viewWall[cfg->ps5ViewStyle];
+}
+
+void config_reset_theme(void) {
+    config_theme_defaults(&g_app.cfg);
+    config_save();
+}
+
+static void config_init_defaults(AppConfig *cfg) {
+    memset(cfg, 0, sizeof(*cfg));
+    cfg->setReflections = 1;
+    cfg->setSounds = 1;
+    cfg->setMusic = 1;
+    cfg->setBackground = 1;
+    cfg->setLanguage = 0;
+    cfg->showView = 7;
+    cfg->showHomebrews = 1;
+    cfg->startupScan = 0;
+    cfg->startCategory = 1;
+    cfg->showRecentlyPlayed = 1;
+    cfg->showAll = 1;
+    cfg->Adrenaline_roms = 5;
+    cfg->Game_Backgrounds = 1;
+    cfg->setMusicShuffle = 1;
+    cfg->setSwap_X_O_buttons = 0;
+    cfg->setAdrPSButton = 0;
+    cfg->showHidden = 0;
+    cfg->showCollections = 1;
+    cfg->filterGames = 0;
+    cfg->showMissingCovers = 1;
+    cfg->smoothScrolling = 1;
+    cfg->set2DViews = 1;
+    cfg->setChangeViews = 0;
+    cfg->setTime = 0;
+    cfg->setCRCScan = 1;
+    cfg->showSysApps = 1;
+    cfg->setPSPExtractBG = 0;
+    cfg->setShowCores = 0;
+    cfg->setScanCartridges = 0;
+    snprintf(cfg->startCategory_collection, sizeof(cfg->startCategory_collection), "not_set");
+    snprintf(cfg->username, sizeof(cfg->username), "Player");
+    config_theme_defaults(cfg);
+}
+
+void config_init(void) {
+
+    bool first_setup = !sys_does_file_exist(MF_DATA_DIR "/config.dat") ||
+                       !sys_does_dir_exist(MF_BACKGROUNDS_DIR "/Nintendo - Nintendo 3DS");
+    if (first_setup) {
+        sys_create_dir_recursive(MF_DATA_DIR);
+        sys_create_dir_recursive(MF_CACHE_DIR);
+        sys_create_dir_recursive(MF_COVERS_DIR);
+        sys_create_dir_recursive(MF_BACKGROUNDS_DIR);
+        sys_create_dir_recursive(MF_ICONS_DIR);
+        sys_create_dir_recursive(MF_WALLPAPER_DIR);
+        {
+            static const char *builtin_walls[5] = {
+                "Aurora.png", "Blur 1.jpg", "Blur 2.jpg", "Blur 3.jpg", "Grey.png"
+            };
+            for (int i = 0; i < 5; i++) {
+                char src[256], dst[256];
+                snprintf(src, sizeof(src), "app0:/DATA/%s", builtin_walls[i]);
+                snprintf(dst, sizeof(dst), "%s/%s", MF_WALLPAPER_DIR, builtin_walls[i]);
+                if (!sys_does_file_exist(dst) && sys_does_file_exist(src)) {
+                    sys_copy_file(src, dst);
+                }
+            }
+        }
+        sys_create_dir_recursive(MF_MUSIC_DIR);
+        sys_create_dir_recursive(MF_ROMS_DIR);
+        sys_create_dir_recursive(MF_TITLES_DIR);
+        sys_create_dir_recursive(MF_COLLECTIONS_DIR);
+        sys_create_dir_recursive(MF_DATABASES_DIR);
+
+        for (int i = 0; i < sys_def_count(); i++) {
+            const SystemDef *sd = sys_def_at(i);
+            if (sd->default_rom_dir && strncmp(sd->default_rom_dir, MF_ROMS_DIR, strlen(MF_ROMS_DIR)) == 0) {
+                sys_create_dir_recursive(sd->default_rom_dir);
+            }
+            if (sd->cover_folder) {
+                char p[512];
+                snprintf(p, sizeof(p), "%s/%s", MF_COVERS_DIR, sd->cover_folder);
+                sys_create_dir_recursive(p);
+                snprintf(p, sizeof(p), "%s/%s", MF_BACKGROUNDS_DIR, sd->cover_folder);
+                sys_create_dir_recursive(p);
+            }
+        }
+
+        if (!sys_does_file_exist(MF_DATA_DIR "/overrides.dat")) sys_write_file_all(MF_DATA_DIR "/overrides.dat", " ", 1);
+        if (!sys_does_file_exist(MF_DATA_DIR "/favorites.dat")) sys_write_file_all(MF_DATA_DIR "/favorites.dat", " ", 1);
+    }
+
+    config_init_defaults(&g_app.cfg);
+    config_load();
+    config_load_username();
+    config_load_default_apps();
+    config_load_compat();
+    config_load_hidden_categories();
+    config_load_hidden_collections();
+    config_load_favorites();
+    config_load_overrides();
+    config_load_new_games();
+    config_load_art_sources();
+    config_scan_wallpapers();
+}
+
+static bool parse_named_int(const char *str, const char *key, int *out) {
+    size_t klen = strlen(key);
+    const char *p = str;
+    while ((p = strstr(p, key)) != NULL) {
+        if ((p == str || p[-1] == '\n' || p[-1] == '\r') && p[klen] == '=') {
+            *out = atoi(p + klen + 1);
+            return true;
+        }
+        p += klen;
+    }
+    return false;
+}
+
+void config_load(void) {
+    size_t sz = 0;
+    char *str = (char *)sys_read_file_all(MF_DATA_DIR "/config.dat", &sz);
+    if (!str) {
+        g_app.cfg.setLanguage = lang_default_from_vita_system(sys_get_language());
+        if (!lang_is_available(g_app.cfg.setLanguage)) g_app.cfg.setLanguage = 0;
+        config_save();
+        return;
+    }
+
+    int vec[64];
+    int vcount = 0;
+    const char *p = str;
+    while (*p && vcount < 64) {
+        if (*p == '-' && isdigit((unsigned char)p[1])) {
+            vec[vcount++] = (int)strtol(p, (char **)&p, 10);
+        } else if (isdigit((unsigned char)*p)) {
+            vec[vcount++] = (int)strtol(p, (char **)&p, 10);
+        } else {
+            p++;
+        }
+    }
+
+    AppConfig *c = &g_app.cfg;
+    if (vcount >= 1)  c->setReflections = vec[0];
+    if (vcount >= 2)  c->setSounds = vec[1];
+    if (vcount >= 3)  c->themeColor = vec[2];
+    if (vcount >= 4)  c->setBackground = vec[3];
+    if (vcount >= 5)  c->setLanguage = vec[4];
+    if (!lang_is_available(c->setLanguage)) c->setLanguage = 0;
+    if (vcount >= 6)  c->showView = vec[5];
+    if (vcount >= 7)  c->showHomebrews = vec[6];
+    if (vcount >= 8)  c->startupScan = vec[7];
+    if (vcount >= 9)  c->startCategory = vec[8];
+    if (vcount >= 10) c->showRecentlyPlayed = vec[9];
+    if (vcount >= 11) c->showAll = vec[10];
+    if (vcount >= 12) c->Adrenaline_roms = vec[11];
+    if (vcount >= 13) c->Game_Backgrounds = vec[12];
+    if (vcount >= 14) c->setMusic = vec[13];
+    if (vcount >= 15) c->setMusicShuffle = vec[14];
+
+    if (vcount >= 17) c->setAdrPSButton = vec[16];
+    if (vcount >= 18) c->showHidden = vec[17];
+    if (vcount >= 19) c->showCollections = vec[18];
+    if (vcount >= 20) c->filterGames = vec[19];
+    if (vcount >= 21) c->showMissingCovers = vec[20];
+    if (vcount >= 22) c->smoothScrolling = vec[21];
+    if (vcount >= 23) c->set2DViews = vec[22];
+    if (vcount >= 24) c->setChangeViews = vec[23];
+    if (vcount >= 25) c->setTime = vec[24];
+    if (vcount >= 26) c->setCRCScan = vec[25];
+    if (vcount >= 27) c->showSysApps = vec[26];
+    if (vcount >= 28) c->setPSPExtractBG = vec[27];
+    if (vcount >= 29) c->setShowCores = vec[28];
+    if (vcount >= 30) c->setScanCartridges = vec[29];
+    c->setScanCartridges = 0;
+    if (vcount >= 31 && vec[30] >= 0 && vec[30] <= MF_COLOR_WHEEL_COUNT) c->ps5PanelColor = vec[30];
+
+    int tmp = 0;
+    if (parse_named_int(str, "Swap_X_O_buttons", &tmp)) c->setSwap_X_O_buttons = tmp;
+    if (parse_named_int(str, "View_style", &tmp) && tmp >= 0 && tmp <= 4) c->ps5ViewStyle = (tmp == 4) ? 1 : tmp;
+    if (parse_named_int(str, "DECKish_Color", &tmp) && tmp >= 0 && tmp < MF_COLOR_WHEEL_COUNT) c->deckThemeColor = tmp;
+    if (parse_named_int(str, "Xish_Color", &tmp) && tmp >= 0 && tmp < MF_COLOR_WHEEL_COUNT) c->xishThemeColor = tmp;
+    if (parse_named_int(str, "NSWish_Color", &tmp) && tmp >= 0 && tmp < MF_COLOR_WHEEL_COUNT) c->nswThemeColor = tmp;
+    if (parse_named_int(str, "DECKish_Panel_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->deckPanelColor = tmp;
+    if (parse_named_int(str, "Xish_Panel_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->xishPanelColor = tmp;
+    if (parse_named_int(str, "NSWish_Panel_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->nswPanelColor = tmp;
+    if (parse_named_int(str, "Highlight_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->ps5HighlightColor = tmp;
+    if (parse_named_int(str, "DECKish_Highlight_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->deckHighlightColor = tmp;
+    if (parse_named_int(str, "Xish_Highlight_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->xishHighlightColor = tmp;
+    if (parse_named_int(str, "NSWish_Highlight_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->nswHighlightColor = tmp;
+
+    static const char *bgKeys[5]   = { "PSish_BG_Source", "DECKish_BG_Source", "Xish_BG_Source", "NSWish_BG_Source", "Cartridge_BG_Source" };
+    static const char *wallKeys[5] = { "PSish_Wallpaper", "DECKish_Wallpaper", "Xish_Wallpaper", "NSWish_Wallpaper", "Cartridge_Wallpaper" };
+    static const char *shpKeys[5]  = { "PSish_Cover_Shape", "DECKish_Cover_Shape", "Xish_Cover_Shape", "NSWish_Cover_Shape", "Cartridge_Cover_Shape" };
+    static const char *edgKeys[5]  = { "PSish_Cover_Edge", "DECKish_Cover_Edge", "Xish_Cover_Edge", "NSWish_Cover_Edge", "Cartridge_Cover_Edge" };
+
+    for (int v = 0; v < 5; v++) {
+        if (parse_named_int(str, bgKeys[v], &tmp) && (tmp == 0 || tmp == 1)) c->viewBgMode[v] = tmp;
+        if (parse_named_int(str, wallKeys[v], &tmp)) c->viewWall[v] = tmp; else c->viewWall[v] = c->setBackground;
+        if (parse_named_int(str, shpKeys[v], &tmp) && tmp >= 0 && tmp <= 2) c->viewCoverShape[v] = tmp;
+        if (parse_named_int(str, edgKeys[v], &tmp) && tmp >= 0 && tmp <= 2) c->viewCoverEdge[v] = tmp;
+    }
+
+    if (parse_named_int(str, "PSish_Carousel_Layout", &tmp) && (tmp == 0 || tmp == 1)) c->ps5CarouselLayout = tmp;
+    if (parse_named_int(str, "PSish_Smooth_Bounce", &tmp) && (tmp == 0 || tmp == 1)) c->ps5SmoothBounce = tmp;
+    if (parse_named_int(str, "PSish_Dynamic_Theme", &tmp) && tmp >= 0 && tmp <= 3) c->ps5DynamicTheme = tmp;
+    if (parse_named_int(str, "DECKish_Layout_Mode", &tmp) && (tmp == 0 || tmp == 1)) c->deckLayoutMode = tmp;
+    if (parse_named_int(str, "DECKish_UI_Sounds", &tmp) && (tmp == 0 || tmp == 1)) c->deckUiSounds = tmp;
+
+    const char *sc = strstr(str, "Startup_Collection=");
+    if (sc) {
+        sc += strlen("Startup_Collection=");
+        size_t i = 0;
+        while (sc[i] && sc[i] != '\n' && sc[i] != '\r' && sc[i] != ' ' && i < sizeof(c->startCategory_collection) - 1) {
+            c->startCategory_collection[i] = sc[i];
+            i++;
+        }
+        c->startCategory_collection[i] = '\0';
+    }
+
+    c->setBackground = c->viewWall[c->ps5ViewStyle];
+    if (c->themeColor < 0 || c->themeColor >= MF_COLOR_WHEEL_COUNT) c->themeColor = 17;
+    free(str);
+}
+
+void config_save(void) {
+    AppConfig *c = &g_app.cfg;
+    FILE *fp = fopen(MF_DATA_DIR "/config.dat", "w");
+    if (!fp) return;
+    fprintf(fp,
+        "Reflections=%d \n"
+        "Sounds=%d \n"
+        "Color=%d \n"
+        "Background=%d \n"
+        "Language=%d \n"
+        "View=%d \n"
+        "Homebrews=%d \n"
+        "Scan=%d \n"
+        "Category=%d \n"
+        "Recent=%d \n"
+        "All=%d \n"
+        "Adrenaline_rom_location=%d \n"
+        "Game_Backgrounds=%d \n"
+        "Music=%d \n"
+        "Music_Shuffle=%d \n"
+        "Swap_X_O_buttons=%d \n"
+        "Adrenaline_PS_Button=%d \n"
+        "Show_hidden_games=%d \n"
+        "Show_collections=%d \n"
+        "Filter_Games=%d \n"
+        "Show_missing_covers=%d \n"
+        "Smooth_scrolling=%d \n"
+        "Two_D_views=%d \n"
+        "Change_views=%d \n"
+        "Time=%d \n"
+        "CRC=%d \n"
+        "Show_System_Apps=%d \n"
+        "Extract_PSP_backgrounds=%d \n"
+        "Show_cores=%d \n"
+        "Scan_cartridges=%d \n"
+        "Panel_color=%d \n"
+        "View_style=%d \n"
+        "DECKish_Color=%d \n"
+        "Xish_Color=%d \n"
+        "DECKish_Panel_Color=%d \n"
+        "Xish_Panel_Color=%d \n"
+        "Highlight_Color=%d \n"
+        "DECKish_Highlight_Color=%d \n"
+        "Xish_Highlight_Color=%d \n"
+        "PSish_BG_Source=%d \n"
+        "DECKish_BG_Source=%d \n"
+        "Xish_BG_Source=%d \n"
+        "PSish_Wallpaper=%d \n"
+        "DECKish_Wallpaper=%d \n"
+        "Xish_Wallpaper=%d \n"
+        "NSWish_Color=%d \n"
+        "NSWish_Panel_Color=%d \n"
+        "NSWish_Highlight_Color=%d \n"
+        "NSWish_BG_Source=%d \n"
+        "NSWish_Wallpaper=%d \n"
+        "Cartridge_BG_Source=%d \n"
+        "Cartridge_Wallpaper=%d \n"
+        "PSish_Cover_Shape=%d \n"
+        "DECKish_Cover_Shape=%d \n"
+        "Xish_Cover_Shape=%d \n"
+        "NSWish_Cover_Shape=%d \n"
+        "Cartridge_Cover_Shape=%d \n"
+        "PSish_Cover_Edge=%d \n"
+        "DECKish_Cover_Edge=%d \n"
+        "Xish_Cover_Edge=%d \n"
+        "NSWish_Cover_Edge=%d \n"
+        "Cartridge_Cover_Edge=%d \n"
+        "PSish_Carousel_Layout=%d \n"
+        "PSish_Smooth_Bounce=%d \n"
+        "PSish_Dynamic_Theme=%d \n"
+        "DECKish_Layout_Mode=%d \n"
+        "DECKish_UI_Sounds=%d \n"
+        "Color_Palette=3 \n"
+        "Startup_Collection=%s",
+        c->setReflections, c->setSounds, c->themeColor, c->setBackground, c->setLanguage,
+        c->showView, c->showHomebrews, c->startupScan, c->startCategory, c->showRecentlyPlayed,
+        c->showAll, c->Adrenaline_roms, c->Game_Backgrounds, c->setMusic, c->setMusicShuffle,
+        c->setSwap_X_O_buttons, c->setAdrPSButton, c->showHidden, c->showCollections,
+        c->filterGames, c->showMissingCovers, c->smoothScrolling, c->set2DViews,
+        c->setChangeViews, c->setTime, c->setCRCScan, c->showSysApps, c->setPSPExtractBG,
+        c->setShowCores, c->setScanCartridges, c->ps5PanelColor, c->ps5ViewStyle,
+        c->deckThemeColor, c->xishThemeColor, c->deckPanelColor, c->xishPanelColor,
+        c->ps5HighlightColor, c->deckHighlightColor, c->xishHighlightColor,
+        c->viewBgMode[0], c->viewBgMode[1], c->viewBgMode[2],
+        c->viewWall[0], c->viewWall[1], c->viewWall[2],
+        c->nswThemeColor, c->nswPanelColor, c->nswHighlightColor,
+        c->viewBgMode[3], c->viewWall[3], c->viewBgMode[4], c->viewWall[4],
+        c->viewCoverShape[0], c->viewCoverShape[1], c->viewCoverShape[2], c->viewCoverShape[3], c->viewCoverShape[4],
+        c->viewCoverEdge[0], c->viewCoverEdge[1], c->viewCoverEdge[2], c->viewCoverEdge[3], c->viewCoverEdge[4],
+        c->ps5CarouselLayout, c->ps5SmoothBounce, c->ps5DynamicTheme,
+        c->deckLayoutMode, c->deckUiSounds,
+        c->startCategory_collection);
+    fclose(fp);
+}
+
+int config_active_view_theme_color(void) {
+    switch (g_app.cfg.ps5ViewStyle) {
+        case VIEW_DECKISH:   return g_app.cfg.deckThemeColor;
+        case VIEW_XISH:      return g_app.cfg.xishThemeColor;
+        case VIEW_NSWISH:
+        case VIEW_CARTRIDGE: return g_app.cfg.nswThemeColor;
+        default:             return g_app.cfg.themeColor;
+    }
+}
+
+int config_active_view_panel_color(void) {
+    switch (g_app.cfg.ps5ViewStyle) {
+        case VIEW_DECKISH:   return g_app.cfg.deckPanelColor;
+        case VIEW_XISH:      return g_app.cfg.xishPanelColor;
+        case VIEW_NSWISH:
+        case VIEW_CARTRIDGE: return g_app.cfg.nswPanelColor;
+        default:             return g_app.cfg.ps5PanelColor;
+    }
+}
+
+int config_active_view_highlight_color(void) {
+    switch (g_app.cfg.ps5ViewStyle) {
+        case VIEW_DECKISH:   return g_app.cfg.deckHighlightColor;
+        case VIEW_XISH:      return g_app.cfg.xishHighlightColor;
+        case VIEW_NSWISH:
+        case VIEW_CARTRIDGE: return g_app.cfg.nswHighlightColor;
+        default:             return g_app.cfg.ps5HighlightColor;
+    }
+}
+
+void config_set_active_view_panel_color(int val) {
+    switch (g_app.cfg.ps5ViewStyle) {
+        case VIEW_DECKISH:   g_app.cfg.deckPanelColor = val; break;
+        case VIEW_XISH:      g_app.cfg.xishPanelColor = val; break;
+        case VIEW_NSWISH:
+        case VIEW_CARTRIDGE: g_app.cfg.nswPanelColor = val; break;
+        default:             g_app.cfg.ps5PanelColor = val; break;
+    }
+}
+
+void config_set_active_view_highlight_color(int val) {
+    switch (g_app.cfg.ps5ViewStyle) {
+        case VIEW_DECKISH:   g_app.cfg.deckHighlightColor = val; break;
+        case VIEW_XISH:      g_app.cfg.xishHighlightColor = val; break;
+        case VIEW_NSWISH:
+        case VIEW_CARTRIDGE: g_app.cfg.nswHighlightColor = val; break;
+        default:             g_app.cfg.ps5HighlightColor = val; break;
+    }
+}
+
+void config_advance_active_view_theme_color(void) {
+    switch (g_app.cfg.ps5ViewStyle) {
+        case VIEW_DECKISH:   g_app.cfg.deckThemeColor = (g_app.cfg.deckThemeColor + 1) % MF_COLOR_WHEEL_COUNT; break;
+        case VIEW_XISH:      g_app.cfg.xishThemeColor = (g_app.cfg.xishThemeColor + 1) % MF_COLOR_WHEEL_COUNT; break;
+        case VIEW_NSWISH:
+        case VIEW_CARTRIDGE: g_app.cfg.nswThemeColor  = (g_app.cfg.nswThemeColor  + 1) % MF_COLOR_WHEEL_COUNT; break;
+        default:             g_app.cfg.themeColor     = (g_app.cfg.themeColor     + 1) % MF_COLOR_WHEEL_COUNT; break;
+    }
+}
+
+unsigned int config_color_wheel_rgba(int idx, uint8_t alpha) {
+    if (idx < 0 || idx >= MF_COLOR_WHEEL_COUNT) idx = 11;
+    return (unsigned int)COLOR_WHEEL_RGB[idx][0] |
+           ((unsigned int)COLOR_WHEEL_RGB[idx][1] << 8) |
+           ((unsigned int)COLOR_WHEEL_RGB[idx][2] << 16) |
+           ((unsigned int)alpha << 24);
+}
+
+void config_load_username(void) {
+    size_t sz = 0;
+    char *s = (char *)sys_read_file_all(MF_DATA_DIR "/username.dat", &sz);
+    if (!s) return;
+    char clean[32];
+    size_t j = 0;
+    for (size_t i = 0; s[i] && j < 16; i++) {
+        unsigned char ch = (unsigned char)s[i];
+        if (ch >= 0x20) clean[j++] = (char)ch;
+    }
+    clean[j] = '\0';
+    while (j > 0 && clean[j - 1] == ' ') clean[--j] = '\0';
+    if (clean[0]) snprintf(g_app.cfg.username, sizeof(g_app.cfg.username), "%s", clean);
+    free(s);
+}
+
+void config_save_username(void) {
+    sys_write_file_all(MF_DATA_DIR "/username.dat", g_app.cfg.username, strlen(g_app.cfg.username));
+}
+
+static void parse_csv_app_ids(const char *s, const char *key, char out[8][32], int *out_count) {
+    *out_count = 0;
+    const char *p = strstr(s, key);
+    if (!p) return;
+    p += strlen(key);
+    char line[320];
+    size_t i = 0;
+    while (p[i] && p[i] != '\n' && p[i] != '\r' && i < sizeof(line) - 1) { line[i] = p[i]; i++; }
+    line[i] = '\0';
+    char *tok = strtok(line, ",");
+    while (tok && *out_count < 8) {
+        if (tok[0]) snprintf(out[(*out_count)++], 32, "%s", tok);
+        tok = strtok(NULL, ",");
+    }
+}
+
+void config_load_default_apps(void) {
+    size_t sz = 0;
+    char *s = (char *)sys_read_file_all(MF_DATA_DIR "/defaultapps.dat", &sz);
+    if (!s) return;
+    parse_csv_app_ids(s, "store=", g_app.cfg.def_store, &g_app.cfg.def_store_count);
+    parse_csv_app_ids(s, "files=", g_app.cfg.def_files, &g_app.cfg.def_files_count);
+    parse_csv_app_ids(s, "media=", g_app.cfg.def_media, &g_app.cfg.def_media_count);
+    free(s);
+}
+
+static void write_csv_app_ids(FILE *fp, const char *key, char ids[8][32], int count) {
+    fprintf(fp, "%s", key);
+    for (int i = 0; i < count; i++) {
+        fprintf(fp, "%s%s", i > 0 ? "," : "", ids[i]);
+    }
+    fprintf(fp, "\n");
+}
+
+void config_save_default_apps(void) {
+    FILE *fp = fopen(MF_DATA_DIR "/defaultapps.dat", "w");
+    if (!fp) return;
+    write_csv_app_ids(fp, "store=", g_app.cfg.def_store, g_app.cfg.def_store_count);
+    write_csv_app_ids(fp, "files=", g_app.cfg.def_files, g_app.cfg.def_files_count);
+    write_csv_app_ids(fp, "media=", g_app.cfg.def_media, g_app.cfg.def_media_count);
+    fclose(fp);
+}
+
+static void compat_key(const GameEntry *g, char *out, size_t max_len) {
+    snprintf(out, max_len, "%d:%s", g->app_type, g->name);
+}
+
+void config_load_compat(void) {
+    s_compat_n = 0;
+    size_t sz = 0;
+    char *s = (char *)sys_read_file_all(MF_DATA_DIR "/compat.dat", &sz);
+    if (!s) return;
+    char *p = s;
+    while (*p) {
+        char *eol = strchr(p, '\n');
+        if (eol) *eol = '\0';
+        char *tab = strrchr(p, '\t');
+        if (tab) {
+            *tab = '\0';
+            int v = atoi(tab + 1);
+            if (v >= 1 && v <= 3) {
+                if (s_compat_n >= s_compat_cap) {
+                    s_compat_cap = s_compat_cap == 0 ? 32 : s_compat_cap * 2;
+                    s_compat_map = (IntMapItem *)realloc(s_compat_map, (size_t)s_compat_cap * sizeof(IntMapItem));
+                }
+                snprintf(s_compat_map[s_compat_n].key, 280, "%s", p);
+                s_compat_map[s_compat_n].val = v;
+                s_compat_n++;
+            }
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    free(s);
+}
+
+void config_save_compat(void) {
+    FILE *fp = fopen(MF_DATA_DIR "/compat.dat", "w");
+    if (!fp) return;
+    for (int i = 0; i < s_compat_n; i++) {
+        if (s_compat_map[i].val >= 1 && s_compat_map[i].val <= 3) {
+            fprintf(fp, "%s\t%d\n", s_compat_map[i].key, s_compat_map[i].val);
+        }
+    }
+    fclose(fp);
+}
+
+int config_compat_get(const GameEntry *g) {
+    if (!g) return 0;
+    char k[280];
+    compat_key(g, k, sizeof(k));
+    for (int i = 0; i < s_compat_n; i++) {
+        if (strcmp(s_compat_map[i].key, k) == 0) return s_compat_map[i].val;
+    }
+    return 0;
+}
+
+void config_compat_cycle(GameEntry *g) {
+    if (!g) return;
+    char k[280];
+    compat_key(g, k, sizeof(k));
+    int cur = config_compat_get(g);
+    int nxt = (cur + 1) % 4;
+    g->compat_status = nxt;
+
+    bool found = false;
+    for (int i = 0; i < s_compat_n; i++) {
+        if (strcmp(s_compat_map[i].key, k) == 0) {
+            s_compat_map[i].val = nxt;
+            found = true;
+            break;
+        }
+    }
+    if (!found && nxt > 0) {
+        if (s_compat_n >= s_compat_cap) {
+            s_compat_cap = s_compat_cap == 0 ? 32 : s_compat_cap * 2;
+            s_compat_map = (IntMapItem *)realloc(s_compat_map, (size_t)s_compat_cap * sizeof(IntMapItem));
+        }
+        snprintf(s_compat_map[s_compat_n].key, 280, "%s", k);
+        s_compat_map[s_compat_n].val = nxt;
+        s_compat_n++;
+    }
+    config_save_compat();
+}
+
+void config_load_hidden_categories(void) {
+    s_hcat_n = 0;
+    size_t sz = 0;
+    char *txt = (char *)sys_read_file_all(MF_DATA_DIR "/hidden_categories.lua", &sz);
+    if (!txt) return;
+    char *p = txt;
+    while (*p) {
+        char *eol = strchr(p, '\n');
+        if (eol) *eol = '\0';
+        char *ks = strstr(p, "[\"");
+        if (ks && strstr(p, "true")) {
+            ks += 2;
+            char *ke = strstr(ks, "\"]");
+            if (ke) {
+                *ke = '\0';
+                if (s_hcat_n >= s_hcat_cap) {
+                    s_hcat_cap = s_hcat_cap == 0 ? 32 : s_hcat_cap * 2;
+                    s_hidden_cats = realloc(s_hidden_cats, (size_t)s_hcat_cap * 64);
+                }
+                snprintf(s_hidden_cats[s_hcat_n++], 64, "%s", ks);
+            }
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    free(txt);
+}
+
+void config_save_hidden_categories(void) {
+    FILE *fp = fopen(MF_DATA_DIR "/hidden_categories.lua", "w");
+    if (!fp) return;
+    fprintf(fp, "return\n{\n");
+    for (int i = 0; i < s_hcat_n; i++) {
+        fprintf(fp, "\t[\"%s\"] = true,\n", s_hidden_cats[i]);
+    }
+    fprintf(fp, "}");
+    fclose(fp);
+}
+
+bool config_is_category_visible(int showcat) {
+    if (showcat == 50) return false;
+    if (showcat == 0)  return g_app.cfg.showAll == 1;
+    if (showcat == 2)  return g_app.cfg.showHomebrews == 1;
+    if (showcat == 47) return g_app.cfg.showSysApps == 1;
+    if (showcat == 49) return g_app.cfg.showRecentlyPlayed == 1;
+    if (showcat >= 51) return config_is_collection_visible(showcat - 51);
+    const CategoryDef *d = cat_def_by_showcat(showcat);
+    if (!d) return false;
+    for (int i = 0; i < s_hcat_n; i++) {
+        if (strcmp(s_hidden_cats[i], d->key) == 0) return false;
+    }
+    return true;
+}
+
+void config_set_category_visible(int showcat, bool visible) {
+    if (showcat == 0)  { g_app.cfg.showAll = visible ? 1 : 0; return; }
+    if (showcat == 2)  { g_app.cfg.showHomebrews = visible ? 1 : 0; return; }
+    if (showcat == 47) { g_app.cfg.showSysApps = visible ? 1 : 0; return; }
+    if (showcat == 49) { g_app.cfg.showRecentlyPlayed = visible ? 1 : 0; return; }
+    const CategoryDef *d = cat_def_by_showcat(showcat);
+    if (!d) return;
+    if (visible) {
+        for (int i = 0; i < s_hcat_n; i++) {
+            if (strcmp(s_hidden_cats[i], d->key) == 0) {
+                memmove(s_hidden_cats[i], s_hidden_cats[i + 1], (size_t)(s_hcat_n - 1 - i) * 64);
+                s_hcat_n--;
+                return;
+            }
+        }
+    } else {
+        for (int i = 0; i < s_hcat_n; i++) {
+            if (strcmp(s_hidden_cats[i], d->key) == 0) return;
+        }
+        if (s_hcat_n >= s_hcat_cap) {
+            s_hcat_cap = s_hcat_cap == 0 ? 32 : s_hcat_cap * 2;
+            s_hidden_cats = realloc(s_hidden_cats, (size_t)s_hcat_cap * 64);
+        }
+        snprintf(s_hidden_cats[s_hcat_n++], 64, "%s", d->key);
+    }
+}
+
+void config_load_hidden_collections(void) {
+    s_hcol_n = 0;
+    size_t sz = 0;
+    char *txt = (char *)sys_read_file_all(MF_DATA_DIR "/hidden_collections.lua", &sz);
+    if (!txt) return;
+    char *p = txt;
+    while (*p) {
+        char *eol = strchr(p, '\n');
+        if (eol) *eol = '\0';
+        char *ks = strstr(p, "[\"");
+        if (ks && strstr(p, "true")) {
+            ks += 2;
+            char *ke = strstr(ks, "\"]");
+            if (ke) {
+                *ke = '\0';
+                if (s_hcol_n >= s_hcol_cap) {
+                    s_hcol_cap = s_hcol_cap == 0 ? 16 : s_hcol_cap * 2;
+                    s_hidden_cols = realloc(s_hidden_cols, (size_t)s_hcol_cap * 128);
+                }
+                snprintf(s_hidden_cols[s_hcol_n++], 128, "%s", ks);
+            }
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    free(txt);
+}
+
+void config_save_hidden_collections(void) {
+    FILE *fp = fopen(MF_DATA_DIR "/hidden_collections.lua", "w");
+    if (!fp) return;
+    fprintf(fp, "return\n{\n");
+    for (int i = 0; i < s_hcol_n; i++) {
+        fprintf(fp, "\t[\"%s\"] = true,\n", s_hidden_cols[i]);
+    }
+    fprintf(fp, "}");
+    fclose(fp);
+}
+
+bool config_is_collection_visible(int col_idx) {
+    if (g_app.cfg.showCollections != 1) return false;
+    if (col_idx < 0 || col_idx >= g_app.collection_count) return false;
+    const char *key = g_app.collections[col_idx].table_name;
+    for (int i = 0; i < s_hcol_n; i++) {
+        if (strcmp(s_hidden_cols[i], key) == 0) return false;
+    }
+    return true;
+}
+
+void config_set_collection_visible(int col_idx, bool visible) {
+    if (col_idx < 0 || col_idx >= g_app.collection_count) return;
+    const char *key = g_app.collections[col_idx].table_name;
+    if (visible) {
+        for (int i = 0; i < s_hcol_n; i++) {
+            if (strcmp(s_hidden_cols[i], key) == 0) {
+                memmove(s_hidden_cols[i], s_hidden_cols[i + 1], (size_t)(s_hcol_n - 1 - i) * 128);
+                s_hcol_n--;
+                return;
+            }
+        }
+    } else {
+        for (int i = 0; i < s_hcol_n; i++) {
+            if (strcmp(s_hidden_cols[i], key) == 0) return;
+        }
+        if (s_hcol_n >= s_hcol_cap) {
+            s_hcol_cap = s_hcol_cap == 0 ? 16 : s_hcol_cap * 2;
+            s_hidden_cols = realloc(s_hidden_cols, (size_t)s_hcol_cap * 128);
+        }
+        snprintf(s_hidden_cols[s_hcol_n++], 128, "%s", key);
+    }
+}
+
+void config_load_favorites(void) {
+    s_fav_n = 0;
+    size_t sz = 0;
+    char *s = (char *)sys_read_file_all(MF_DATA_DIR "/favorites.dat", &sz);
+    if (!s) return;
+    char *p = s;
+    while (*p) {
+        char *eol = strchr(p, '\n');
+        if (eol) *eol = '\0';
+        size_t len = strlen(p);
+        while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ')) p[--len] = '\0';
+        if (len > 0) {
+            if (s_fav_n >= s_fav_cap) {
+                s_fav_cap = s_fav_cap == 0 ? 64 : s_fav_cap * 2;
+                s_fav_names = realloc(s_fav_names, (size_t)s_fav_cap * 256);
+            }
+            snprintf(s_fav_names[s_fav_n++], 256, "%s", p);
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    free(s);
+}
+
+void config_save_favorites(void) {
+    FILE *fp = fopen(MF_DATA_DIR "/favorites.dat", "w");
+    if (!fp) return;
+    for (int i = 0; i < s_fav_n; i++) {
+        fprintf(fp, "%s\n", s_fav_names[i]);
+    }
+    fclose(fp);
+}
+
+bool config_is_favorite(const char *name) {
+    if (!name || !name[0]) return false;
+    for (int i = 0; i < s_fav_n; i++) {
+        if (strcmp(s_fav_names[i], name) == 0) return true;
+    }
+    return false;
+}
+
+void config_set_favorite(const char *name, bool fav) {
+    if (!name || !name[0]) return;
+    if (fav) {
+        if (config_is_favorite(name)) return;
+        if (s_fav_n >= s_fav_cap) {
+            s_fav_cap = s_fav_cap == 0 ? 64 : s_fav_cap * 2;
+            s_fav_names = realloc(s_fav_names, (size_t)s_fav_cap * 256);
+        }
+        snprintf(s_fav_names[s_fav_n++], 256, "%s", name);
+    } else {
+        for (int i = 0; i < s_fav_n; i++) {
+            if (strcmp(s_fav_names[i], name) == 0) {
+                memmove(s_fav_names[i], s_fav_names[i + 1], (size_t)(s_fav_n - 1 - i) * 256);
+                s_fav_n--;
+                break;
+            }
+        }
+    }
+    config_save_favorites();
+}
+
+void config_load_overrides(void) {
+    s_ov_n = 0;
+    size_t sz = 0;
+    char *s = (char *)sys_read_file_all(MF_DATA_DIR "/overrides.dat", &sz);
+    if (!s) return;
+    char *p = s;
+    while (*p) {
+        char *eol = strchr(p, '\n');
+        if (eol) *eol = '\0';
+        char *eq = strrchr(p, '=');
+        if (eq) {
+            *eq = '\0';
+            int raw = atoi(eq + 1);
+            int target_t = -1;
+
+            if (raw >= 100 && raw <= 147) target_t = raw - 100;
+            else if (raw == 1) target_t = 1;
+            else if (raw == 2) target_t = 2;
+            else if (raw == 3) target_t = 3;
+            else if (raw == 4) target_t = 0;
+            if (target_t >= 0 && target_t < 48 && p[0]) {
+                if (s_ov_n >= s_ov_cap) {
+                    s_ov_cap = s_ov_cap == 0 ? 32 : s_ov_cap * 2;
+                    s_ov_map = realloc(s_ov_map, (size_t)s_ov_cap * sizeof(IntMapItem));
+                }
+                snprintf(s_ov_map[s_ov_n].key, 280, "%s", p);
+                s_ov_map[s_ov_n].val = 100 + target_t;
+                s_ov_n++;
+            }
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    free(s);
+}
+
+int config_get_override_apptype(const char *name) {
+    if (!name || !name[0]) return -1;
+    for (int i = 0; i < s_ov_n; i++) {
+        if (strcmp(s_ov_map[i].key, name) == 0) {
+            int v = s_ov_map[i].val;
+            if (v >= 100 && v <= 147) return v - 100;
+        }
+    }
+    return -1;
+}
+
+void config_set_override_apptype(const char *name, int app_type) {
+    if (!name || !name[0]) return;
+    int enc = (app_type >= 0 && app_type < 48) ? (100 + app_type) : 0;
+    bool found = false;
+    for (int i = 0; i < s_ov_n; i++) {
+        if (strcmp(s_ov_map[i].key, name) == 0) {
+            if (enc <= 0) {
+                memmove(&s_ov_map[i], &s_ov_map[i + 1], (size_t)(s_ov_n - 1 - i) * sizeof(IntMapItem));
+                s_ov_n--;
+            } else {
+                s_ov_map[i].val = enc;
+            }
+            found = true;
+            break;
+        }
+    }
+    if (!found && enc > 0) {
+        if (s_ov_n >= s_ov_cap) {
+            s_ov_cap = s_ov_cap == 0 ? 32 : s_ov_cap * 2;
+            s_ov_map = realloc(s_ov_map, (size_t)s_ov_cap * sizeof(IntMapItem));
+        }
+        snprintf(s_ov_map[s_ov_n].key, 280, "%s", name);
+        s_ov_map[s_ov_n].val = enc;
+        s_ov_n++;
+    }
+    FILE *fp = fopen(MF_DATA_DIR "/overrides.dat", "w");
+    if (fp) {
+        for (int i = 0; i < s_ov_n; i++) fprintf(fp, "%s=%d\n", s_ov_map[i].key, s_ov_map[i].val);
+        fclose(fp);
+    }
+}
+
+static char (*s_known_keys)[300] = NULL;
+static int  s_known_n = 0;
+static int  s_known_cap = 0;
+static bool s_known_file_existed = false;
+
+static char (*s_new_keys)[300] = NULL;
+static int  s_new_n = 0;
+static int  s_new_cap = 0;
+
+#define MF_WHATS_NEW_TTL_SEC 86400LL
+
+typedef struct {
+    int64_t ts_sec;
+    char key[300];
+} WhatsNewRec;
+
+static WhatsNewRec *s_whats_new = NULL;
+static int s_wn_n = 0;
+static int s_wn_cap = 0;
+
+static int64_t current_rtc_epoch_sec(void) {
+    int y = 2026, m = 1, d = 1, hh = 0, mm = 0, ss = 0;
+    sys_get_datetime(&y, &m, &d, &hh, &mm, &ss);
+    if (y < 1970) y = 1970;
+    if (m < 1 || m > 12) m = 1;
+    if (d < 1 || d > 31) d = 1;
+    int64_t yr = (int64_t)y - (m <= 2 ? 1 : 0);
+    int64_t era = (yr >= 0 ? yr : yr - 399) / 400;
+    int64_t yoe = yr - era * 400;
+    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    int64_t days = era * 146097 + doe - 719468;
+    return days * 86400LL + (int64_t)hh * 3600LL + (int64_t)mm * 60LL + (int64_t)ss;
+}
+
+static void save_whats_new_file(void) {
+    FILE *fp = fopen(MF_DATA_DIR "/whats_new.dat", "w");
+    if (!fp) return;
+    for (int i = 0; i < s_wn_n; i++) {
+        fprintf(fp, "%lld\t%s\n", (long long)s_whats_new[i].ts_sec, s_whats_new[i].key);
+    }
+    fclose(fp);
+}
+
+static void upsert_whats_new(const char *key, int64_t ts) {
+    if (!key || !key[0]) return;
+    for (int i = 0; i < s_wn_n; i++) {
+        if (strcmp(s_whats_new[i].key, key) == 0) {
+            s_whats_new[i].ts_sec = ts;
+            return;
+        }
+    }
+    if (s_wn_n >= s_wn_cap) {
+        s_wn_cap = (s_wn_cap == 0) ? 16 : (s_wn_cap * 2);
+        s_whats_new = (WhatsNewRec *)realloc(s_whats_new, (size_t)s_wn_cap * sizeof(WhatsNewRec));
+    }
+    s_whats_new[s_wn_n].ts_sec = ts;
+    snprintf(s_whats_new[s_wn_n].key, sizeof(s_whats_new[0].key), "%s", key);
+    s_wn_n++;
+}
+
+static bool prune_expired_whats_new(bool save_if_changed) {
+    if (s_wn_n <= 0) return false;
+    int64_t now = current_rtc_epoch_sec();
+    bool dirty = false;
+    for (int i = s_wn_n - 1; i >= 0; i--) {
+        int64_t age = now - s_whats_new[i].ts_sec;
+        if (age >= MF_WHATS_NEW_TTL_SEC || age < -3600LL) {
+            if (i < s_wn_n - 1) {
+                memmove(&s_whats_new[i], &s_whats_new[i + 1], (size_t)(s_wn_n - 1 - i) * sizeof(WhatsNewRec));
+            }
+            s_wn_n--;
+            dirty = true;
+        }
+    }
+    if (dirty && save_if_changed) save_whats_new_file();
+    return dirty;
+}
+
+static void load_whats_new_file(void) {
+    s_wn_n = 0;
+    size_t sz = 0;
+    char *s = (char *)sys_read_file_all(MF_DATA_DIR "/whats_new.dat", &sz);
+    if (!s) return;
+    char *p = s;
+    while (*p) {
+        char *eol = strchr(p, '\n');
+        if (eol) *eol = '\0';
+        size_t len = strlen(p);
+        while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ')) p[--len] = '\0';
+        char *tab = strchr(p, '\t');
+        if (tab && tab[1]) {
+            *tab = '\0';
+            int64_t ts = strtoll(p, NULL, 10);
+            if (ts > 0) upsert_whats_new(tab + 1, ts);
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    free(s);
+    prune_expired_whats_new(true);
+}
+
+static void add_str_key(char (**arr)[300], int *n, int *cap, const char *key) {
+    if (!key || !key[0]) return;
+    for (int i = 0; i < *n; i++) {
+        if (strcmp((*arr)[i], key) == 0) return;
+    }
+    if (*n >= *cap) {
+        *cap = (*cap == 0) ? 64 : (*cap * 2);
+        *arr = realloc(*arr, (size_t)(*cap) * sizeof((*arr)[0]));
+    }
+    snprintf((*arr)[(*n)++], 300, "%s", key);
+}
+
+static bool has_str_key(char (*arr)[300], int n, const char *key) {
+    if (!key || !key[0]) return false;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(arr[i], key) == 0) return true;
+    }
+    return false;
+}
+
+static void save_str_key_file(const char *path, char (*arr)[300], int n) {
+    FILE *fp = fopen(path, "w");
+    if (!fp) return;
+    for (int i = 0; i < n; i++) {
+        fprintf(fp, "%s\n", arr[i]);
+    }
+    fclose(fp);
+}
+
+static void load_str_key_file(const char *path, char (**arr)[300], int *n, int *cap, bool *out_existed) {
+    *n = 0;
+    size_t sz = 0;
+    char *s = (char *)sys_read_file_all(path, &sz);
+    if (!s) {
+        if (out_existed) *out_existed = false;
+        return;
+    }
+    if (out_existed) *out_existed = true;
+    char *p = s;
+    while (*p) {
+        char *eol = strchr(p, '\n');
+        if (eol) *eol = '\0';
+        size_t len = strlen(p);
+        while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ')) p[--len] = '\0';
+        if (len > 0) add_str_key(arr, n, cap, p);
+        if (!eol) break;
+        p = eol + 1;
+    }
+    free(s);
+}
+
+void config_make_game_new_key(const GameEntry *g, char *out, size_t max_len) {
+    if (!out || max_len == 0) return;
+    out[0] = '\0';
+    if (!g || !g->name[0]) return;
+
+    int def_t = g->app_type_default;
+    if (def_t == 0 && g->app_type != 0 && config_get_override_apptype(g->name) < 0) {
+        def_t = g->app_type;
+    }
+    snprintf(out, max_len, "%d|%s", def_t, g->name);
+}
+
+void config_load_new_games(void) {
+    load_str_key_file(MF_DATA_DIR "/known_games.dat", &s_known_keys, &s_known_n, &s_known_cap, &s_known_file_existed);
+    load_str_key_file(MF_DATA_DIR "/new_games.dat",   &s_new_keys,   &s_new_n,   &s_new_cap,   NULL);
+    load_whats_new_file();
+}
+
+bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
+    if (out_first_new_key && max_len > 0) out_first_new_key[0] = '\0';
+
+    if (!s_known_file_existed) {
+        for (int t = 0; t < 48; t++) {
+            if (t == 42) continue;
+            for (int i = 0; i < g_app.by_apptype[t].count; i++) {
+                const GameEntry *g = &g_app.by_apptype[t].items[i];
+                if (g->app_type_default == 42) continue;
+                char key[300];
+                config_make_game_new_key(g, key, sizeof(key));
+                add_str_key(&s_known_keys, &s_known_n, &s_known_cap, key);
+            }
+        }
+        s_known_file_existed = true;
+        save_str_key_file(MF_DATA_DIR "/known_games.dat", s_known_keys, s_known_n);
+        return false;
+    }
+
+    int64_t now_sec = current_rtc_epoch_sec();
+    bool known_dirty = false;
+    bool new_dirty = false;
+    bool wn_dirty = prune_expired_whats_new(false);
+    char first_fresh[300] = "";
+
+    for (int t = 0; t < 48; t++) {
+        if (t == 42) continue;
+        for (int i = 0; i < g_app.by_apptype[t].count; i++) {
+            const GameEntry *g = &g_app.by_apptype[t].items[i];
+            if (g->app_type_default == 42) continue;
+            char key[300];
+            config_make_game_new_key(g, key, sizeof(key));
+            if (!key[0]) continue;
+            if (!has_str_key(s_known_keys, s_known_n, key)) {
+                add_str_key(&s_known_keys, &s_known_n, &s_known_cap, key);
+                known_dirty = true;
+                if (!has_str_key(s_new_keys, s_new_n, key)) {
+                    add_str_key(&s_new_keys, &s_new_n, &s_new_cap, key);
+                    new_dirty = true;
+                }
+                upsert_whats_new(key, now_sec);
+                wn_dirty = true;
+                if (!first_fresh[0]) snprintf(first_fresh, sizeof(first_fresh), "%s", key);
+            }
+        }
+    }
+
+    for (int i = s_new_n - 1; i >= 0; i--) {
+        bool still_present = false;
+        for (int t = 0; t < 48 && !still_present; t++) {
+            for (int j = 0; j < g_app.by_apptype[t].count; j++) {
+                char key[300];
+                config_make_game_new_key(&g_app.by_apptype[t].items[j], key, sizeof(key));
+                if (strcmp(key, s_new_keys[i]) == 0) { still_present = true; break; }
+            }
+        }
+        if (!still_present) {
+            if (i < s_new_n - 1) {
+                memmove(s_new_keys[i], s_new_keys[i + 1], (size_t)(s_new_n - 1 - i) * sizeof(s_new_keys[0]));
+            }
+            s_new_n--;
+            new_dirty = true;
+        }
+    }
+    for (int i = s_wn_n - 1; i >= 0; i--) {
+        bool still_present = false;
+        for (int t = 0; t < 48 && !still_present; t++) {
+            for (int j = 0; j < g_app.by_apptype[t].count; j++) {
+                char key[300];
+                config_make_game_new_key(&g_app.by_apptype[t].items[j], key, sizeof(key));
+                if (strcmp(key, s_whats_new[i].key) == 0) { still_present = true; break; }
+            }
+        }
+        if (!still_present) {
+            if (i < s_wn_n - 1) {
+                memmove(&s_whats_new[i], &s_whats_new[i + 1], (size_t)(s_wn_n - 1 - i) * sizeof(WhatsNewRec));
+            }
+            s_wn_n--;
+            wn_dirty = true;
+        }
+    }
+    for (int i = s_known_n - 1; i >= 0; i--) {
+        bool still_present = false;
+        for (int t = 0; t < 48 && !still_present; t++) {
+            for (int j = 0; j < g_app.by_apptype[t].count; j++) {
+                char key[300];
+                config_make_game_new_key(&g_app.by_apptype[t].items[j], key, sizeof(key));
+                if (strcmp(key, s_known_keys[i]) == 0) { still_present = true; break; }
+            }
+        }
+        if (!still_present) {
+            if (i < s_known_n - 1) {
+                memmove(s_known_keys[i], s_known_keys[i + 1], (size_t)(s_known_n - 1 - i) * sizeof(s_known_keys[0]));
+            }
+            s_known_n--;
+            known_dirty = true;
+        }
+    }
+
+    if (known_dirty) save_str_key_file(MF_DATA_DIR "/known_games.dat", s_known_keys, s_known_n);
+    if (new_dirty)   save_str_key_file(MF_DATA_DIR "/new_games.dat",   s_new_keys,   s_new_n);
+    if (wn_dirty)    save_whats_new_file();
+
+    const char *pick = first_fresh[0] ? first_fresh : (s_new_n > 0 ? s_new_keys[s_new_n - 1] : "");
+    if (pick[0]) {
+        if (out_first_new_key && max_len > 0) snprintf(out_first_new_key, max_len, "%s", pick);
+        return true;
+    }
+    return false;
+}
+
+bool config_has_whats_new(void) {
+    return (s_new_n > 0);
+}
+
+int config_get_whats_new_games(GameList *out) {
+    if (!out) return 0;
+    gamelist_clear(out);
+    if (s_new_n <= 0) return 0;
+
+    for (int i = s_new_n - 1; i >= 0; i--) {
+        bool found = false;
+        for (int t = 0; t < 48 && !found; t++) {
+            const GameList *gl = &g_app.by_apptype[t];
+            for (int j = 0; j < gl->count; j++) {
+                const GameEntry *g = &gl->items[j];
+                if (g->is_hidden && !g_app.cfg.showHidden) continue;
+                char key[300];
+                config_make_game_new_key(g, key, sizeof(key));
+                if (strcmp(key, s_new_keys[i]) == 0) {
+                    gamelist_add(out, g);
+                    found = true;
+                    break;
+                }
+            }
+        }
+    }
+    return out->count;
+}
+
+bool config_is_game_new(const GameEntry *g) {
+    if (!g || s_new_n <= 0) return false;
+    char key[300];
+    config_make_game_new_key(g, key, sizeof(key));
+    return has_str_key(s_new_keys, s_new_n, key);
+}
+
+void config_mark_game_seen_key(const char *key) {
+    if (!key || !key[0] || s_new_n <= 0) return;
+    for (int i = 0; i < s_new_n; i++) {
+        if (strcmp(s_new_keys[i], key) == 0) {
+            if (i < s_new_n - 1) {
+                memmove(s_new_keys[i], s_new_keys[i + 1], (size_t)(s_new_n - 1 - i) * sizeof(s_new_keys[0]));
+            }
+            s_new_n--;
+            save_str_key_file(MF_DATA_DIR "/new_games.dat", s_new_keys, s_new_n);
+            return;
+        }
+    }
+}
+
+void config_mark_game_seen(const GameEntry *g) {
+    if (!g || s_new_n <= 0) return;
+    char key[300];
+    config_make_game_new_key(g, key, sizeof(key));
+    config_mark_game_seen_key(key);
+}
+
+void config_load_art_sources(void) {
+    s_art_src_n = 0;
+    size_t sz = 0;
+    char *s = (char *)sys_read_file_all(MF_DATA_DIR "/art_sources.dat", &sz);
+    if (!s) return;
+    char *p = s;
+    while (*p) {
+        char *eol = strchr(p, '\n');
+        if (eol) *eol = '\0';
+        char *eq = strrchr(p, '=');
+        if (eq) {
+            *eq = '\0';
+            int c = 0, b = 0, l = 0, e = 0, sq = 0;
+            if (sscanf(eq + 1, "%d,%d,%d,%d,%d", &c, &b, &l, &e, &sq) >= 3) {
+                if (c < 0 || c > 10) c = 0;
+                if (b < 0 || b > 10) b = 0;
+                if (l < 0 || l > 3) l = 0;
+                if (e < 0 || e > 10) e = 0;
+                if (sq < 0 || sq > 10) sq = 0;
+                if (p[0] && (c != 0 || b != 0 || l != 0 || e != 0 || sq != 0)) {
+                    if (s_art_src_n >= s_art_src_cap) {
+                        s_art_src_cap = s_art_src_cap == 0 ? 32 : s_art_src_cap * 2;
+                        s_art_src = (ArtSrcItem *)realloc(s_art_src, (size_t)s_art_src_cap * sizeof(ArtSrcItem));
+                    }
+                    snprintf(s_art_src[s_art_src_n].key, sizeof(s_art_src[0].key), "%s", p);
+                    s_art_src[s_art_src_n].cover    = c;
+                    s_art_src[s_art_src_n].bg       = b;
+                    s_art_src[s_art_src_n].logo     = l;
+                    s_art_src[s_art_src_n].enlarged = e;
+                    s_art_src[s_art_src_n].square   = sq;
+                    s_art_src_n++;
+                }
+            }
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    free(s);
+}
+
+void config_save_art_sources(void) {
+    FILE *fp = fopen(MF_DATA_DIR "/art_sources.dat", "w");
+    if (!fp) return;
+    for (int i = 0; i < s_art_src_n; i++) {
+        if (s_art_src[i].cover || s_art_src[i].bg || s_art_src[i].logo || s_art_src[i].enlarged || s_art_src[i].square) {
+            fprintf(fp, "%s=%d,%d,%d,%d,%d\n", s_art_src[i].key,
+                    s_art_src[i].cover, s_art_src[i].bg, s_art_src[i].logo, s_art_src[i].enlarged, s_art_src[i].square);
+        }
+    }
+    fclose(fp);
+}
+
+int config_get_art_source(const char *game_id, int kind) {
+    if (!game_id || !game_id[0]) return ART_SRC_AUTO;
+    for (int i = 0; i < s_art_src_n; i++) {
+        if (strcmp(s_art_src[i].key, game_id) == 0) {
+            if (kind == 0) return s_art_src[i].cover;
+            if (kind == 1) return s_art_src[i].bg;
+            if (kind == 2) return s_art_src[i].logo;
+            if (kind == 3) return s_art_src[i].enlarged;
+            if (kind == 4) return s_art_src[i].square;
+            return ART_SRC_AUTO;
+        }
+    }
+    return ART_SRC_AUTO;
+}
+
+void config_set_art_source(const char *game_id, int kind, int src) {
+    if (!game_id || !game_id[0] || kind < 0 || kind > 4) return;
+    if (src < 0 || src > 10) src = 0;
+    int idx = -1;
+    for (int i = 0; i < s_art_src_n; i++) {
+        if (strcmp(s_art_src[i].key, game_id) == 0) { idx = i; break; }
+    }
+    if (idx < 0) {
+        if (src == 0) return;
+        if (s_art_src_n >= s_art_src_cap) {
+            s_art_src_cap = s_art_src_cap == 0 ? 32 : s_art_src_cap * 2;
+            s_art_src = (ArtSrcItem *)realloc(s_art_src, (size_t)s_art_src_cap * sizeof(ArtSrcItem));
+        }
+        idx = s_art_src_n++;
+        memset(&s_art_src[idx], 0, sizeof(ArtSrcItem));
+        snprintf(s_art_src[idx].key, sizeof(s_art_src[idx].key), "%s", game_id);
+    }
+    if (kind == 0) s_art_src[idx].cover = src;
+    else if (kind == 1) s_art_src[idx].bg = src;
+    else if (kind == 2) s_art_src[idx].logo = src;
+    else if (kind == 3) s_art_src[idx].enlarged = src;
+    else s_art_src[idx].square = src;
+    config_save_art_sources();
+}
+
+const char *config_art_source_name(int src) {
+    switch (src) {
+        case ART_SRC_ORIGINAL:  return "Original App";
+        case ART_SRC_STEAMGRID: return "Portrait";
+        case ART_SRC_CUSTOM:    return "Custom";
+        case ART_SRC_WIDE:      return "Wide Cover 1";
+        case ART_SRC_HERO:      return "Hero 1";
+        case ART_SRC_SQUARE:    return "Square Cover";
+        case ART_SRC_WIDE2:     return "Wide Cover 2";
+        case ART_SRC_WIDE3:     return "Wide Cover 3";
+        case ART_SRC_HERO2:     return "Hero 2";
+        case ART_SRC_HERO3:     return "Hero 3";
+        default:                return "Auto";
+    }
+}
+
+static int cmp_wall(const void *a, const void *b) {
+    const WallpaperEntry *wa = (const WallpaperEntry *)a;
+    const WallpaperEntry *wb = (const WallpaperEntry *)b;
+    return strcasecmp(wa->filename, wb->filename);
+}
+
+void config_scan_wallpapers(void) {
+    free(g_app.wallpapers);
+    g_app.wallpapers = NULL;
+    g_app.wallpaper_count = 0;
+
+    DirEntryInfo *ents = NULL;
+    int n = sys_list_dir(MF_WALLPAPER_DIR, &ents);
+    int cap = 1 + n;
+    g_app.wallpapers = (WallpaperEntry *)calloc((size_t)cap, sizeof(WallpaperEntry));
+
+    snprintf(g_app.wallpapers[0].filename, 256, "BG_Default.png");
+    snprintf(g_app.wallpapers[0].display_name, 256, "PS Vita");
+    snprintf(g_app.wallpapers[0].path, 512, "app0:/DATA/BG_Default.png");
+    g_app.wallpaper_count = 1;
+
+    for (int i = 0; i < n; i++) {
+        if (ents[i].is_dir) continue;
+        const char *ext = strrchr(ents[i].name, '.');
+        if (!ext) continue;
+        if (strcasecmp(ext, ".png") == 0 || strcasecmp(ext, ".jpg") == 0) {
+            WallpaperEntry *w = &g_app.wallpapers[g_app.wallpaper_count++];
+            snprintf(w->filename, 256, "%s", ents[i].name);
+            snprintf(w->display_name, 256, "%.*s", (int)(ext - ents[i].name), ents[i].name);
+            snprintf(w->path, 512, "%s/%s", MF_WALLPAPER_DIR, ents[i].name);
+        }
+    }
+    sys_free_dir_list(ents);
+    if (g_app.wallpaper_count > 2) {
+        qsort(&g_app.wallpapers[1], (size_t)(g_app.wallpaper_count - 1), sizeof(WallpaperEntry), cmp_wall);
+    }
+}
+
+bool config_backup_data(void) {
+    const char *bdir = "ux0:/data/ModernFlow_Backup";
+    sys_create_dir_recursive(bdir);
+    const char *files[] = {
+        "config.dat", "username.dat", "defaultapps.dat", "compat.dat",
+        "favorites.dat", "overrides.dat", "hidden_categories.lua",
+        "hidden_collections.lua", "rom_directories.lua",
+        "Emulator cores global.lua", "Emulator cores override.lua"
+    };
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        char src[512], dst[512];
+        snprintf(src, sizeof(src), "%s/%s", MF_DATA_DIR, files[i]);
+        snprintf(dst, sizeof(dst), "%s/%s", bdir, files[i]);
+        if (sys_does_file_exist(src)) sys_copy_file(src, dst);
+    }
+    return true;
+}
+
+bool config_restore_data(void) {
+    const char *bdir = "ux0:/data/ModernFlow_Backup";
+    if (!sys_does_dir_exist(bdir)) return false;
+    const char *files[] = {
+        "config.dat", "username.dat", "defaultapps.dat", "compat.dat",
+        "favorites.dat", "overrides.dat", "hidden_categories.lua",
+        "hidden_collections.lua", "rom_directories.lua",
+        "Emulator cores global.lua", "Emulator cores override.lua"
+    };
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        char src[512], dst[512];
+        snprintf(src, sizeof(src), "%s/%s", bdir, files[i]);
+        snprintf(dst, sizeof(dst), "%s/%s", MF_DATA_DIR, files[i]);
+        if (sys_does_file_exist(src)) sys_copy_file(src, dst);
+    }
+    return true;
+}
+
+bool config_delete_all_data(void) {
+    return sys_delete_dir_recursive(MF_DATA_DIR);
+}

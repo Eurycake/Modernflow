@@ -1,0 +1,7 @@
+build/
+*.o
+*.elf
+*.velf
+*.vpk
+!ModernFlow v0.5.0.vpk
+third_party/sysroot-hardfp/
