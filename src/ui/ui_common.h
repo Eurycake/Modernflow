@@ -1,15 +1,12 @@
 #ifndef MODERNFLOW_UI_COMMON_H
-#define MODERNFLOW_UI_COMMON_H
-
+#define MODERNFLOW_UI_COMMON_H 
 #include "core/types.h"
 #include <vita2d.h>
 #include <stdint.h>
 #include <stdbool.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif
-
 typedef enum {
     SET_IC_THEME = 0,
     SET_IC_ARTWORK,
@@ -28,7 +25,6 @@ typedef enum {
     SET_IC_SORT_DOWN,
     SET_IC_COUNT
 } SettingIconId;
-
 typedef enum {
     NSW_CAT_RING = 0,
     NSW_CAT_CUBE,
@@ -44,7 +40,6 @@ typedef enum {
     NSW_CAT_SETTINGS,
     NSW_CAT_ICON_COUNT
 } NswCatIconId;
-
 typedef struct {
     vita2d_texture *btn_x;
     vita2d_texture *btn_o;
@@ -115,9 +110,7 @@ typedef struct {
     vita2d_texture *opt_trash;
     vita2d_texture *badge_new_excl;
 } UiAssets;
-
 extern UiAssets g_ui_assets;
-
 typedef struct {
     bool active;
     int view;
@@ -129,15 +122,12 @@ typedef struct {
     float t;
     float interval;
 } UiFlingState;
-
 typedef struct {
     int x0, y0, x1, y1;
     int val;
 } UiHitRect;
-
 typedef struct {
     uint32_t frame;
-
     float scroll;
     float target;
     int prev_p;
@@ -148,7 +138,6 @@ typedef struct {
     int last_cat;
     const GameEntry *last_bg_file;
     int bg_dir;
-
     int focus;
     int rsel;
     int top;
@@ -167,7 +156,6 @@ typedef struct {
     int tab_scroll;
     bool grid_lib_focus;
     float hdr_a;
-
     int steam_tab;
     int steam_focus;
     int steam_rsel;
@@ -179,7 +167,6 @@ typedef struct {
     float steam_yoff;
     float dk_tab_fade;
     float dk_hdr_dy;
-
     int xbox_focus;
     int xbox_rsel;
     float xbox_hoff;
@@ -188,7 +175,6 @@ typedef struct {
     int xg_side_sel;
     bool xg_strip_focus;
     int xg_strip_sel;
-
     int nsw_focus;
     int nsw_rsel;
     int nsw_csel;
@@ -200,14 +186,12 @@ typedef struct {
     float nsw_ha;
     float cart_scroll_vel;
     float cart_tilt;
-
     bool store_open;
     float store_px;
     int store_item;
     bool store_cm;
     int store_cm_sel;
     int store_cm_top;
-
     bool ps5_intro_active;
     bool ps5_intro_rev_set;
     bool ps5_intro_is_cat;
@@ -219,7 +203,6 @@ typedef struct {
     int nsw_veil_dir;
     float xish_veil_t;
     int xish_veil_dir;
-
     UiFlingState fling;
     bool touch_down;
     int touch_mode;
@@ -228,7 +211,6 @@ typedef struct {
     float touch_vx, touch_vy;
     bool touch_moved;
     uint32_t touch_down_ms;
-
     UiHitRect tile_hits[32];
     int tile_hit_count;
     UiHitRect recent_hits[16];
@@ -249,9 +231,7 @@ typedef struct {
     int sb_x0, sb_x1, sb_y0, sb_y1;
     int sb_max_row, sb_rows_vis;
 } UiViewState;
-
 extern UiViewState g_ui;
-
 void ui_common_init(void);
 void ui_common_shutdown(void);
 void ui_ensure_view_assets(int view_style);
@@ -259,11 +239,9 @@ void ui_ensure_menu_assets(void);
 void ui_ensure_compat_assets(void);
 void ui_common_refresh_button_icons(void);
 void ui_common_begin_frame(void);
-
 void ui_apply_view_wallpaper(void);
 const char *ui_resolve_game_bg_path(const GameEntry *g, char *buf, size_t max_len);
 const char *ui_resolve_game_logo_path(const GameEntry *g, char *buf, size_t max_len);
-
 const char *ui_get_cached_logo_path(const GameEntry *g);
 const char *ui_get_cached_bg_path(const GameEntry *g);
 const char *ui_get_cached_wide_cover_path(const GameEntry *g);
@@ -271,7 +249,17 @@ const char *ui_get_effective_bg_path(const GameEntry *g);
 const char *ui_get_deckish_enlarged_path(const GameEntry *g);
 const char *ui_resolve_art_source_preview(const GameEntry *g, int kind, int src, int cover_shape, char *buf, size_t max_len);
 void ui_preload_nearby_art(const GameList *list, int sel_idx, int cover_shape, bool wrap);
+float ui_intro_dt(void);
 void ui_boot_preload(void);
+void ui_boot_preload_async(void);
+bool ui_boot_wait_update(void);
+void ui_draw_zoom_tex(vita2d_texture *tex, float ox, float oy, float k, unsigned int fill, bool do_fill);
+void ui_free_mask(vita2d_texture **t);
+void ui_mask_add_span(float *cov, int tw, float x1, float x2, int S);
+bool ui_boot_anim_done(void);
+bool ui_boot_must_ready(void);
+bool ui_boot_preload_done(void);
+void ui_boot_wait_draw(void);
 void ui_category_preloader_tick(void);
 void ui_invalidate_logo_cache(void);
 void ui_invalidate_art_caches(void);
@@ -280,7 +268,6 @@ void ui_bg_request_crossfade(void);
 void ui_draw_background(const GameEntry *focused_game, float darken_alpha);
 void ui_draw_corner_vignette(void);
 void ui_shade_ps5(void);
-
 unsigned int ui_fade_color(unsigned int c, float k);
 unsigned int ui_ps5_panel_col(int idx);
 unsigned int ui_ps5_psish_panel_col(int idx);
@@ -295,27 +282,26 @@ unsigned int ui_nsw_accent(uint8_t a);
 unsigned int ui_nsw_theme(uint8_t a);
 unsigned int ui_nsw_hl(uint8_t a);
 unsigned int ui_nsw_panel(void);
-bool         ui_nsw_is_light(void);
-const char  *ui_hl_label(int idx);
-
+bool ui_nsw_is_light(void);
+const char *ui_hl_label(int idx);
 unsigned int ui_theme_color(uint8_t alpha);
 unsigned int ui_panel_color(uint8_t alpha);
 unsigned int ui_highlight_color(uint8_t alpha);
 unsigned int ui_text_primary(void);
 unsigned int ui_text_muted(void);
-
 void ui_ps5_round_rect(float x1, float y1, float x2, float y2, int r, unsigned int color);
 void ui_mf_outline(float ix, float iy, float dw, float dh, int cr, unsigned int color, int thick, int gap);
 void ui_cover_shape_bounds(float x, float y, float w, float h, int iw, int ih, int shape,
                            float *ox, float *oy, float *ow, float *oh);
-int  ui_cover_radius(float w, float h);
+int ui_cover_radius(float w, float h);
+float ui_cover_size_mul(void);
+float ui_focus_zoom_mul(void);
+void ui_no_connection_popup(void);
 void ui_draw_cover_with_shape(const vita2d_texture *tex, float x, float y, float w, float h, int shape, unsigned int tint);
 void ui_draw_cover_rounded(const vita2d_texture *tex, float x, float y, float w, float h,
                            int shape, int r, bool coarse, unsigned int tint);
-
 void ui_draw_cover_tile(const GameEntry *g, float x, float y, float w, float h,
                         bool selected, bool draw_reflection, bool draw_badges, float alpha);
-
 void ui_draw_compat_pill(float ix, float iy, float dw, float dh, const GameEntry *g, uint8_t alpha);
 void ui_draw_fav_pill(float ix, float iy, float dw, float dh, const GameEntry *g, uint8_t alpha, const char *corner);
 void ui_draw_new_badge(float ix, float iy, float dw, float dh, const GameEntry *g, float alpha);
@@ -326,12 +312,10 @@ vita2d_texture *ui_compat_sys_icon(int app_type);
 vita2d_texture *ui_nsw_sys_icon(int cat);
 void ui_compat_draw(float x, float y, float size, int status, unsigned int color);
 const char *ui_compat_label(int status);
-
 void ui_format_time(char *out, int max_len);
 void ui_draw_dk_top_status(float dy);
 void ui_draw_ps5_top_status(float he, float hdy);
 void ui_draw_footer_hint(float x, float y, vita2d_texture *icon, const char *label, unsigned int col);
-
 void ui_select_category(int showcat);
 void ui_step_category(int dir);
 void ui_jump_alpha(int dir);
@@ -339,41 +323,30 @@ void ui_open_search(void);
 void ui_open_random_game(void);
 bool ui_launch_default_app(const char *kind);
 bool ui_launch_default_app_at(const char *kind, float ax0, float ay0, float ax1, float ay1, bool right_flyout);
-
 void ui_fling_reset(void);
 void ui_fling_release(int view, int focus);
 void ui_fling_tick(int seq_total);
-
 float ui_ps5_ie(float delay, float dur, bool full);
 float ui_ps5_tile_off(float x);
-
 void ui_music_scan_and_start(void);
 void ui_music_tick(void);
-
 const char *ui_game_cover_path(const GameEntry *g, int shape);
-
 bool ui_download_game_all(GameEntry *g);
 bool ui_download_game_cover(GameEntry *g);
 bool ui_download_game_bg(GameEntry *g);
 bool ui_download_game_logo(GameEntry *g);
 void ui_download_all_missing_artwork(int mode);
-
 bool ui_ensure_sgdb_api_key(void);
 void ui_purge_all_artwork(void);
-
 void ui_render_scan_progress(int done, int total, const char *status_text);
 void ui_render_download_wait(const char *status_text);
 void ui_set_initial_setup_mode(bool on);
 void ui_show_initial_boot_splash(void);
 void ui_show_boot_background(void);
 void ui_run_initial_artwork_setup(void);
-
 bool ui_handle_global_game_actions(void);
-
 void ui_views_reset_for_style_change(void);
-
 #ifdef __cplusplus
 }
 #endif
-
 #endif

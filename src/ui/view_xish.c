@@ -13,40 +13,34 @@
 #include "platform/vita_net.h"
 #include "platform/vita_audio.h"
 #include "platform/async_tex.h"
-
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-
-#define XB_LEFT       52.0f
-#define XB_HMAX       5
-#define XB_LS         150.0f
-#define XB_SM         108.0f
-#define XB_TGAP       24.0f
-#define XB_BOTY       368.0f
-#define XB_RY         384.0f
-#define XB_RWW        200.0f
-#define XB_RWH        112.0f
-#define XB_RWGAP      (56.0f / 3.0f)
-#define XB_RECENT_N   4
-#define XB_INFO_CY    520.0f
-#define XB_INFO_Y2    511.0f
-#define XB_CAT_CY     110.0f
-#define XB_CAT_LX     356.0f
-#define XB_CAT_W      248.0f
-#define XB_CAT_X0     480.0f
-#define XB_CAT_PITCH  60.0f
-
+#define XB_LEFT 52.0f
+#define XB_HMAX 5
+#define XB_LS fmaxf(XB_SM, fminf((108.0f + 42.0f * ui_focus_zoom_mul()) * ui_cover_size_mul(), 240.0f))
+#define XB_SM (108.0f * ui_cover_size_mul())
+#define XB_TGAP 24.0f
+#define XB_BOTY 368.0f
+#define XB_RY 384.0f
+#define XB_RWW 200.0f
+#define XB_RWH 112.0f
+#define XB_RWGAP (56.0f / 3.0f)
+#define XB_RECENT_N 4
+#define XB_INFO_CY 520.0f
+#define XB_INFO_Y2 511.0f
+#define XB_CAT_CY 110.0f
+#define XB_CAT_LX 356.0f
+#define XB_CAT_W 248.0f
+#define XB_CAT_X0 480.0f
+#define XB_CAT_PITCH 60.0f
 static UiHitRect s_strip_hits[5];
 static float s_hint_left = 660.0f;
-
 static const GameEntry *s_xb_size_file = NULL;
 static char s_xb_size_str[32] = "-";
-
-static int      s_xb_hold_dir = 0;
+static int s_xb_hold_dir = 0;
 static uint64_t s_xb_hold_t0 = 0;
 static uint64_t s_xb_hold_next = 0;
-
 void view_xish_reset(void) {
     int total = g_app.active_view_list.count;
     int p = (total > 0) ? (g_app.selected_index + 1) : 1;
@@ -64,11 +58,9 @@ void view_xish_reset(void) {
     g_ui.xish_veil_t = (g_app.cfg.ps5ViewStyle == VIEW_XISH) ? 1.0f : 0.0f;
     ui_fling_reset();
 }
-
 static bool hit_rect(const UiHitRect *r, float px, float py) {
     return (r->x1 > r->x0 && px >= r->x0 && px <= r->x1 && py >= r->y0 && py <= r->y1);
 }
-
 static const char *xb_cached_size(const GameEntry *g) {
     if (!g) return "-";
     if (s_xb_size_file == g) return s_xb_size_str;
@@ -87,7 +79,6 @@ static const char *xb_cached_size(const GameEntry *g) {
     else snprintf(s_xb_size_str, sizeof(s_xb_size_str), "%.0f KB", (double)bytes / 1024.0);
     return s_xb_size_str;
 }
-
 static void launch_or_details_rec(int rsel, bool details) {
     if (rsel < 1 || rsel > g_app.recently_played.count) return;
     const GameEntry *rec = &g_app.recently_played.items[rsel - 1];
@@ -111,7 +102,6 @@ static void launch_or_details_rec(int rsel, bool details) {
     audio_play_ps_click();
     launcher_launch_game(master);
 }
-
 static void xbox_bottom_round_rect(float x1, float y1, float x2, float y2, int r, unsigned int color) {
     float w = x2 - x1;
     float h = y2 - y1;
@@ -131,7 +121,6 @@ static void xbox_bottom_round_rect(float x1, float y1, float x2, float y2, int r
         gfx_fill_rect(x1 + ins, yy, w - 2.0f * ins, 1.0f, color);
     }
 }
-
 static void xg_smooth_disc(float cx, float cy, int R, uint8_t alpha) {
     for (int dy = -R; dy < R; dy++) {
         float yy = (float)dy + 0.5f;
@@ -146,7 +135,6 @@ static void xg_smooth_disc(float cx, float cy, int R, uint8_t alpha) {
         }
     }
 }
-
 static void xg_smooth_ring(float cx, float cy, int R, unsigned int col) {
     if (g_ui_assets.nsw_cat_ring_hl) {
         int iw = (int)vita2d_texture_get_width(g_ui_assets.nsw_cat_ring_hl);
@@ -163,18 +151,15 @@ static void xg_smooth_ring(float cx, float cy, int R, unsigned int col) {
     }
     gfx_draw_ring(cx, cy, (float)R, (float)(R - 2), 0.0f, 360.0f, col);
 }
-
 static void draw_xg_row_header_and_clock(void) {
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     unsigned int c_tab = gfx_rgba(188, 193, 190, 255);
-    unsigned int acc   = ui_xbox_hl(255);
-
+    unsigned int acc = ui_xbox_hl(255);
     float cy = 55.0f;
     vita2d_texture *av = g_ui_assets.xish_avatar ? g_ui_assets.xish_avatar : g_ui_assets.user_circle;
     if (av) gfx_draw_image_scaled(av, 52.0f, cy - 14.0f, 28.0f, 28.0f, white);
     gfx_draw_text_clipped(90.0f, cy - 15.0f, 220.0f, 15, white,
                           g_app.cfg.username[0] ? g_app.cfg.username : "Player");
-
     float ccx = 95.0f, ccy = cy + 9.0f;
     unsigned int coin_o = gfx_rgba(226, 176, 38, 255);
     unsigned int coin_i = gfx_rgba(255, 217, 96, 255);
@@ -189,7 +174,6 @@ static void draw_xg_row_header_and_clock(void) {
     char gcnt[16];
     snprintf(gcnt, sizeof(gcnt), "%d", g_app.all_games.count);
     gfx_draw_text(105.0f, cy + 1.0f, 14, white, gcnt);
-
     const char *labels[5] = {
         lang_get(LK_Library),
         lang_get(LK_Store),
@@ -222,7 +206,6 @@ static void draw_xg_row_header_and_clock(void) {
         }
         s_strip_hits[i - 1] = (UiHitRect){(int)(cx - 30), (int)(cy - 30), (int)(cx + 30), (int)(cy + 50), i};
     }
-
     int y, m, d, hh, mm, ss;
     sys_get_datetime(&y, &m, &d, &hh, &mm, &ss);
     char tstr[16];
@@ -240,7 +223,6 @@ static void draw_xg_row_header_and_clock(void) {
     float tx = 908.0f - (float)tw - (float)amw;
     gfx_draw_text(tx, 44.0f, 17, white, tstr);
     if (ampm) gfx_draw_text(tx + (float)tw + 5.0f, 44.0f, 17, white, ampm);
-
     float left = tx;
     if (sys_get_model() != 2 && g_ui_assets.bat_deck) {
         float bx = tx - 14.0f - 40.0f;
@@ -263,32 +245,27 @@ static void draw_xg_row_header_and_clock(void) {
         gfx_draw_image(g_ui_assets.wifi_deck, left - 14.0f - 20.0f, 45.0f);
     }
 }
-
 static void draw_xbox_jump_pill(float x, float y) {
     const char *label = lang_get(LK_JUMP_BACK_IN);
     float w = (float)gfx_text_width(label, 14) + 16.0f;
     ui_ps5_round_rect(x, y, x + w, y + 22.0f, 11, gfx_rgba(0, 0, 0, 175));
     gfx_draw_text(x + 8.0f, y + 2.0f, 14, gfx_rgba(255, 255, 255, 255), label);
 }
-
 static void draw_xbox_wide_gradient(float x, float y, float w) {
     if (g_ui_assets.sh_wg_l) gfx_draw_image(g_ui_assets.sh_wg_l, x, y);
     if (g_ui_assets.sh_wg_r) gfx_draw_image(g_ui_assets.sh_wg_r, x + w - 66.0f, y);
 }
-
 static void draw_xbox_recent(void) {
     int n = g_app.recently_played.count;
     if (n > XB_RECENT_N) n = XB_RECENT_N;
     if (g_ui.xbox_rsel > n) g_ui.xbox_rsel = n > 0 ? n : 1;
     if (g_ui.xbox_focus == 1 && n == 0) g_ui.xbox_focus = 0;
-
     g_ui.recent_hit_count = 0;
     if (n == 0) {
         gfx_draw_text(XB_LEFT, XB_RY + 34.0f, 14, gfx_rgba(190, 190, 200, 255), lang_get(LK_No_recent_games));
         draw_xbox_jump_pill(XB_LEFT, XB_RY);
         return;
     }
-
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     for (int i = 0; i < n; i++) {
         const GameEntry *rg = &g_app.recently_played.items[i];
@@ -306,7 +283,6 @@ static void draw_xbox_recent(void) {
             if (!cov && !rg->has_cover) cov = g_ui_assets.noimg;
             if (cov) ui_draw_cover_rounded(cov, cx, XB_RY, XB_RWW, XB_RWH, 1, cr, true, white);
             else gfx_fill_rect(cx, XB_RY, XB_RWW, XB_RWH, gfx_rgba(0, 0, 0, 90));
-
             if (sel) ui_draw_fav_pill(cx, XB_RY, XB_RWW, XB_RWH, rg, 255, "tr");
             ui_draw_new_badge(cx, XB_RY, XB_RWW, XB_RWH, rg, 1.0f);
             draw_xbox_wide_gradient(cx, XB_RY + XB_RWH - 40.0f, XB_RWW);
@@ -316,63 +292,53 @@ static void draw_xbox_recent(void) {
         }
     }
 }
-
-#define XB_CATL_Y    512.0f
-#define XB_CATL_KW   14.0f
-
+#define XB_CATL_Y 512.0f
+#define XB_CATL_KW 14.0f
 static void xish_cat_label(char *out, int cap, int *out_w) {
     const char *label = cat_get_label(g_app.current_category);
     gfx_fit_text(out, cap, label, 16, 220.0f);
     if (out_w) *out_w = gfx_text_width(out, 16);
 }
-
 static float xish_cat_block_right(void) {
     char lbl[64];
     int lw = 0;
     xish_cat_label(lbl, sizeof(lbl), &lw);
     return XB_LEFT + XB_CATL_KW + 10.0f + (float)lw + 10.0f + XB_CATL_KW + 12.0f;
 }
-
 static void draw_xbox_cats(void) {
     UiGridTab tabs[64];
     int n = ui_carousel_get_tabs(tabs, 64);
     g_ui.cat_hit_count = 0;
-
     int cur = 0;
     for (int i = 0; i < n; i++) {
         if (tabs[i].showcat == g_app.current_category) { cur = i; break; }
     }
-
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     char lbl[64];
     int lw = 0;
     xish_cat_label(lbl, sizeof(lbl), &lw);
-    float y  = XB_CATL_Y;
+    float y = XB_CATL_Y;
     float lx = XB_LEFT + XB_CATL_KW + 10.0f;
     float rx = lx + (float)lw + 10.0f;
-
     if (g_ui_assets.cat_l) gfx_draw_image_scaled(g_ui_assets.cat_l, XB_LEFT, y + 1.0f, XB_CATL_KW, 14.0f, white);
     if (g_ui_assets.cat_r) gfx_draw_image_scaled(g_ui_assets.cat_r, rx, y + 1.0f, XB_CATL_KW, 14.0f, white);
-
     if (n > 1) {
         int prev_c = tabs[(cur - 1 + n) % n].showcat;
         int next_c = tabs[(cur + 1) % n].showcat;
         g_ui.cat_hits[g_ui.cat_hit_count++] = (UiHitRect){(int)(XB_LEFT - 6), (int)(y - 6), (int)(XB_LEFT + XB_CATL_KW + 6), (int)(y + 22), prev_c};
         g_ui.cat_hits[g_ui.cat_hit_count++] = (UiHitRect){(int)(rx - 6), (int)(y - 6), (int)(rx + XB_CATL_KW + 6), (int)(y + 22), next_c};
     }
-
     gfx_draw_text(lx, y, 16, white, lbl);
     gfx_fill_rect(lx, y + 21.0f, fmaxf((float)lw, 12.0f), 2.0f, ui_xbox_accent(255));
     if (g_ui.cat_hit_count < 64) {
         g_ui.cat_hits[g_ui.cat_hit_count++] = (UiHitRect){(int)(lx - 4), (int)(y - 6), (int)(lx + (float)lw + 4), (int)(y + 24), g_app.current_category};
     }
 }
-
 static void draw_xbox_hints(bool row_active) {
     struct { vita2d_texture *ic; const char *lbl; int slot; } acts[3] = {
-        { g_ui_assets.btn_x,        lang_get(LK_Launch),  1 },
+        { g_ui_assets.btn_x, lang_get(LK_Launch), 1 },
         { g_ui_assets.btn_triangle, lang_get(LK_Details), 2 },
-        { g_ui_assets.btn_o,        lang_get(LK_View),    4 }
+        { g_ui_assets.btn_o, lang_get(LK_View), 4 }
     };
     int w[3], tot = 0;
     for (int i = 0; i < 3; i++) {
@@ -391,70 +357,67 @@ static void draw_xbox_hints(bool row_active) {
         bx += (float)w[i] + 18.0f;
     }
 }
-
-static void draw_xish_veil(void) {
-    if (g_app.cfg.ps5ViewStyle != VIEW_XISH || g_ui.xish_veil_t <= 0.0f) return;
-    g_ui.xish_veil_t -= 0.03f;
-    if (g_ui.xish_veil_t <= 0.0f) { g_ui.xish_veil_t = 0.0f; return; }
-    float t = 1.0f - g_ui.xish_veil_t;
-    float e = t * t * (3.0f - 2.0f * t);
-    const float r0 = 24.0f, r1 = 700.0f;
-    float r = r0 * powf(r1 / r0, e);
-    int step = (r > 96.0f) ? 4 : 2;
-    float cx = SCREEN_W * 0.5f, cy = SCREEN_H * 0.5f;
-    unsigned int green = gfx_rgba(16, 124, 16, 255);
-    for (int y = 0; y < SCREEN_H; y += step) {
-        float dy = (float)y + (float)step * 0.5f - cy;
-        float ady = fabsf(dy);
-        if (ady >= r) {
-            gfx_fill_rect(0, (float)y, SCREEN_W, (float)step, green);
-            continue;
-        }
-        float h = sqrtf(r * r - dy * dy);
-        float l = cx - h, rr2 = cx + h;
-        if (l > 0.0f) gfx_fill_rect(0, (float)y, fminf(SCREEN_W, floorf(l)), (float)step, green);
-        if (rr2 < SCREEN_W) {
-            float sx = fmaxf(0.0f, ceilf(rr2));
-            gfx_fill_rect(sx, (float)y, SCREEN_W - sx, (float)step, green);
-        }
-    }
-
-    if (g_ui_assets.xish_logo) {
-        int tw = (int)vita2d_texture_get_width(g_ui_assets.xish_logo);
-        if (tw > 0) {
-            float side = r * 2.0f;
-            float k = side / (float)tw;
-            vita2d_draw_texture_scale(g_ui_assets.xish_logo, cx - side * 0.5f, cy - side * 0.5f, k, k);
+static vita2d_texture *s_xmask = NULL;
+#define XM_N 512
+static void xish_mask_build(void) {
+    s_xmask = vita2d_create_empty_texture_format(XM_N, XM_N, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR);
+    if (!s_xmask) return;
+    vita2d_texture_set_filters(s_xmask, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+    uint8_t *dst = (uint8_t *)vita2d_texture_get_datap(s_xmask);
+    uint32_t stride = vita2d_texture_get_stride(s_xmask);
+    for (int y = 0; y < XM_N; y++) {
+        uint8_t *o = dst + (size_t)y * stride;
+        float dy = (float)y + 0.5f - XM_N * 0.5f;
+        for (int x = 0; x < XM_N; x++) {
+            float dx = (float)x + 0.5f - XM_N * 0.5f;
+            float d = sqrtf(dx * dx + dy * dy);
+            float c = (XM_N * 0.5f) - d + 0.5f;
+            if (c < 0.0f) c = 0.0f; else if (c > 1.0f) c = 1.0f;
+            o[x * 4 + 0] = 16; o[x * 4 + 1] = 124; o[x * 4 + 2] = 16;
+            o[x * 4 + 3] = (uint8_t)(255.0f * (1.0f - c) + 0.5f);
         }
     }
 }
-
+static void draw_xish_veil(void) {
+    if (g_app.cfg.ps5ViewStyle != VIEW_XISH || g_ui.xish_veil_t <= 0.0f) return;
+    g_ui.xish_veil_t -= 0.021f;
+    if (g_ui.xish_veil_t <= 0.0f) { g_ui.xish_veil_t = 0.0f; ui_free_mask(&s_xmask); return; }
+    float t = 1.0f - g_ui.xish_veil_t;
+    float e = t * t * (3.0f - 2.0f * t);
+    const float r0 = 24.0f, r1 = 1300.0f;
+    float r = r0 * powf(r1 / r0, e);
+    float side = r * 2.0f;
+    float cx = SCREEN_W * 0.5f + e * (0.5f - 125.0f / 256.0f) * side;
+    float cy = SCREEN_H * 0.5f + e * (0.5f - 74.0f / 256.0f) * side;
+    unsigned int green = gfx_rgba(16, 124, 16, 255);
+    if (!s_xmask) xish_mask_build();
+    if (!s_xmask) { gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, green); return; }
+    ui_draw_zoom_tex(s_xmask, cx - r, cy - r, side / (float)XM_N, green, true);
+    if (g_ui_assets.xish_logo) {
+        int tw = (int)vita2d_texture_get_width(g_ui_assets.xish_logo);
+        if (tw > 0) ui_draw_zoom_tex(g_ui_assets.xish_logo, cx - r, cy - r, side / (float)tw, 0, false);
+    }
+}
 void view_xish_draw(void) {
     ui_common_begin_frame();
-
     const GameList *def = &g_app.active_view_list;
     int total = def->count;
     int p = (total > 0) ? (g_app.selected_index + 1) : 1;
-
     const GameEntry *focused = NULL;
     if (g_ui.xbox_focus == 1 && g_ui.xbox_rsel >= 1 && g_ui.xbox_rsel <= g_app.recently_played.count) {
         focused = &g_app.recently_played.items[g_ui.xbox_rsel - 1];
     } else if (total > 0 && g_app.selected_index >= 0 && g_app.selected_index < total) {
         focused = &def->items[g_app.selected_index];
     }
-
     ui_draw_background(focused, 0.0f);
-
     if (g_ui.grid_mode) {
         ui_grid_draw(def);
         return;
     }
-
     gfx_draw_gradient_v(0.0f, 0.0f, SCREEN_W, 100.0f,
                         gfx_rgba(0, 0, 0, 200), gfx_rgba(0, 0, 0, 0));
     gfx_draw_gradient_v(0.0f, SCREEN_H - 104.0f, SCREEN_W, 104.0f,
                         gfx_rgba(0, 0, 0, 0), gfx_rgba(0, 0, 0, 225));
-
     if (total < 1) {
         draw_xg_row_header_and_clock();
         draw_xbox_recent();
@@ -462,11 +425,9 @@ void view_xish_draw(void) {
         draw_xbox_hints(false);
         return;
     }
-
     bool xb_finite = (total <= 5);
     int hmax = xb_finite ? (total - 1) : ((total - 2 < XB_HMAX) ? (total - 2 < 0 ? 0 : total - 2) : XB_HMAX);
     if (!xb_finite) ui_fling_tick(total);
-
     if (xb_finite) {
         g_ui.scroll = 1.0f;
         g_ui.target = 1.0f;
@@ -510,14 +471,11 @@ void view_xish_draw(void) {
         else if (fabsf(dist) < 0.01f || fabsf(dist) > 12.0f) g_ui.scroll = g_ui.target;
         else g_ui.scroll += dist * 0.25f;
     }
-
     float hd = g_ui.xbox_hoff - g_ui.xbox_ha;
     if (fabsf(hd) < 0.01f) g_ui.xbox_ha = g_ui.xbox_hoff;
     else g_ui.xbox_ha += hd * 0.25f;
-
     float s = g_ui.scroll;
     float hs = s + g_ui.xbox_ha;
-
     typedef struct {
         int idx, l;
         float d, t, w, h, x, y;
@@ -525,12 +483,10 @@ void view_xish_draw(void) {
     } XbTile;
     XbTile tiles[14];
     int ntiles = 0;
-
     int shape = g_app.cfg.viewCoverShape[VIEW_XISH];
     int base = xb_finite ? 1 : (int)floorf(s);
     int kmax = xb_finite ? (total - 1) : 11;
     int limit = xb_finite ? (total - 1) : ((total == 1) ? 0 : ((total - 1 < 10) ? (total - 1) : 10));
-
     for (int k = 0; k <= kmax && ntiles < 14; k++) {
         int idx = base + k;
         float d = (float)idx - s;
@@ -552,7 +508,6 @@ void view_xish_draw(void) {
             tiles[ntiles++] = (XbTile){idx, l, d, t, floorf(h * ratio + 0.5f), floorf(h + 0.5f), 0.0f, 0.0f, cov};
         }
     }
-
     XbTile vis[14];
     int nvis = 0;
     for (int j = 0; j < ntiles; j++) {
@@ -572,17 +527,14 @@ void view_xish_draw(void) {
         it->y = XB_BOTY - it->h;
         if (it->x < SCREEN_W && it->x + it->w > 0.0f) vis[nvis++] = *it;
     }
-
     for (int i = 0; i < nvis - 1; i++) {
         for (int j = i + 1; j < nvis; j++) {
             if (vis[j].t < vis[i].t) { XbTile tmp = vis[i]; vis[i] = vis[j]; vis[j] = tmp; }
         }
     }
-
     bool row_active = (g_ui.xbox_focus == 0 && !g_ui.xg_strip_focus);
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     g_ui.tile_hit_count = 0;
-
     for (int i = 0; i < nvis; i++) {
         XbTile *it = &vis[i];
         const GameEntry *g = &def->items[it->l - 1];
@@ -625,7 +577,6 @@ void view_xish_draw(void) {
             g_ui.tile_hits[g_ui.tile_hit_count++] = (UiHitRect){(int)ix, (int)iy, (int)(ix + dw), (int)(iy + dh), it->idx};
         }
     }
-
     draw_xbox_hints(row_active);
     const GameEntry *shown = focused ? focused : &def->items[p - 1];
     char pt[48] = "";
@@ -645,13 +596,11 @@ void view_xish_draw(void) {
     float info_x = xish_cat_block_right();
     float info_w = fmaxf(160.0f, s_hint_left - info_x - 18.0f);
     gfx_draw_text_clipped(info_x, XB_INFO_Y2, info_w, 14, gfx_rgba(190, 190, 200, 255), info);
-
     draw_xbox_recent();
     draw_xbox_cats();
     draw_xg_row_header_and_clock();
     draw_xish_veil();
 }
-
 static void xbox_nav(int dir) {
     int total = g_app.active_view_list.count;
     if (total < 1) return;
@@ -659,7 +608,6 @@ static void xbox_nav(int dir) {
     int np = p + dir;
     if (np > total) np = 1;
     else if (np < 1) np = total;
-
     if (total <= 5) {
         g_ui.target = 1.0f;
         g_ui.xbox_hoff = (float)(np - 1);
@@ -669,11 +617,9 @@ static void xbox_nav(int dir) {
         if (nh >= 0 && nh <= hmax) g_ui.xbox_hoff = (float)nh;
         else g_ui.target += (float)dir;
     }
-
     g_app.selected_index = np - 1;
     g_ui.prev_p = np;
 }
-
 static void activate_strip(int i) {
     if (i == 1) {
         g_ui.xg_strip_focus = false;
@@ -693,23 +639,19 @@ static void activate_strip(int i) {
         audio_play_click();
     }
 }
-
 void view_xish_update(void) {
     if (g_ui.grid_mode) {
         ui_grid_update_input();
         return;
     }
-
-    if (input_pressed(SCE_CTRL_START))  { audio_play_click(); g_app.show_menu = 2; return; }
+    if (input_pressed(SCE_CTRL_START)) { audio_play_click(); g_app.show_menu = 2; return; }
     if (input_pressed(SCE_CTRL_SELECT)) { ui_open_search(); return; }
     if (input_pressed(SCE_CTRL_SQUARE)) { ui_step_category(input_held(SCE_CTRL_DOWN) ? -1 : 1); return; }
     if (input_cancel_pressed()) { ui_grid_toggle_layout(false); return; }
-
     const GameList *def = &g_app.active_view_list;
     int total = def->count;
     int rec_n = g_app.recently_played.count;
     if (rec_n > XB_RECENT_N) rec_n = XB_RECENT_N;
-
     if (g_ui.xg_strip_focus) {
         if (input_pressed(SCE_CTRL_LEFT)) {
             g_ui.xg_strip_sel--;
@@ -727,7 +669,6 @@ void view_xish_update(void) {
         }
         return;
     }
-
     const InputState *in = input_get();
     if (in->touch_just_pressed) {
         g_ui.touch_down = true;
@@ -743,7 +684,6 @@ void view_xish_update(void) {
         float dx = px - g_ui.touch_sx, dy = py - g_ui.touch_sy;
         if (fabsf(dx) > 40.0f || fabsf(dy) > 40.0f) g_ui.touch_moved = true;
         if (g_ui.touch_mode == 0 && g_ui.touch_moved) g_ui.touch_mode = (fabsf(dy) > fabsf(dx)) ? 2 : 1;
-
         if (g_ui.touch_mode == 1 && g_ui.xbox_focus == 0 && total > 0) {
             float step_dx = px - g_ui.touch_sx;
             if (fabsf(step_dx) >= 110.0f) {
@@ -823,7 +763,6 @@ void view_xish_update(void) {
             }
         }
     }
-
     if (input_held(SCE_CTRL_DOWN)) {
         if (input_pressed(SCE_CTRL_LTRIGGER)) { ui_jump_alpha(-1); return; }
         if (input_pressed(SCE_CTRL_RTRIGGER)) { ui_jump_alpha(1); return; }
@@ -831,7 +770,6 @@ void view_xish_update(void) {
         if (input_pressed(SCE_CTRL_LTRIGGER)) { ui_step_category(-1); return; }
         if (input_pressed(SCE_CTRL_RTRIGGER)) { ui_step_category(1); return; }
     }
-
     if (g_ui.xbox_focus == 1) {
         if (input_pressed(SCE_CTRL_UP)) {
             g_ui.xbox_focus = 0; audio_play_click();
@@ -848,7 +786,6 @@ void view_xish_update(void) {
         }
         return;
     }
-
     if (input_pressed(SCE_CTRL_UP)) {
         g_ui.xg_strip_focus = true; g_ui.xg_strip_sel = 1;
         audio_play_click();
@@ -858,11 +795,9 @@ void view_xish_update(void) {
         g_ui.xbox_focus = 1; audio_play_click();
         return;
     }
-
     int rdir = 0;
     if (input_held(SCE_CTRL_LEFT)) rdir = -1;
     else if (input_held(SCE_CTRL_RIGHT)) rdir = 1;
-
     uint64_t now = sys_get_time_ms();
     bool step = false;
     if (rdir == 0) {
@@ -883,7 +818,6 @@ void view_xish_update(void) {
         audio_play_click();
         return;
     }
-
     if (input_accept_pressed() && total > 0) {
         audio_play_ps_click();
         launcher_launch_game(&def->items[g_app.selected_index]);
@@ -891,4 +825,7 @@ void view_xish_update(void) {
         audio_play_click();
         g_app.show_menu = 1;
     }
+}
+void view_xish_boot_prebuild(void) {
+    if (!s_xmask) xish_mask_build();
 }

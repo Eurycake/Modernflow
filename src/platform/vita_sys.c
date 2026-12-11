@@ -1,6 +1,7 @@
+#include "valcover/valcover.h"
+#include <psp2/vshbridge.h>
 #include "platform/vita_sys.h"
 #include "platform/vita_zip.h"
-
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/clib.h>
@@ -18,25 +19,20 @@
 #include <psp2/vshbridge.h>
 #include <psp2/sysmodule.h>
 #include <psp2/system_param.h>
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
-
 static bool s_sys_inited = false;
 static bool s_shellutil_inited = false;
-
 void sys_init(void) {
     if (s_sys_inited) return;
     s_sys_inited = true;
-
     SceAppUtilInitParam init_param;
     SceAppUtilBootParam boot_param;
     memset(&init_param, 0, sizeof(init_param));
     memset(&boot_param, 0, sizeof(boot_param));
     sceAppUtilInit(&init_param, &boot_param);
-
     SceCommonDialogConfigParam cd_param;
     sceCommonDialogConfigParamInit(&cd_param);
     int lang = SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
@@ -46,19 +42,15 @@ void sys_init(void) {
     cd_param.language = (SceSystemParamLang)lang;
     cd_param.enterButtonAssign = (SceSystemParamEnterButtonAssign)enter_btn;
     sceCommonDialogSetConfigParam(&cd_param);
-
     sceShellUtilInitEvents(0);
     s_shellutil_inited = true;
-
     sys_set_overclock();
 }
-
 void sys_shutdown(void) {
     if (!s_sys_inited) return;
     sceAppUtilShutdown();
     s_sys_inited = false;
 }
-
 void sys_set_overclock(void) {
     if (scePowerSetArmClockFrequency(500) < 0) {
         scePowerSetArmClockFrequency(444);
@@ -67,15 +59,12 @@ void sys_set_overclock(void) {
     scePowerSetGpuClockFrequency(222);
     scePowerSetGpuXbarClockFrequency(166);
 }
-
 uint64_t sys_get_time_ms(void) {
     return sceKernelGetProcessTimeWide() / 1000ULL;
 }
-
 void sys_sleep_ms(uint32_t ms) {
     sceKernelDelayThread((SceUInt)ms * 1000U);
 }
-
 void sys_get_boot_params(char *out, size_t max_len) {
     if (!out || max_len == 0) return;
     out[0] = '\0';
@@ -85,28 +74,22 @@ void sys_get_boot_params(char *out, size_t max_len) {
         snprintf(out, max_len, "%s", buf);
     }
 }
-
 int sys_get_battery_percent(void) {
     int p = scePowerGetBatteryLifePercent();
     return (p < 0) ? 100 : p;
 }
-
 bool sys_is_battery_charging(void) {
     return scePowerIsBatteryCharging() == SCE_TRUE;
 }
-
 int sys_get_model(void) {
     if (vshSblAimgrIsDolce()) return 2;
-
     return 0;
 }
-
 int sys_get_language(void) {
     int lang = SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
     sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_LANG, &lang);
     return lang;
 }
-
 void sys_get_datetime(int *year, int *month, int *day, int *hour, int *min, int *sec) {
     SceDateTime dt;
     memset(&dt, 0, sizeof(dt));
@@ -118,7 +101,6 @@ void sys_get_datetime(int *year, int *month, int *day, int *hour, int *min, int 
     if (min)   *min   = dt.minute;
     if (sec)   *sec   = dt.second;
 }
-
 bool sys_get_partition_info(const char *dev, uint64_t *free_bytes, uint64_t *total_bytes) {
     if (!dev) return false;
     char dev_colon[32];
@@ -136,32 +118,27 @@ bool sys_get_partition_info(const char *dev, uint64_t *free_bytes, uint64_t *tot
     if (total_bytes) *total_bytes = info.max_size;
     return true;
 }
-
 static inline bool stat_is_dir(const SceIoStat *st) {
     return SCE_S_ISDIR(st->st_mode) || SCE_SO_ISDIR(st->st_attr);
 }
-
 bool sys_does_file_exist(const char *path) {
     if (!path || !path[0]) return false;
     SceIoStat st;
     if (sceIoGetstat(path, &st) < 0) return false;
     return !stat_is_dir(&st);
 }
-
 bool sys_does_dir_exist(const char *path) {
     if (!path || !path[0]) return false;
     SceIoStat st;
     if (sceIoGetstat(path, &st) < 0) return false;
     return stat_is_dir(&st);
 }
-
 bool sys_create_dir(const char *path) {
     if (!path || !path[0]) return false;
     if (sys_does_dir_exist(path)) return true;
     int r = sceIoMkdir(path, 0777);
     return r >= 0 || r == (int)0x80010011;
 }
-
 bool sys_create_dir_recursive(const char *path) {
     if (!path || !path[0]) return false;
     char tmp[512];
@@ -173,7 +150,6 @@ bool sys_create_dir_recursive(const char *path) {
     char *start = strchr(tmp, ':');
     start = start ? (start + 1) : tmp;
     if (*start == '/') start++;
-
     for (char *p = start; *p; p++) {
         if (*p == '/') {
             *p = '\0';
@@ -183,16 +159,13 @@ bool sys_create_dir_recursive(const char *path) {
     }
     return sys_create_dir(tmp);
 }
-
 bool sys_delete_file(const char *path) {
     if (!path || !path[0]) return false;
     return sceIoRemove(path) >= 0;
 }
-
 bool sys_delete_dir_recursive(const char *path) {
     if (!path || !path[0]) return false;
     if (!sys_does_dir_exist(path)) return false;
-
     DirEntryInfo *entries = NULL;
     int count = sys_list_dir(path, &entries);
     for (int i = 0; i < count; i++) {
@@ -211,7 +184,6 @@ bool sys_delete_dir_recursive(const char *path) {
     sys_free_dir_list(entries);
     return sceIoRmdir(path) >= 0;
 }
-
 bool sys_copy_file(const char *src, const char *dst) {
     SceUID in_fd = sceIoOpen(src, SCE_O_RDONLY, 0);
     if (in_fd < 0) return false;
@@ -232,18 +204,15 @@ bool sys_copy_file(const char *src, const char *dst) {
     sceIoClose(in_fd);
     return ok;
 }
-
 bool sys_rename(const char *old_path, const char *new_path) {
     if (!old_path || !new_path) return false;
     return sceIoRename(old_path, new_path) >= 0;
 }
-
 int64_t sys_file_size(const char *path) {
     SceIoStat st;
     if (sceIoGetstat(path, &st) < 0) return -1;
     return (int64_t)st.st_size;
 }
-
 void *sys_read_file_all(const char *path, size_t *out_size) {
     if (out_size) *out_size = 0;
     SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
@@ -270,7 +239,6 @@ void *sys_read_file_all(const char *path, size_t *out_size) {
     if (out_size) *out_size = total;
     return buf;
 }
-
 bool sys_write_file_all(const char *path, const void *data, size_t size) {
     SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
     if (fd < 0) return false;
@@ -286,11 +254,9 @@ bool sys_write_file_all(const char *path, const void *data, size_t size) {
     sceIoClose(fd);
     return ok;
 }
-
 int sys_list_dir(const char *dir_path, DirEntryInfo **out_entries) {
     *out_entries = NULL;
     if (!dir_path || !dir_path[0]) return 0;
-
     SceUID dfd = sceIoDopen(dir_path);
     if (dfd < 0) {
         const char *cs = strstr(dir_path, ":/");
@@ -305,7 +271,6 @@ int sys_list_dir(const char *dir_path, DirEntryInfo **out_entries) {
         }
     }
     if (dfd < 0) return 0;
-
     int cap = 32;
     int count = 0;
     DirEntryInfo *arr = (DirEntryInfo *)malloc((size_t)cap * sizeof(DirEntryInfo));
@@ -313,10 +278,8 @@ int sys_list_dir(const char *dir_path, DirEntryInfo **out_entries) {
         sceIoDclose(dfd);
         return 0;
     }
-
     size_t dlen = strlen(dir_path);
     bool has_slash = (dlen > 0 && dir_path[dlen - 1] == '/');
-
     SceIoDirent ent;
     memset(&ent, 0, sizeof(ent));
     while (sceIoDread(dfd, &ent) > 0) {
@@ -350,30 +313,24 @@ int sys_list_dir(const char *dir_path, DirEntryInfo **out_entries) {
     *out_entries = arr;
     return count;
 }
-
 void sys_free_dir_list(DirEntryInfo *entries) {
     free(entries);
 }
-
 static uint16_t rd16(const uint8_t *p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
 }
-
 static uint32_t rd32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
-
 bool sys_extract_sfo_mem(const void *buf, size_t len, SfoInfo *out) {
     if (!buf || !out || len < 20) return false;
     memset(out, 0, sizeof(*out));
     const uint8_t *d = (const uint8_t *)buf;
     if (d[0] != 0x00 || d[1] != 'P' || d[2] != 'S' || d[3] != 'F') return false;
-
     uint32_t key_off = rd32(d + 8);
     uint32_t data_off = rd32(d + 12);
     uint32_t count = rd32(d + 16);
     if (20 + (size_t)count * 16 > len) return false;
-
     char title_en[256] = "";
     for (uint32_t i = 0; i < count; i++) {
         const uint8_t *e = d + 20 + i * 16;
@@ -381,17 +338,14 @@ bool sys_extract_sfo_mem(const void *buf, size_t len, SfoInfo *out) {
         uint16_t dtype = rd16(e + 2);
         uint32_t dlen = rd32(e + 4);
         uint32_t voff = rd32(e + 12);
-
         if ((size_t)key_off + koff >= len) continue;
         const char *key = (const char *)(d + key_off + koff);
         size_t max_k = len - (key_off + koff);
         if (strnlen(key, max_k) == max_k) continue;
-
         if ((size_t)data_off + voff >= len) continue;
         size_t avail = len - (data_off + voff);
         if (dlen > avail) dlen = (uint32_t)avail;
         const char *val = (const char *)(d + data_off + voff);
-
         if (dtype == 0x0204 || dtype == 0x0004) {
             char tmp[256];
             size_t cp = dlen < sizeof(tmp) - 1 ? dlen : sizeof(tmp) - 1;
@@ -422,7 +376,6 @@ bool sys_extract_sfo_mem(const void *buf, size_t len, SfoInfo *out) {
     out->valid = true;
     return true;
 }
-
 bool sys_extract_sfo(const char *sfo_path, SfoInfo *out) {
     if (out) memset(out, 0, sizeof(*out));
     size_t sz = 0;
@@ -432,7 +385,6 @@ bool sys_extract_sfo(const char *sfo_path, SfoInfo *out) {
     free(data);
     return ok;
 }
-
 bool sys_extract_pbp_sfo_and_icon(const char *pbp_path, SfoInfo *out_sfo,
                                   const char *out_icon_path, const char *out_pic1_path) {
     SceUID fd = sceIoOpen(pbp_path, SCE_O_RDONLY, 0);
@@ -448,7 +400,6 @@ bool sys_extract_pbp_sfo_and_icon(const char *pbp_path, SfoInfo *out_sfo,
     uint32_t off_pic1 = rd32(hdr + 20);
     uint32_t off_snd0 = rd32(hdr + 24);
     (void)off_pic0;
-
     bool ok = false;
     if (out_sfo && off_icon > off_sfo && (off_icon - off_sfo) < 65536) {
         uint32_t sz = off_icon - off_sfo;
@@ -486,7 +437,6 @@ bool sys_extract_pbp_sfo_and_icon(const char *pbp_path, SfoInfo *out_sfo,
     sceIoClose(fd);
     return ok;
 }
-
 bool sys_does_app_exist(const char *title_id) {
     if (!title_id || !title_id[0]) return false;
     static const char *mounts[5] = { "ux0:/app", "ur0:/app", "gro0:/app", "uma0:/app", "vs0:/app" };
@@ -500,43 +450,106 @@ bool sys_does_app_exist(const char *title_id) {
     }
     return false;
 }
-
-int sys_execute_uri(const char *uri) {
-    if (!uri || !uri[0]) return -1;
-
+static void write_launch_hint(const char *uri) {
+    const char *p = strstr(uri, "psgm:play?titleid=");
+    if (!p) return;
+    p += strlen("psgm:play?titleid=");
+    char tid[10];
+    int n = 0;
+    while (n < 9 && ((p[n] >= 'A' && p[n] <= 'Z') || (p[n] >= '0' && p[n] <= '9'))) { tid[n] = p[n]; n++; }
+    if (n != 9) return;
+    tid[9] = 0;
+    sys_create_dir_recursive("ux0:/data/ReturnToLauncher");
+    sys_write_file_all("ux0:/data/ReturnToLauncher/launch.txt", tid, 9);
+}
+#define VALD "ux0:/data/VitaAutoLauncher"
+static bool uri_tid(const char *uri, char *tid) {
+    const char *p = strstr(uri, "titleid=");
+    if (!p) return false;
+    p += 8;
+    int n = 0;
+    while (n < 9 && ((p[n] >= 'A' && p[n] <= 'Z') || (p[n] >= '0' && p[n] <= '9'))) { tid[n] = p[n]; n++; }
+    tid[n] = 0;
+    return n == 9;
+}
+static int s_val_cover = 0;
+static int val_note(const char *uri) {
+    s_val_cover = 0;
+    if (!sys_does_file_exist(VALD "/config.txt") || sys_does_file_exist(VALD "/disabled")) return 0;
+    char tid[10] = "";
+    bool has = uri_tid(uri, tid);
+    if (has && strcmp(tid, "MODFLWC01") == 0) return 0;
+    if (!has || strncmp(tid, "NPXS", 4) == 0) { sys_write_file_all(VALD "/return", "1", 1); return 2; }
+    sys_write_file_all(VALD "/launched", tid, 9);
+    if (!sys_does_file_exist(VALD "/nocover")) {
+        int found[2] = { 0, 0 };
+        if (_vshKernelSearchModuleByName("ValCover", found) >= 0) { valCoverShow(5000); s_val_cover = 1; }
+    }
+    return 1;
+}
+static void val_undo(int note) {
+    if (s_val_cover) valCoverHide();
+    s_val_cover = 0;
+    if (note == 1) sys_delete_file(VALD "/launched");
+    if (note == 2) sys_delete_file(VALD "/return");
+}
+static int exec_uri(const char *uri, bool resend) {
+    write_launch_hint(uri);
     int rc = sceAppMgrLaunchAppByUri(0xFFFFF, uri);
-    if (rc >= 0) return rc;
+    if (rc >= 0) {
+        (void)resend;
+        if (strncmp(uri, "psgm:play", 9) == 0) sceKernelExitProcess(0);
+        return rc;
+    }
     for (int attempt = 0; attempt < 2; attempt++) {
         sceKernelDelayThread(50000);
         rc = sceAppMgrLaunchAppByUri(0x20000, uri);
-        if (rc >= 0) return rc;
+        if (rc >= 0) { if (strncmp(uri, "psgm:play", 9) == 0) sceKernelExitProcess(0); return rc; }
     }
     return rc;
 }
-
+int sys_execute_uri(const char *uri) {
+    if (!uri || !uri[0]) return -1;
+    int note = val_note(uri);
+    int rc = exec_uri(uri, note == 1);
+    if (rc < 0) val_undo(note);
+    return rc;
+}
 int sys_launch_app(const char *title_id) {
     if (!title_id || !title_id[0]) return -1;
     char uri[128];
     snprintf(uri, sizeof(uri), "psgm:play?titleid=%s", title_id);
-    int rc = sys_execute_uri(uri);
-    if (rc >= 0) return rc;
-    return sceAppMgrLaunchAppByName(0x60000, title_id, "");
+    int note = val_note(uri);
+    int rc = exec_uri(uri, note == 1);
+    if (rc < 0) { char hb[10]; snprintf(hb, sizeof(hb), "%.9s", title_id); sys_write_file_all("ux0:/data/ReturnToLauncher/launch.txt", hb, 9); }
+    if (rc < 0) rc = sceAppMgrLaunchAppByName(0x60000, title_id, "");
+    if (rc < 0) val_undo(note);
+    return rc;
 }
-
+int sys_launch_sysapp(const char *title_id) {
+    if (!title_id || !title_id[0]) return -1;
+    int rc = sceAppMgrLaunchAppByName2(title_id, NULL, NULL);
+    if (rc < 0) rc = sceAppMgrLaunchAppByName(0x60000, title_id, NULL);
+    if (rc < 0) rc = sceAppMgrLaunchAppByName2ForShell(title_id, NULL, NULL);
+    return rc;
+}
+int sys_open_settings(void) {
+    return sceAppMgrLaunchAppByUri(0xFFFFF, "settings_dlg:");
+}
 void sys_launch_eboot(const char *eboot_path) {
     if (!eboot_path || !eboot_path[0]) return;
     sceAppMgrLoadExec(eboot_path, NULL, NULL);
 }
-
 void sys_reboot(void) {
-    scePowerRequestColdReset();
+    for (int attempt = 0; attempt < 3; attempt++) {
+        scePowerRequestColdReset();
+        for (int i = 0; i < 20; i++) sceKernelDelayThread(100 * 1000);
+    }
 }
-
 void sys_exit(void) {
     sceKernelExitProcess(0);
     while (1) { sceKernelDelayThread(100000); }
 }
-
 static bool promoter_load_modules(void) {
     static bool s_paf_loaded = false;
     if (!s_paf_loaded && sceSysmoduleIsLoadedInternal(SCE_SYSMODULE_INTERNAL_PAF) != 0) {
@@ -557,7 +570,6 @@ static bool promoter_load_modules(void) {
     }
     return true;
 }
-
 bool sys_install_vpk(const char *vpk_path) {
     if (!vpk_path || !sys_does_file_exist(vpk_path)) return false;
     const char *tmp_dir = "ux0:/temp/mf_vpk_install";
@@ -578,10 +590,8 @@ bool sys_install_vpk(const char *vpk_path) {
     }
     return true;
 }
-
 static volatile int s_vpk_job = 0;
 static char s_vpk_job_path[256];
-
 static int vpk_install_thread(SceSize args, void *argp) {
     (void)args;
     (void)argp;
@@ -589,7 +599,6 @@ static int vpk_install_thread(SceSize args, void *argp) {
     s_vpk_job = ok ? 2 : 3;
     return sceKernelExitDeleteThread(0);
 }
-
 bool sys_install_vpk_begin(const char *vpk_path) {
     if (!vpk_path || !vpk_path[0]) return false;
     if (s_vpk_job == 1) return false;
@@ -608,26 +617,21 @@ bool sys_install_vpk_begin(const char *vpk_path) {
     }
     return true;
 }
-
 int sys_install_vpk_poll(void) {
     int st = s_vpk_job;
     if (st == 2 || st == 3) s_vpk_job = 0;
     return st;
 }
-
 bool sys_uninstall_app(const char *title_id, int *out_rc) {
     if (out_rc) *out_rc = -1;
     if (!title_id || strlen(title_id) != 9) return false;
-
     if (strcmp(title_id, "MODFLWC01") == 0 || strncmp(title_id, "NPXS", 4) == 0) return false;
-
     if (!promoter_load_modules()) return false;
     int rc = scePromoterUtilityInit();
     if (rc < 0) {
         if (out_rc) *out_rc = rc;
         return false;
     }
-
     int del_rc = scePromoterUtilityDeletePkg(title_id);
     if (del_rc >= 0) {
         int state = 1;
@@ -643,18 +647,15 @@ bool sys_uninstall_app(const char *title_id, int *out_rc) {
             del_rc = res;
         }
     }
-
     scePromoterUtilityExit();
     if (out_rc) *out_rc = del_rc;
     return (del_rc >= 0);
 }
-
 void sys_lock_home_button(void) {
     if (s_shellutil_inited) {
         sceShellUtilLock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN);
     }
 }
-
 void sys_unlock_home_button(void) {
     if (s_shellutil_inited) {
         sceShellUtilUnlock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN);

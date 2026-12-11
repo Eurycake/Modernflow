@@ -4,57 +4,45 @@
 #include "platform/vita_gfx.h"
 #include "platform/vita_input.h"
 #include "platform/vita_sys.h"
-
 #include <stdio.h>
 #include <string.h>
-
 static void get_timestamp(char *out, size_t max_len) {
     int y, m, d, hh, mm, ss;
     sys_get_datetime(&y, &m, &d, &hh, &mm, &ss);
     snprintf(out, max_len, "%04d_%02d_%02d_%02d%02d%02d", y, m, d, hh, mm, ss);
 }
-
 void recovery_run(void) {
     int lang_id = lang_default_from_vita_system(sys_get_language());
     lang_load(lang_id);
-
     vita2d_texture *btn_x = gfx_load_image("app0:/DATA/x.png");
     vita2d_texture *btn_o = gfx_load_image("app0:/DATA/o.png");
-
     int menu = 0;
     int sel = 0;
     char res_title[128] = "";
     char res_info[512] = "";
-
     unsigned int grey = gfx_rgba(58, 58, 58, 255);
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     unsigned int muted = gfx_rgba(200, 200, 200, 200);
-
     bool running = true;
     while (running) {
         input_update(false);
-
         gfx_begin_frame();
         gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(0, 0, 0, 255));
-
         if (menu == 0) {
             gfx_draw_text(24, 18, 22, white, lang_get(LK_Recovery_Tools));
             gfx_fill_rect(0, 62, SCREEN_W, 3, white);
             gfx_draw_text_wrapped(24, 80, SCREEN_W - 48, 26, 20, muted,
                                   lang_get(LK_Recovery_Tools_Info), 3);
-
             const char *opts[4] = { lang_get(LK_Delete_Cache), lang_get(LK_Reset_Config), lang_get(LK_Full_Reset), lang_get(LK_Exit) };
             for (int i = 0; i < 4; i++) {
                 float y = 160.0f + i * 48.0f;
                 if (i == sel) gfx_fill_rect(0, y - 8, SCREEN_W, 42, grey);
                 gfx_draw_text(24, y, 22, white, opts[i]);
             }
-
             if (btn_x) gfx_draw_image(btn_x, 700, 500);
             gfx_draw_text(730, 498, 20, white, lang_get(LK_Select));
             if (btn_o) gfx_draw_image(btn_o, 830, 500);
             gfx_draw_text(860, 498, 20, white, lang_get(LK_Close));
-
             if (input_repeated(SCE_CTRL_UP)) sel = (sel > 0) ? sel - 1 : 3;
             if (input_repeated(SCE_CTRL_DOWN)) sel = (sel + 1) % 4;
             if (input_cancel_pressed()) running = false;
@@ -72,12 +60,10 @@ void recovery_run(void) {
             gfx_draw_text(24, 18, 22, white, hdr);
             gfx_fill_rect(0, 62, SCREEN_W, 3, white);
             gfx_draw_text_wrapped(24, 84, SCREEN_W - 48, 27, 20, white, msg, 10);
-
             if (btn_x) gfx_draw_image(btn_x, 700, 500);
             gfx_draw_text(730, 498, 20, white, lang_get(LK_Confirm));
             if (btn_o) gfx_draw_image(btn_o, 830, 500);
             gfx_draw_text(860, 498, 20, white, lang_get(LK_Cancel));
-
             if (input_cancel_pressed()) { menu = 0; }
             else if (input_accept_pressed()) {
                 if (menu == 1) {
@@ -118,10 +104,8 @@ void recovery_run(void) {
             gfx_draw_text(860, 498, 20, white, lang_get(LK_Close));
             if (input_accept_pressed() || input_cancel_pressed()) menu = 0;
         }
-
         gfx_end_frame();
     }
-
     gfx_free_image(btn_x);
     gfx_free_image(btn_o);
 }

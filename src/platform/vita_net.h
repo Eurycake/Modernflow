@@ -1,34 +1,23 @@
 #ifndef MODERNFLOW_VITA_NET_H
-#define MODERNFLOW_VITA_NET_H
-
+#define MODERNFLOW_VITA_NET_H 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif
-
 void net_init(void);
 void net_shutdown(void);
 bool net_is_wifi_enabled(void);
-
 bool net_download_file(const char *url, const char *dest_path);
-
 bool net_download_image(const char *url, const char *dest_path);
-
 char *net_http_get_string(const char *url, const char *auth_bearer, size_t *out_len);
-
 char *net_http_post_ocr_jpeg(const char *url, const char *ocr_apikey,
                              const uint8_t *jpeg_buf, size_t jpeg_len, size_t *out_len);
-
 void net_clear_last_error(void);
 const char *net_get_last_error(void);
-
 void net_url_encode_segment(const char *src, char *dst, size_t max_len);
-
 #ifdef __cplusplus
 }
 #endif
-
 #endif

@@ -1,0 +1,29 @@
+diff --git a/plugin/main.c b/plugin/main.c
+index c4e8aa7..fd7314b 100644
+--- a/plugin/main.c
++++ b/plugin/main.c
+@@ -38,11 +38,11 @@ static int cover_version;       // 0: none, or an older one
+ #define TITLEID_LEN    9
+ #define MAX_RUNNING    8
+ 
+-#define POLL_US          100000  // how often the foreground app is checked (100 ms)
+-#define EXIT_WAIT_POLLS  4       // checks on an empty LiveArea before redirecting (400 ms)
+-#define LAUNCHED_POLLS   300     // how long to wait for an announced app to appear (30 s)
++#define POLL_US          50000   // ModernFlow: 50 ms (was 100 ms)
++#define EXIT_WAIT_POLLS  1       // ModernFlow: redirect on first empty LiveArea (was 400 ms)
++#define LAUNCHED_POLLS   600     // 30 s at 50 ms
+ #define JUST_STARTED_US  10000000 // an app this new is given longer to come back (10 s)
+-#define RESTART_POLLS    40      // checks on an empty LiveArea for such an app (4 s)
++#define RESTART_POLLS    20      // ModernFlow: 1 s for apps under 10 s old (was 4 s)
+ 
+ #define BTN_SKIP       SCE_CTRL_SELECT
+ #define BTN_DISABLE    (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)
+@@ -419,7 +419,7 @@ static void ps_twice(void) {
+ // With the lock screen disabled, LiveArea is on show from startup until the launcher
+ // opens. With a lock screen we must not cover anything: it has to be seen.
+ 
+-#define BOOT_COVER_POLLS 150     // give up after 15 s, whatever happens
++#define BOOT_COVER_POLLS 300     // 15 s at 50 ms
+ #define BOOT_LAUNCH_MS   5000
+ 
+ static int boot_covering = 0;

@@ -1,0 +1,3 @@
+Vita Auto Launcher (VitaAutoLauncher.suprx, ValCover.skprx) by Fanatiikon
+https://github.com/Fanatiikon/vita-auto-launcher  (release v1.4.0)
+Bundled unmodified so ModernFlow can install them. No license file is published in the repository; all rights belong to the author.

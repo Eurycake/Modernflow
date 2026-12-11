@@ -2,18 +2,15 @@
 #include "platform/vita_gfx.h"
 #include "platform/vita_sys.h"
 #include "core/types.h"
-
 #include <psp2/kernel/threadmgr.h>
 #include <png.h>
 #include <jpeglib.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#define MAX_TEX_CACHE    896
-#define MAX_REQ_QUEUE    256
-#define NUM_TEX_WORKERS  2
-
+#define MAX_TEX_CACHE 896
+#define MAX_REQ_QUEUE 256
+#define NUM_TEX_WORKERS 3
 typedef struct {
     char path[512];
     uint32_t hash;
@@ -22,7 +19,6 @@ typedef struct {
     uint64_t last_used;
     bool failed;
 } TexCacheSlot;
-
 static uint32_t fnv1a_path(const char *s) {
     uint32_t h = 2166136261u;
     if (!s) return h;
@@ -32,7 +28,6 @@ static uint32_t fnv1a_path(const char *s) {
     }
     return h;
 }
-
 typedef struct {
     char path[512];
     uint32_t gen;
@@ -42,33 +37,25 @@ typedef struct {
     bool decoded;
     bool failed;
 } TexJob;
-
 static TexCacheSlot s_cache[MAX_TEX_CACHE];
 static size_t s_total_vram = 0;
 static size_t s_max_vram = 64 * 1024 * 1024;
 static uint64_t s_frame_tick = 1;
-
 static TexJob s_queue[MAX_REQ_QUEUE];
 static int s_q_count = 0;
-
 static char s_in_flight[NUM_TEX_WORKERS][512];
-
 static TexJob *s_done_list[MAX_REQ_QUEUE];
 static int s_done_count = 0;
-
 static volatile uint32_t s_generation = 1;
 static volatile bool s_running = false;
-
 static SceUID s_mutex = -1;
 static SceUID s_sema = -1;
 static SceUID s_threads[NUM_TEX_WORKERS];
-
 typedef struct {
     const uint8_t *data;
     size_t size;
     size_t pos;
 } PngMemReader;
-
 static void png_mem_read_cb(png_structp png_ptr, png_bytep out, png_size_t count) {
     PngMemReader *r = (PngMemReader *)png_get_io_ptr(png_ptr);
     if (!r || r->pos + count > r->size) {
@@ -78,7 +65,6 @@ static void png_mem_read_cb(png_structp png_ptr, png_bytep out, png_size_t count
     memcpy(out, r->data + r->pos, count);
     r->pos += count;
 }
-
 static uint8_t *downsample_rgba_2x(uint8_t *rgba, uint32_t *io_w, uint32_t *io_h) {
     uint32_t w = *io_w, h = *io_h;
     uint32_t nw = w / 2, nh = h / 2;
@@ -103,7 +89,6 @@ static uint8_t *downsample_rgba_2x(uint8_t *rgba, uint32_t *io_w, uint32_t *io_h
     *io_h = nh;
     return out;
 }
-
 static uint8_t *decode_png_mem(const uint8_t *buf, size_t sz, uint32_t *out_w, uint32_t *out_h) {
     if (!buf || sz < 8 || png_sig_cmp(buf, 0, 8) != 0) return NULL;
     png_structp png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
@@ -112,28 +97,23 @@ static uint8_t *decode_png_mem(const uint8_t *buf, size_t sz, uint32_t *out_w, u
         if (png_ptr) png_destroy_read_struct(&png_ptr, info_ptr ? &info_ptr : NULL, NULL);
         return NULL;
     }
-
     uint8_t *pixels = NULL;
     if (setjmp(png_jmpbuf(png_ptr))) {
         free(pixels);
         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
         return NULL;
     }
-
     PngMemReader mr = { buf, sz, 8 };
     png_set_read_fn(png_ptr, &mr, png_mem_read_cb);
     png_set_sig_bytes(png_ptr, 8);
     png_read_info(png_ptr, info_ptr);
-
     png_uint_32 w = png_get_image_width(png_ptr, info_ptr);
     png_uint_32 h = png_get_image_height(png_ptr, info_ptr);
     png_byte color_type = png_get_color_type(png_ptr, info_ptr);
     png_byte bit_depth = png_get_bit_depth(png_ptr, info_ptr);
-
     if (w == 0 || h == 0 || w > 2048 || h > 2048) {
         longjmp(png_jmpbuf(png_ptr), 1);
     }
-
     bool has_trns = (png_get_valid(png_ptr, info_ptr, PNG_INFO_tRNS) != 0);
     if (bit_depth == 16) png_set_strip_16(png_ptr);
     if (color_type == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png_ptr);
@@ -143,60 +123,48 @@ static uint8_t *decode_png_mem(const uint8_t *buf, size_t sz, uint32_t *out_w, u
         png_set_filler(png_ptr, 0xFF, PNG_FILLER_AFTER);
     if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA)
         png_set_gray_to_rgb(png_ptr);
-
     png_read_update_info(png_ptr, info_ptr);
     if (png_get_rowbytes(png_ptr, info_ptr) != (size_t)w * 4) {
         longjmp(png_jmpbuf(png_ptr), 1);
     }
-
     pixels = (uint8_t *)malloc((size_t)w * (size_t)h * 4);
     if (!pixels) longjmp(png_jmpbuf(png_ptr), 1);
-
     png_bytep *rows = (png_bytep *)malloc((size_t)h * sizeof(png_bytep));
     if (!rows) { free(pixels); pixels = NULL; longjmp(png_jmpbuf(png_ptr), 1); }
     for (png_uint_32 y = 0; y < h; y++) rows[y] = pixels + (size_t)y * w * 4;
-
     png_read_image(png_ptr, rows);
     free(rows);
     png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
-
     *out_w = w;
     *out_h = h;
     return pixels;
 }
-
 typedef struct {
     struct jpeg_error_mgr pub;
     jmp_buf env;
 } JpegErr;
-
 static void jpeg_err_exit(j_common_ptr cinfo) {
     JpegErr *e = (JpegErr *)cinfo->err;
     longjmp(e->env, 1);
 }
-
 static uint8_t *decode_jpeg_mem(const uint8_t *buf, size_t sz, uint32_t max_w, uint32_t max_h,
                                 uint32_t *out_w, uint32_t *out_h) {
     if (!buf || sz < 4 || buf[0] != 0xFF || buf[1] != 0xD8) return NULL;
-
     struct jpeg_decompress_struct cinfo;
     JpegErr jerr;
     cinfo.err = jpeg_std_error(&jerr.pub);
     jerr.pub.error_exit = jpeg_err_exit;
-
     uint8_t *pixels = NULL;
     if (setjmp(jerr.env)) {
         free(pixels);
         jpeg_destroy_decompress(&cinfo);
         return NULL;
     }
-
     jpeg_create_decompress(&cinfo);
     jpeg_mem_src(&cinfo, buf, (unsigned long)sz);
     jpeg_read_header(&cinfo, TRUE);
     cinfo.out_color_space = JCS_EXT_RGBA;
     cinfo.dct_method = JDCT_IFAST;
-
     uint32_t denom = 1;
     if (cinfo.image_width > 2048 || cinfo.image_height > 2048) {
         while (denom < 8 && ((cinfo.image_width / denom) > 2048 || (cinfo.image_height / denom) > 2048)) {
@@ -214,36 +182,28 @@ static uint8_t *decode_jpeg_mem(const uint8_t *buf, size_t sz, uint32_t max_w, u
         cinfo.scale_num = 1;
         cinfo.scale_denom = denom;
     }
-
     jpeg_start_decompress(&cinfo);
-
     uint32_t w = cinfo.output_width;
     uint32_t h = cinfo.output_height;
     if (w == 0 || h == 0 || w > 2048 || h > 2048 || cinfo.output_components != 4) {
         longjmp(jerr.env, 1);
     }
-
     pixels = (uint8_t *)malloc((size_t)w * (size_t)h * 4);
     if (!pixels) longjmp(jerr.env, 1);
-
     while (cinfo.output_scanline < h) {
         JSAMPROW row = pixels + (size_t)cinfo.output_scanline * w * 4;
         jpeg_read_scanlines(&cinfo, &row, 1);
     }
-
     jpeg_finish_decompress(&cinfo);
     jpeg_destroy_decompress(&cinfo);
-
     *out_w = w;
     *out_h = h;
     return pixels;
 }
-
 static uint8_t *trim_transparent_rgba(uint8_t *rgba, uint32_t *io_w, uint32_t *io_h) {
     if (!rgba || !io_w || !io_h) return rgba;
     uint32_t w = *io_w, h = *io_h;
     if (w < 4 || h < 4) return rgba;
-
     uint32_t min_x = w, max_x = 0, min_y = h, max_y = 0;
     for (uint32_t y = 0; y < h; y++) {
         const uint8_t *row = rgba + (size_t)y * w * 4;
@@ -257,16 +217,13 @@ static uint8_t *trim_transparent_rgba(uint8_t *rgba, uint32_t *io_w, uint32_t *i
         }
     }
     if (min_x > max_x || min_y > max_y) return rgba;
-
     if (min_x > 0) min_x--;
     if (min_y > 0) min_y--;
     if (max_x + 1 < w) max_x++;
     if (max_y + 1 < h) max_y++;
-
     uint32_t nw = max_x - min_x + 1;
     uint32_t nh = max_y - min_y + 1;
     if (nw == w && nh == h) return rgba;
-
     uint8_t *cropped = (uint8_t *)malloc((size_t)nw * (size_t)nh * 4);
     if (!cropped) return rgba;
     for (uint32_t y = 0; y < nh; y++) {
@@ -279,7 +236,6 @@ static uint8_t *trim_transparent_rgba(uint8_t *rgba, uint32_t *io_w, uint32_t *i
     *io_h = nh;
     return cropped;
 }
-
 static uint8_t *decode_image_file(const char *path, uint32_t *out_w, uint32_t *out_h) {
     size_t sz = 0;
     uint8_t *buf = (uint8_t *)sys_read_file_all(path, &sz);
@@ -287,7 +243,6 @@ static uint8_t *decode_image_file(const char *path, uint32_t *out_w, uint32_t *o
         free(buf);
         return NULL;
     }
-
     bool is_logo = (path && (strncmp(path, MF_LOGOS_DIR, strlen(MF_LOGOS_DIR)) == 0 ||
                              strstr(path, "/LOGOS/") != NULL));
     bool is_wide = (path && strstr(path, "_wide.") != NULL);
@@ -295,7 +250,6 @@ static uint8_t *decode_image_file(const char *path, uint32_t *out_w, uint32_t *o
                                           strstr(path, "/COVERS/") != NULL));
     uint32_t cap_w = is_cover ? 512 : 960;
     uint32_t cap_h = is_cover ? 512 : 544;
-
     uint8_t *rgba = NULL;
     if (buf[0] == 0xFF && buf[1] == 0xD8) {
         rgba = decode_jpeg_mem(buf, sz, cap_w, cap_h, out_w, out_h);
@@ -304,7 +258,7 @@ static uint8_t *decode_image_file(const char *path, uint32_t *out_w, uint32_t *o
         if (rgba) {
             for (int pass = 0; pass < 2; pass++) {
                 bool over_hw = (*out_w > 2048 || *out_h > 2048);
-                bool can_half = !is_logo && ((*out_w / 2) >= cap_w && (*out_h / 2) >= cap_h);
+                bool can_half = !is_logo && ((*out_w / 2) * 100 >= cap_w * 95 && (*out_h / 2) * 100 >= cap_h * 95);
                 if (!over_hw && !can_half) break;
                 rgba = downsample_rgba_2x(rgba, out_w, out_h);
             }
@@ -316,26 +270,21 @@ static uint8_t *decode_image_file(const char *path, uint32_t *out_w, uint32_t *o
     }
     return rgba;
 }
-
 static int async_worker(SceSize args, void *argp) {
     int wid = (args >= sizeof(int) && argp) ? *(int *)argp : 0;
     if (wid < 0 || wid >= NUM_TEX_WORKERS) wid = 0;
-
     while (s_running) {
         sceKernelWaitSema(s_sema, 1, NULL);
         if (!s_running) break;
-
         TexJob job;
         bool has_job = false;
         sceKernelLockMutex(s_mutex, 1, NULL);
         if (s_q_count > 0) {
-
             job = s_queue[--s_q_count];
             snprintf(s_in_flight[wid], sizeof(s_in_flight[wid]), "%s", job.path);
             has_job = true;
         }
         sceKernelUnlockMutex(s_mutex, 1);
-
         if (!has_job) continue;
         if (job.gen != s_generation) {
             sceKernelLockMutex(s_mutex, 1, NULL);
@@ -343,10 +292,8 @@ static int async_worker(SceSize args, void *argp) {
             sceKernelUnlockMutex(s_mutex, 1);
             continue;
         }
-
         uint32_t w = 0, h = 0;
         uint8_t *rgba = decode_image_file(job.path, &w, &h);
-
         if (job.gen != s_generation) {
             free(rgba);
             sceKernelLockMutex(s_mutex, 1, NULL);
@@ -354,7 +301,6 @@ static int async_worker(SceSize args, void *argp) {
             sceKernelUnlockMutex(s_mutex, 1);
             continue;
         }
-
         TexJob *done = (TexJob *)malloc(sizeof(TexJob));
         if (!done) {
             free(rgba);
@@ -369,7 +315,6 @@ static int async_worker(SceSize args, void *argp) {
         done->h = h;
         done->decoded = (rgba != NULL);
         done->failed = (rgba == NULL);
-
         sceKernelLockMutex(s_mutex, 1, NULL);
         if (s_done_count < MAX_REQ_QUEUE && done->gen == s_generation) {
             s_done_list[s_done_count++] = done;
@@ -382,7 +327,6 @@ static int async_worker(SceSize args, void *argp) {
     }
     return 0;
 }
-
 void async_tex_init(size_t max_vram_bytes) {
     if (s_running) return;
     if (max_vram_bytes > 0) s_max_vram = max_vram_bytes;
@@ -393,7 +337,6 @@ void async_tex_init(size_t max_vram_bytes) {
     s_done_count = 0;
     s_generation = 1;
     s_running = true;
-
     s_mutex = sceKernelCreateMutex("mf_tex_mtx", 0, 0, NULL);
     s_sema = sceKernelCreateSema("mf_tex_sem", 0, 0, MAX_REQ_QUEUE * 2, NULL);
     for (int i = 0; i < NUM_TEX_WORKERS; i++) {
@@ -406,7 +349,6 @@ void async_tex_init(size_t max_vram_bytes) {
         }
     }
 }
-
 void async_tex_shutdown(void) {
     if (!s_running) return;
     s_running = false;
@@ -422,7 +364,6 @@ void async_tex_shutdown(void) {
     if (s_sema >= 0) { sceKernelDeleteSema(s_sema); s_sema = -1; }
     if (s_mutex >= 0) { sceKernelDeleteMutex(s_mutex); s_mutex = -1; }
 }
-
 void async_tex_bump_generation(void) {
     sceKernelLockMutex(s_mutex, 1, NULL);
     s_generation++;
@@ -434,7 +375,6 @@ void async_tex_bump_generation(void) {
     s_done_count = 0;
     sceKernelUnlockMutex(s_mutex, 1);
 }
-
 static void evict_lru_if_needed(size_t needed_bytes) {
     bool waited = false;
     while (s_total_vram + needed_bytes > s_max_vram) {
@@ -456,7 +396,6 @@ static void evict_lru_if_needed(size_t needed_bytes) {
         memset(&s_cache[victim], 0, sizeof(TexCacheSlot));
     }
 }
-
 static int find_cache_slot(const char *path) {
     uint32_t h = fnv1a_path(path);
     for (int i = 0; i < MAX_TEX_CACHE; i++) {
@@ -466,7 +405,6 @@ static int find_cache_slot(const char *path) {
     }
     return -1;
 }
-
 static int alloc_cache_slot(void) {
     for (int i = 0; i < MAX_TEX_CACHE; i++) {
         if (!s_cache[i].path[0]) return i;
@@ -487,8 +425,9 @@ static int alloc_cache_slot(void) {
     memset(&s_cache[victim], 0, sizeof(TexCacheSlot));
     return victim;
 }
-
+static bool s_up_active_path(const char *path);
 static bool is_inflight_or_done_locked(const char *path) {
+    if (s_up_active_path(path)) return true;
     for (int w = 0; w < NUM_TEX_WORKERS; w++) {
         if (s_in_flight[w][0] && strcmp(s_in_flight[w], path) == 0) return true;
     }
@@ -497,7 +436,6 @@ static bool is_inflight_or_done_locked(const char *path) {
     }
     return false;
 }
-
 vita2d_texture *async_tex_get_cached(const char *path) {
     if (!path || !path[0]) return NULL;
     int idx = find_cache_slot(path);
@@ -507,13 +445,11 @@ vita2d_texture *async_tex_get_cached(const char *path) {
     }
     return NULL;
 }
-
 bool async_tex_is_failed(const char *path) {
     if (!path || !path[0]) return false;
     int idx = find_cache_slot(path);
     return (idx >= 0) ? s_cache[idx].failed : false;
 }
-
 vita2d_texture *async_tex_request(const char *path) {
     if (!path || !path[0]) return NULL;
     int idx = find_cache_slot(path);
@@ -521,7 +457,6 @@ vita2d_texture *async_tex_request(const char *path) {
         s_cache[idx].last_used = s_frame_tick;
         return s_cache[idx].tex;
     }
-
     sceKernelLockMutex(s_mutex, 1, NULL);
     if (is_inflight_or_done_locked(path)) {
         sceKernelUnlockMutex(s_mutex, 1);
@@ -532,7 +467,6 @@ vita2d_texture *async_tex_request(const char *path) {
         if (strcmp(s_queue[i].path, path) == 0) { found_q = i; break; }
     }
     if (found_q >= 0) {
-
         if (found_q < s_q_count - 1) {
             TexJob tmp = s_queue[found_q];
             memmove(&s_queue[found_q], &s_queue[found_q + 1], (size_t)(s_q_count - 1 - found_q) * sizeof(TexJob));
@@ -552,16 +486,13 @@ vita2d_texture *async_tex_request(const char *path) {
     sceKernelUnlockMutex(s_mutex, 1);
     return NULL;
 }
-
 void async_tex_preload(const char *path) {
     if (!path || !path[0]) return;
     int idx = find_cache_slot(path);
     if (idx >= 0) {
-
         s_cache[idx].last_used = s_frame_tick;
         return;
     }
-
     sceKernelLockMutex(s_mutex, 1, NULL);
     if (s_q_count >= MAX_REQ_QUEUE - 8 || is_inflight_or_done_locked(path)) {
         sceKernelUnlockMutex(s_mutex, 1);
@@ -573,7 +504,6 @@ void async_tex_preload(const char *path) {
             return;
         }
     }
-
     if (s_q_count > 0) {
         memmove(&s_queue[1], &s_queue[0], (size_t)s_q_count * sizeof(TexJob));
     }
@@ -585,47 +515,52 @@ void async_tex_preload(const char *path) {
     sceKernelSignalSema(s_sema, 1);
     sceKernelUnlockMutex(s_mutex, 1);
 }
-
+static struct { TexJob *job; vita2d_texture *tex; uint32_t row; size_t bytes; } s_up = { NULL, NULL, 0, 0 };
+static void up_abort(void) {
+    if (s_up.tex) { vita2d_wait_rendering_done(); vita2d_free_texture(s_up.tex); }
+    if (s_up.job) { free(s_up.job->rgba); free(s_up.job); }
+    s_up.job = NULL; s_up.tex = NULL; s_up.row = 0; s_up.bytes = 0;
+}
+static volatile bool s_burst = false;
+void async_tex_set_burst(bool on) { s_burst = on; }
+bool async_tex_is_burst(void) { return s_burst; }
+static bool s_up_active_path(const char *path) {
+    if (!s_up.job) return false;
+    return !path || strcmp(s_up.job->path, path) == 0;
+}
 void async_tex_tick_ex(int max_uploads_per_frame, size_t max_bytes_per_frame) {
     s_frame_tick++;
     if (max_uploads_per_frame <= 0) max_uploads_per_frame = 4;
     if (max_bytes_per_frame == 0) max_bytes_per_frame = 2 * 1024 * 1024;
-
-    size_t uploaded_bytes = 0;
-    for (int u = 0; u < max_uploads_per_frame; u++) {
-        TexJob *done = NULL;
-        sceKernelLockMutex(s_mutex, 1, NULL);
-        if (s_done_count > 0) {
-            done = s_done_list[0];
-            memmove(&s_done_list[0], &s_done_list[1], (size_t)(s_done_count - 1) * sizeof(TexJob *));
-            s_done_count--;
-        }
-        sceKernelUnlockMutex(s_mutex, 1);
-
-        if (!done) break;
-
-        if (done->gen == s_generation && find_cache_slot(done->path) < 0) {
+    size_t slice = max_bytes_per_frame;
+    if (!s_burst) {
+        if (slice > 768 * 1024) slice = 768 * 1024;
+        if (slice < 128 * 1024) slice = 128 * 1024;
+    } else if (slice < 4 * 1024 * 1024) slice = 4 * 1024 * 1024;
+    size_t copied = 0;
+    int finished = 0;
+    while ((s_burst || finished < max_uploads_per_frame) && copied < slice) {
+        if (s_up.job && s_up.job->gen != s_generation) up_abort();
+        if (!s_up.job) {
+            TexJob *done = NULL;
+            sceKernelLockMutex(s_mutex, 1, NULL);
+            if (s_done_count > 0) {
+                done = s_done_list[0];
+                memmove(&s_done_list[0], &s_done_list[1], (size_t)(s_done_count - 1) * sizeof(TexJob *));
+                s_done_count--;
+            }
+            sceKernelUnlockMutex(s_mutex, 1);
+            if (!done) break;
+            if (done->gen != s_generation || find_cache_slot(done->path) >= 0) {
+                free(done->rgba); free(done);
+                continue;
+            }
             if (done->decoded && done->rgba && done->w > 0 && done->h > 0) {
                 size_t bytes = (size_t)done->w * (size_t)done->h * 4;
                 evict_lru_if_needed(bytes);
                 vita2d_texture *tex = vita2d_create_empty_texture_format(done->w, done->h, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR);
-                if (tex) {
-                    uint8_t *dst = (uint8_t *)vita2d_texture_get_datap(tex);
-                    uint32_t stride = vita2d_texture_get_stride(tex);
-                    for (uint32_t y = 0; y < done->h; y++) {
-                        memcpy(dst + y * stride, done->rgba + (size_t)y * done->w * 4, (size_t)done->w * 4);
-                    }
-                    vita2d_texture_set_filters(tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
-                    int slot = alloc_cache_slot();
-                    snprintf(s_cache[slot].path, sizeof(s_cache[slot].path), "%s", done->path);
-                    s_cache[slot].hash = fnv1a_path(done->path);
-                    s_cache[slot].tex = tex;
-                    s_cache[slot].vram_bytes = bytes;
-                    s_cache[slot].last_used = s_frame_tick;
-                    s_cache[slot].failed = false;
-                    s_total_vram += bytes;
-                    uploaded_bytes += bytes;
-                }
+                if (!tex) { free(done->rgba); free(done); continue; }
+                s_up.job = done; s_up.tex = tex; s_up.row = 0; s_up.bytes = bytes;
             } else {
                 int slot = alloc_cache_slot();
                 snprintf(s_cache[slot].path, sizeof(s_cache[slot].path), "%s", done->path);
@@ -634,18 +569,37 @@ void async_tex_tick_ex(int max_uploads_per_frame, size_t max_bytes_per_frame) {
                 s_cache[slot].vram_bytes = 0;
                 s_cache[slot].last_used = s_frame_tick;
                 s_cache[slot].failed = true;
+                free(done->rgba); free(done);
+                continue;
             }
         }
-        free(done->rgba);
-        free(done);
-        if (uploaded_bytes >= max_bytes_per_frame) break;
+        uint8_t *dst = (uint8_t *)vita2d_texture_get_datap(s_up.tex);
+        uint32_t stride = vita2d_texture_get_stride(s_up.tex);
+        size_t rowb = (size_t)s_up.job->w * 4;
+        while (s_up.row < s_up.job->h && copied < slice) {
+            memcpy(dst + (size_t)s_up.row * stride, s_up.job->rgba + (size_t)s_up.row * rowb, rowb);
+            s_up.row++;
+            copied += rowb;
+        }
+        if (s_up.row >= s_up.job->h) {
+            vita2d_texture_set_filters(s_up.tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+            int slot = alloc_cache_slot();
+            snprintf(s_cache[slot].path, sizeof(s_cache[slot].path), "%s", s_up.job->path);
+            s_cache[slot].hash = fnv1a_path(s_up.job->path);
+            s_cache[slot].tex = s_up.tex;
+            s_cache[slot].vram_bytes = s_up.bytes;
+            s_cache[slot].last_used = s_frame_tick;
+            s_cache[slot].failed = false;
+            s_total_vram += s_up.bytes;
+            free(s_up.job->rgba); free(s_up.job);
+            s_up.job = NULL; s_up.tex = NULL; s_up.row = 0; s_up.bytes = 0;
+            finished++;
+        }
     }
 }
-
 void async_tex_tick(int max_uploads_per_frame) {
     async_tex_tick_ex(max_uploads_per_frame, 2 * 1024 * 1024);
 }
-
 void async_tex_evict_path(const char *path) {
     if (!path || !path[0]) return;
     int idx = find_cache_slot(path);
@@ -658,7 +612,6 @@ void async_tex_evict_path(const char *path) {
         memset(&s_cache[idx], 0, sizeof(TexCacheSlot));
     }
 }
-
 void async_tex_clear_all(void) {
     async_tex_bump_generation();
     bool waited = false;
@@ -674,22 +627,19 @@ void async_tex_clear_all(void) {
     }
     s_total_vram = 0;
 }
-
 int async_tex_pending_count(void) {
     int n = 0;
     sceKernelLockMutex(s_mutex, 1, NULL);
-    n = s_q_count + s_done_count;
+    n = s_q_count + s_done_count + (s_up_active_path(NULL) ? 1 : 0);
     for (int w = 0; w < NUM_TEX_WORKERS; w++) {
         if (s_in_flight[w][0]) n++;
     }
     sceKernelUnlockMutex(s_mutex, 1);
     return n;
 }
-
 size_t async_tex_vram_used(void) {
     return s_total_vram;
 }
-
 size_t async_tex_vram_max(void) {
     return s_max_vram;
 }

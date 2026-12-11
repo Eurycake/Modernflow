@@ -1,54 +1,47 @@
 #ifndef MODERNFLOW_CORE_TYPES_H
-#define MODERNFLOW_CORE_TYPES_H
-
+#define MODERNFLOW_CORE_TYPES_H 
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-#define MF_DATA_DIR       "ux0:/data/ModernFlow"
-#define MF_CACHE_DIR      "ux0:/data/ModernFlow/CACHE"
-#define MF_COVERS_DIR     "ux0:/data/ModernFlow/COVERS"
+#define MF_DATA_DIR "ux0:/data/ModernFlow"
+#define MF_CACHE_DIR "ux0:/data/ModernFlow/CACHE"
+#define MF_COVERS_DIR "ux0:/data/ModernFlow/COVERS"
 #define MF_BACKGROUNDS_DIR "ux0:/data/ModernFlow/BACKGROUNDS"
-#define MF_LOGOS_DIR      "ux0:/data/ModernFlow/LOGOS"
+#define MF_LOGOS_DIR "ux0:/data/ModernFlow/LOGOS"
 #define MF_CUSTOM_ART_DIR "ux0:/data/ModernFlow/CUSTOM"
-#define MF_ICONS_DIR      "ux0:/data/ModernFlow/ICONS"
-#define MF_WALLPAPER_DIR  "ux0:/data/ModernFlow/WALLPAPER"
-#define MF_MUSIC_DIR      "ux0:/data/ModernFlow/MUSIC"
-#define MF_ROMS_DIR       "ux0:/data/ModernFlow/ROMS"
-#define MF_TITLES_DIR     "ux0:/data/ModernFlow/TITLES"
+#define MF_ICONS_DIR "ux0:/data/ModernFlow/ICONS"
+#define MF_WALLPAPER_DIR "ux0:/data/ModernFlow/WALLPAPER"
+#define MF_MUSIC_DIR "ux0:/data/ModernFlow/MUSIC"
+#define MF_ROMS_DIR "ux0:/data/ModernFlow/ROMS"
+#define MF_TITLES_DIR "ux0:/data/ModernFlow/TITLES"
 #define MF_COLLECTIONS_DIR "ux0:/data/ModernFlow/COLLECTIONS"
-#define MF_DATABASES_DIR  "ux0:/data/ModernFlow/DATABASES"
-
+#define MF_DATABASES_DIR "ux0:/data/ModernFlow/DATABASES"
 #define MF_COLOR_WHEEL_COUNT 19
 #define MF_VIEW_COUNT 5
 #define MF_START_CAT_LAST_PLAYED 49
-
 typedef enum {
-    VIEW_PSISH     = 0,
-    VIEW_DECKISH   = 1,
-    VIEW_XISH      = 2,
-    VIEW_NSWISH    = 3,
+    VIEW_PSISH = 0,
+    VIEW_DECKISH = 1,
+    VIEW_XISH = 2,
+    VIEW_NSWISH = 3,
     VIEW_CARTRIDGE = 4
 } ViewStyle;
-
 typedef enum {
-    ART_SRC_AUTO      = 0,
-    ART_SRC_ORIGINAL  = 1,
+    ART_SRC_AUTO = 0,
+    ART_SRC_ORIGINAL = 1,
     ART_SRC_STEAMGRID = 2,
-    ART_SRC_CUSTOM    = 3,
-    ART_SRC_WIDE      = 4,
-    ART_SRC_HERO      = 5,
-    ART_SRC_SQUARE    = 6,
-    ART_SRC_WIDE2     = 7,
-    ART_SRC_WIDE3     = 8,
-    ART_SRC_HERO2     = 9,
-    ART_SRC_HERO3     = 10
+    ART_SRC_CUSTOM = 3,
+    ART_SRC_WIDE = 4,
+    ART_SRC_HERO = 5,
+    ART_SRC_SQUARE = 6,
+    ART_SRC_WIDE2 = 7,
+    ART_SRC_WIDE3 = 8,
+    ART_SRC_HERO2 = 9,
+    ART_SRC_HERO3 = 10
 } ArtSource;
-
 typedef struct {
     char name[256];
     char apptitle[256];
@@ -62,7 +55,6 @@ typedef struct {
     char snap_path_online[256];
     char core_override[128];
     char crc_hex[16];
-
     int app_type;
     int app_type_default;
     bool is_directory;
@@ -72,7 +64,6 @@ typedef struct {
     bool is_cartridge;
     int compat_status;
     int custom_sort_order;
-
     int adr_driver;
     int adr_execute;
     int adr_plugins;
@@ -81,28 +72,23 @@ typedef struct {
     int adr_nonpdrm;
     int adr_suspend;
 } GameEntry;
-
 typedef struct {
     GameEntry *items;
     int count;
     int capacity;
 } GameList;
-
 typedef struct {
     char filename[128];
     char display_name[128];
     char table_name[128];
     GameList games;
 } Collection;
-
 typedef struct {
     char filename[256];
     char display_name[256];
     char path[512];
 } WallpaperEntry;
-
 typedef struct {
-
     int setReflections;
     int setSounds;
     int themeColor;
@@ -133,7 +119,6 @@ typedef struct {
     int setPSPExtractBG;
     int setShowCores;
     int setScanCartridges;
-
     int ps5PanelColor;
     int ps5ViewStyle;
     int deckThemeColor;
@@ -146,47 +131,40 @@ typedef struct {
     int nswThemeColor;
     int nswPanelColor;
     int nswHighlightColor;
-
     int viewBgMode[MF_VIEW_COUNT];
     int viewWall[MF_VIEW_COUNT];
     int viewCoverShape[MF_VIEW_COUNT];
     int viewCoverEdge[MF_VIEW_COUNT];
-
     int ps5CarouselLayout;
     int ps5SmoothBounce;
     int ps5DynamicTheme;
-
     int deckLayoutMode;
     int deckUiSounds;
-
+    int bgTransition;
+        int coverSize[MF_VIEW_COUNT];
+    int focusZoom[MF_VIEW_COUNT];
     char startCategory_collection[128];
     char username[32];
-
     char def_store[8][32];
-    int  def_store_count;
+    int def_store_count;
     char def_files[8][32];
-    int  def_files_count;
+    int def_files_count;
     char def_media[8][32];
-    int  def_media_count;
+    int def_media_count;
 } AppConfig;
-
 typedef struct {
     AppConfig cfg;
-
     GameList by_apptype[48];
     GameList all_games;
     GameList favorites;
     GameList recently_played;
     GameList search_results;
     GameList active_view_list;
-
     Collection *collections;
     int collection_count;
     int collection_cap;
-
     WallpaperEntry *wallpapers;
     int wallpaper_count;
-
     char search_query[128];
     int current_category;
     int selected_index;
@@ -195,17 +173,13 @@ typedef struct {
     bool need_rescan;
     bool need_full_restart;
 } AppState;
-
 extern AppState g_app;
-
 void gamelist_init(GameList *gl);
 void gamelist_free(GameList *gl);
 void gamelist_clear(GameList *gl);
 GameEntry *gamelist_add(GameList *gl, const GameEntry *entry);
 void gamelist_remove_at(GameList *gl, int idx);
-
 #ifdef __cplusplus
 }
 #endif
-
 #endif

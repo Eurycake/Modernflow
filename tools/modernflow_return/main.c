@@ -26,7 +26,7 @@ static int file_exists(const char *path) {
 static void launch_self(void) {
     for (int i = 0; i < 40 && s_running; i++) {
         if (sceAppMgrLaunchAppByUri(0xFFFFF, TARGET_URI) == 0) break;
-        sceKernelDelayThread(200000);
+        sceKernelDelayThread(100000);
     }
 }
 
@@ -34,7 +34,8 @@ static int mfr_thread(SceSize args, void *argp) {
     (void)args;
     (void)argp;
 
-    for (int boot_wait = 0; boot_wait < 50 && s_running; boot_wait++) {
+    /* Wait until LiveArea shell is up (or max 10s) */
+    for (int boot_wait = 0; boot_wait < 100 && s_running; boot_wait++) {
         SceInt32 app_ids[8];
         memset(app_ids, 0, sizeof(app_ids));
         int found_shell = 0;
@@ -54,7 +55,7 @@ static int mfr_thread(SceSize args, void *argp) {
             }
         }
         if (found_shell) break;
-        sceKernelDelayThread(200000);
+        sceKernelDelayThread(100000);
     }
 
     int seen_game = 0;
@@ -66,7 +67,7 @@ static int mfr_thread(SceSize args, void *argp) {
             seen_game = 0;
             ticks_waiting_game = 0;
             ticks_idle_after_game = 0;
-            sceKernelDelayThread(250000);
+            sceKernelDelayThread(50000);
             continue;
         }
 
@@ -98,8 +99,8 @@ static int mfr_thread(SceSize args, void *argp) {
             ticks_idle_after_game = 0;
         } else if (seen_game && !self_running) {
             ticks_idle_after_game++;
-            if (ticks_idle_after_game >= 2) {
-
+            if (ticks_idle_after_game >= 1) {
+                /* Launched game exited back to LiveArea -> return to ModernFlow */
                 sceIoRemove(REQ_PATH);
                 seen_game = 0;
                 ticks_waiting_game = 0;
@@ -108,13 +109,13 @@ static int mfr_thread(SceSize args, void *argp) {
             }
         } else if (!seen_game) {
             ticks_waiting_game++;
-            if (ticks_waiting_game > 60) {
+            if (ticks_waiting_game > 300) {
                 sceIoRemove(REQ_PATH);
                 ticks_waiting_game = 0;
             }
         }
 
-        sceKernelDelayThread(250000);
+        sceKernelDelayThread(50000);
     }
 
     return 0;

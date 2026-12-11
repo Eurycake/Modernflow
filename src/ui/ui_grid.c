@@ -10,25 +10,21 @@
 #include "platform/vita_audio.h"
 #include "platform/async_tex.h"
 #include "scanner/launcher.h"
-
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
-
-#define XG_SB_W   222
-#define XG_GX0    240
-#define XG_GX1    906
-#define XG_GY0    124
-#define XG_GAP    6
+#define XG_SB_W 222
+#define XG_GX0 240
+#define XG_GX1 906
+#define XG_GY0 124
+#define XG_GAP 6
 #define XG_TILE_W 106
 #define XG_TILE_H 106
-
 typedef struct {
     int kind;
     int cat;
@@ -36,43 +32,35 @@ typedef struct {
     int count;
     int y1, y2;
 } XgSideItem;
-
 static XgSideItem s_xg_side_items[16];
 static int s_xg_side_count = 0;
 static UiHitRect s_xg_side_hits[16];
-
 static uint64_t s_hold_t0 = 0;
 static uint64_t s_hold_next = 0;
 static int s_hold_dir = 0;
 static bool s_wait_dir_release = false;
-
 void ui_grid_consume_nav_input(void) {
     s_wait_dir_release = true;
     s_hold_dir = 0;
 }
-
 static float s_dk_pill_x = -1.0f;
 static float s_dk_pill_w = 0.0f;
 static float s_ps5_sf = 0.0f;
-static int   s_ps5_sf_cat = -999;
-
+static int s_ps5_sf_cat = -999;
 static uint32_t s_st_frame = 0;
-static bool     s_st_valid = false;
-static int      s_st_pct = 0;
-static char     s_st_free_txt[64] = "";
-
+static bool s_st_valid = false;
+static int s_st_pct = 0;
+static char s_st_free_txt[64] = "";
 static int cmp_grid_tab(const void *a, const void *b) {
     const UiGridTab *ta = (const UiGridTab *)a;
     const UiGridTab *tb = (const UiGridTab *)b;
     return ta->showcat - tb->showcat;
 }
-
 static int get_tabs_impl(UiGridTab *out, int max_tabs, bool always_show_homebrews, bool include_recent) {
     if (!out || max_tabs <= 0) return 0;
     int n = 0;
     UiGridTab hb_tab;
     bool has_hb = false;
-
     for (int sc = 0; sc <= 49 && n < max_tabs; sc++) {
         if (sc == 49 && !include_recent) continue;
         bool vis = (sc == 2 && always_show_homebrews) ? true : config_is_category_visible(sc);
@@ -103,9 +91,7 @@ static int get_tabs_impl(UiGridTab *out, int max_tabs, bool always_show_homebrew
         t.count = cnt;
         out[n++] = t;
     }
-
     qsort(out, (size_t)n, sizeof(UiGridTab), cmp_grid_tab);
-
     if (!has_hb && (always_show_homebrews || config_is_category_visible(2))) {
         GameList *hb = cache_get_raw_category_list(2);
         hb_tab.showcat = 2;
@@ -124,27 +110,20 @@ static int get_tabs_impl(UiGridTab *out, int max_tabs, bool always_show_homebrew
     }
     return n;
 }
-
 int ui_grid_get_tabs(UiGridTab *out, int max_tabs) {
-
     return get_tabs_impl(out, max_tabs, true, false);
 }
-
 int ui_carousel_get_tabs(UiGridTab *out, int max_tabs) {
-
     return get_tabs_impl(out, max_tabs, false, false);
 }
-
 UiGridLayout ui_grid_layout(int total) {
     UiGridLayout L;
     memset(&L, 0, sizeof(L));
     int vs = g_app.cfg.ps5ViewStyle;
     L.total = total;
     L.view = vs;
-
     int tw = 150, th = 150;
     int x0 = 84, x1 = 882, y0 = 97, y1 = 455, gap = 6, rv = 3;
-
     if (vs == VIEW_PSISH) {
         tw = 150; th = 150;
         x0 = 84; x1 = 882; y0 = 136; y1 = 544; gap = 12; rv = 3;
@@ -164,13 +143,11 @@ UiGridLayout ui_grid_layout(int total) {
         L.sb_bot = 478;
     }
     (void)y1;
-
     int W = x1 - x0;
     int n = total < 1 ? 1 : total;
     int cols = (vs == VIEW_PSISH) ? 5 : ((W + gap) / (tw + gap));
     if (cols < 1) cols = 1;
     int rows = (n + cols - 1) / cols;
-
     L.tw = tw; L.th = th;
     L.cols = cols; L.rows = rows; L.gap = gap;
     L.rows_vis = rv;
@@ -183,11 +160,9 @@ UiGridLayout ui_grid_layout(int total) {
     L.sel_rows = (vs == VIEW_PSISH || vs == VIEW_DECKISH) ? (rv < 2 ? rv : 2) : rv;
     return L;
 }
-
 void ui_grid_goto_category(int showcat) {
     ui_select_category(showcat);
 }
-
 bool ui_grid_change_category(int dir) {
     if (!g_ui.grid_mode) return false;
     UiGridTab tabs[64];
@@ -203,18 +178,15 @@ bool ui_grid_change_category(int dir) {
     ui_grid_goto_category(tabs[nxt].showcat);
     return true;
 }
-
 void ui_grid_toggle_layout(bool direct) {
     int vs = g_app.cfg.ps5ViewStyle;
     if (vs == VIEW_CARTRIDGE) return;
     if (vs == VIEW_PSISH && !g_ui.grid_mode && g_app.active_view_list.count < 1) return;
-
     if (vs == VIEW_XISH && g_ui.grid_mode && !direct && !g_ui.xg_side_focus) {
         g_ui.xg_side_focus = true;
         audio_play_click();
         return;
     }
-
     if (vs == VIEW_PSISH) {
         if (g_ui.grid_mode) {
             g_ui.grid_lib_focus = false;
@@ -256,7 +228,6 @@ void ui_grid_toggle_layout(bool direct) {
         audio_play_click();
         return;
     }
-
     g_ui.grid_mode = !g_ui.grid_mode;
     g_ui.top = 0;
     g_ui.gt = 1.0f;
@@ -269,10 +240,8 @@ void ui_grid_toggle_layout(bool direct) {
         if (g_app.current_category == 2 && !config_is_category_visible(2)) {
             ui_select_category(0);
         }
-
         g_ui.scroll_cat = -999;
     }
-
     if (vs == VIEW_DECKISH) {
         g_ui.steam_focus = 0;
         g_ui.steam_hoff = 0.0f;
@@ -295,7 +264,6 @@ void ui_grid_toggle_layout(bool direct) {
     g_ui.grid_scroll = 0;
     audio_play_click();
 }
-
 void ui_draw_ps5_lib_tile(float x, float y, float w, float h, int cr, float alpha) {
     unsigned int col = ui_fade_color(gfx_rgba(255, 255, 255, 255), alpha);
     if (g_ui_assets.ps5_lib_icon) {
@@ -315,7 +283,6 @@ void ui_draw_ps5_lib_tile(float x, float y, float w, float h, int cr, float alph
         }
     }
 }
-
 static void draw_ps5_grid_glass_tile(float x, float y, float w, float h, float alpha) {
     if (w <= 2.0f || h <= 2.0f || alpha <= 0.01f) return;
     ui_ps5_round_rect(x, y, x + w, y + h, 6, ui_fade_color(gfx_rgba(14, 18, 28, 62), alpha));
@@ -326,7 +293,6 @@ static void draw_ps5_grid_glass_tile(float x, float y, float w, float h, float a
     ui_mf_outline(x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f, 5,
                   ui_fade_color(gfx_rgba(255, 255, 255, 92), alpha), 1, 0);
 }
-
 void ui_draw_ps5_lib_peek(const GameList *def, float t) {
     if (!def || def->count <= 0) return;
     float te = t * t * (3.0f - 2.0f * t);
@@ -334,7 +300,6 @@ void ui_draw_ps5_lib_peek(const GameList *def, float t) {
     float slide_y = floorf((1.0f - te) * 80.0f + 0.5f);
     float gy = 256.0f + slide_y;
     unsigned int tint = ui_fade_color(gfx_rgba(255, 255, 255, 255), te);
-
     for (int rr = 0; rr < 2; rr++) {
         for (int cc = 0; cc < GL.cols; cc++) {
             int idx = rr * GL.cols + cc;
@@ -355,7 +320,6 @@ void ui_draw_ps5_lib_peek(const GameList *def, float t) {
         }
     }
 }
-
 void ui_draw_dk_sliced_lr(float x, float y, float w, float h) {
     unsigned int col = gfx_rgba(240, 240, 240, 255);
     unsigned int ink = gfx_rgba(16, 16, 20, 255);
@@ -363,7 +327,6 @@ void ui_draw_dk_sliced_lr(float x, float y, float w, float h) {
     if (r < 1) r = 1;
     int ih = (int)h;
     int iw = (int)w;
-
     for (int row = 0; row < ih; row++) {
         int ins = 0;
         if (row < r) {
@@ -389,7 +352,6 @@ void ui_draw_dk_sliced_lr(float x, float y, float w, float h) {
             if (b < x2) gfx_fill_rect(b, y + (float)row, x2 - b, 1.0f, col);
         }
     }
-
     float ty = y + floorf(h * 0.5f - 8.4f + 0.5f) - 2.0f;
     float cx_l = floorf(w * 0.25f + 0.5f);
     float cx_r = floorf(w * 0.75f + 0.5f);
@@ -400,20 +362,17 @@ void ui_draw_dk_sliced_lr(float x, float y, float w, float h) {
     gfx_draw_text(x + cx_r - (float)(twr / 2), ty, 15, ink, "R");
     gfx_draw_text(x + cx_r - (float)(twr / 2) + 1, ty, 15, ink, "R");
 }
-
 static void draw_ps5_category_tabs(void) {
     UiGridTab tabs[64];
     int n = ui_grid_get_tabs(tabs, 64);
     if (n == 0) return;
-
     float bar_y = 80.0f;
     float HA = g_ui.hdr_a;
     unsigned int c_tabdim = gfx_rgba(190, 195, 210, 110);
-    unsigned int c_allc   = gfx_rgba(190, 195, 210, 170);
+    unsigned int c_allc = gfx_rgba(190, 195, 210, 170);
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     float gap = 12.0f;
     float x0 = 84.0f, max_x = 882.0f;
-
     int sel = 0;
     for (int i = 0; i < n; i++) {
         if (tabs[i].showcat == g_app.current_category) { sel = i; break; }
@@ -424,7 +383,6 @@ static void draw_ps5_category_tabs(void) {
         if (g_ui.gtab_i >= n) g_ui.gtab_i = n - 1;
         fsel = g_ui.gtab_i;
     }
-
     int widths[64];
     for (int i = 0; i < n; i++) {
         bool is_hl = (tabs[i].showcat == g_app.current_category) || (g_ui.gtab && i == fsel);
@@ -437,7 +395,6 @@ static void draw_ps5_category_tabs(void) {
             widths[i] = lw + 16;
         }
     }
-
     if (g_ui.tab_scroll < 0) g_ui.tab_scroll = 0;
     if (g_ui.tab_scroll >= n) g_ui.tab_scroll = n - 1;
     if (fsel < g_ui.tab_scroll) g_ui.tab_scroll = fsel;
@@ -452,7 +409,6 @@ static void draw_ps5_category_tabs(void) {
         if (last >= fsel || g_ui.tab_scroll >= fsel) break;
         g_ui.tab_scroll++;
     }
-
     const char *gl_text = lang_get(LK_Game_Library);
     int gl_w = gfx_text_width(gl_text, 20);
     int hl_w = (76 + gl_w + 14) - 32;
@@ -464,7 +420,6 @@ static void draw_ps5_category_tabs(void) {
         ui_draw_ps5_lib_tile(40, 38, 28, 28, 6, HA);
         gfx_draw_text(76, 36, 20, ui_fade_color(white, HA), gl_text);
     }
-
     g_ui.tab_hit_count = 0;
     float xx = x0;
     for (int i = g_ui.tab_scroll; i < n; i++) {
@@ -475,7 +430,6 @@ static void draw_ps5_category_tabs(void) {
         int tw_label = gfx_text_width(tabs[i].label, 20);
         char cbuf[16];
         snprintf(cbuf, sizeof(cbuf), "%d", tabs[i].count);
-
         if (focused) {
             ui_mf_outline(xx, bar_y - 1, (float)w, 28, 4, ui_fade_color(white, HA), 2, 3);
             gfx_draw_text(xx + 8, bar_y, 20, ui_fade_color(white, HA), tabs[i].label);
@@ -492,7 +446,6 @@ static void draw_ps5_category_tabs(void) {
         xx += w + gap;
     }
 }
-
 static void draw_ps5_grid(const GameList *def) {
     int total = def ? def->count : 0;
     if (total > 0) {
@@ -500,7 +453,6 @@ static void draw_ps5_grid(const GameList *def) {
         if (g_app.selected_index >= total) g_app.selected_index = total - 1;
     }
     int p = g_app.selected_index + 1;
-
     float gt = g_ui.gt;
     float gdy = 0.0f;
     if (total >= 1) {
@@ -511,14 +463,12 @@ static void draw_ps5_grid(const GameList *def) {
     } else {
         g_ui.hdr_a = 1.0f;
     }
-
     bool is_trans = (gt < 1.0f && gt > 0.0f) || (g_ui.gt_dir != 0);
     float ge_dim = gt * gt * (3.0f - 2.0f * gt);
     uint8_t cur_dim_a = (uint8_t)(175.0f + 20.0f * ge_dim + 0.5f);
     if (!is_trans) {
         gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(0, 0, 0, cur_dim_a));
     }
-
     draw_ps5_category_tabs();
     if (is_trans) {
         float ge = gt * gt * (3.0f - 2.0f * gt);
@@ -536,19 +486,15 @@ static void draw_ps5_grid(const GameList *def) {
             gfx_draw_text(76, 36, 20, ui_fade_color(gfx_rgba(255, 255, 255, 255), (ge - 0.25f) / 0.75f), lang_get(LK_Game_Library));
         }
     }
-
     if (total < 1) return;
-
     UiGridLayout GL = ui_grid_layout(total);
     int sel_row = (p - 1) / GL.cols;
     int max_row = GL.rows - GL.sel_rows;
     if (max_row < 0) max_row = 0;
-
     if (sel_row < g_ui.grid_scroll) g_ui.grid_scroll = sel_row;
     else if (sel_row >= g_ui.grid_scroll + GL.sel_rows) g_ui.grid_scroll = sel_row - GL.sel_rows + 1;
     if (g_ui.grid_scroll < 0) g_ui.grid_scroll = 0;
     if (g_ui.grid_scroll > max_row) g_ui.grid_scroll = max_row;
-
     if (s_ps5_sf_cat != g_app.current_category) {
         s_ps5_sf_cat = g_app.current_category;
         s_ps5_sf = (float)g_ui.grid_scroll;
@@ -557,16 +503,13 @@ static void draw_ps5_grid(const GameList *def) {
         if (fabsf(sd) < 0.02f || fabsf(sd) > 8.0f) s_ps5_sf = (float)g_ui.grid_scroll;
         else s_ps5_sf += sd * 0.30f;
     }
-
     int d_first = (int)floorf(s_ps5_sf) * GL.cols + 1;
     if (d_first < 1) d_first = 1;
     int d_last = ((int)ceilf(s_ps5_sf) + GL.rows_vis + 1) * GL.cols;
     if (d_last > total) d_last = total;
-
     float sel_x = 0.0f, sel_y = 0.0f;
     bool has_sel = false;
     float grid_fade = (is_trans && !g_ui.lib_ret) ? ge_dim : 1.0f;
-
     for (int i = d_first; i <= d_last; i++) {
         const GameEntry *g = &def->items[i - 1];
         int idx = i - 1;
@@ -575,7 +518,6 @@ static void draw_ps5_grid(const GameList *def) {
         float x = (float)(GL.gx + col * (GL.tw + GL.gap));
         float y = floorf((float)GL.gy + row * (float)(GL.th + GL.gap) + 0.5f) + gdy;
         float a = fmaxf(0.0f, fminf(1.0f, (y - 88.0f) / 44.0f)) * grid_fade;
-
         if (y < SCREEN_H && a > 0.0f) {
             if (i == p) {
                 sel_x = x; sel_y = y; has_sel = true;
@@ -596,7 +538,6 @@ static void draw_ps5_grid(const GameList *def) {
             }
         }
     }
-
     if (has_sel) {
         const GameEntry *g = &def->items[p - 1];
         if (!g_ui.grid_lib_focus) {
@@ -619,7 +560,6 @@ static void draw_ps5_grid(const GameList *def) {
             ui_draw_fav_pill(sel_x, sel_y, (float)GL.tw, (float)GL.th, g, (uint8_t)(255.0f * grid_fade + 0.5f), "br");
         }
     }
-
     if (GL.scrolls) {
         float tx = 920.0f;
         float ty0 = (float)GL.gy;
@@ -634,22 +574,20 @@ static void draw_ps5_grid(const GameList *def) {
         g_ui.sb_max_row = max_row; g_ui.sb_rows_vis = GL.rows_vis;
     }
 }
-
 static void draw_dk_grid_tabs(int total) {
-    unsigned int c_black   = gfx_rgba(0, 0, 0, 255);
-    unsigned int c_hdr     = gfx_rgba(25, 22, 35, 255);
-    unsigned int c_sh1     = gfx_rgba(0, 0, 0, 110);
-    unsigned int c_sh2     = gfx_rgba(0, 0, 0, 48);
-    unsigned int c_sh3     = gfx_rgba(0, 0, 0, 16);
-    unsigned int c_pill    = gfx_rgba(255, 255, 255, 36);
+    unsigned int c_black = gfx_rgba(0, 0, 0, 255);
+    unsigned int c_hdr = gfx_rgba(25, 22, 35, 255);
+    unsigned int c_sh1 = gfx_rgba(0, 0, 0, 110);
+    unsigned int c_sh2 = gfx_rgba(0, 0, 0, 48);
+    unsigned int c_sh3 = gfx_rgba(0, 0, 0, 16);
+    unsigned int c_pill = gfx_rgba(255, 255, 255, 36);
     unsigned int c_pill_tf = gfx_rgba(18, 20, 28, 255);
-    unsigned int c_cnt_f   = gfx_rgba(86, 92, 108, 255);
-    unsigned int c_tab     = gfx_rgba(198, 204, 218, 225);
-    unsigned int c_count   = gfx_rgba(136, 144, 162, 210);
-    unsigned int c_badge   = gfx_rgba(244, 246, 250, 255);
-    unsigned int c_btxt    = gfx_rgba(16, 18, 24, 255);
-    unsigned int white     = gfx_rgba(255, 255, 255, 255);
-
+    unsigned int c_cnt_f = gfx_rgba(86, 92, 108, 255);
+    unsigned int c_tab = gfx_rgba(198, 204, 218, 225);
+    unsigned int c_count = gfx_rgba(136, 144, 162, 210);
+    unsigned int c_badge = gfx_rgba(244, 246, 250, 255);
+    unsigned int c_btxt = gfx_rgba(16, 18, 24, 255);
+    unsigned int white = gfx_rgba(255, 255, 255, 255);
     gfx_fill_rect(0, 0, SCREEN_W, 38, c_black);
     gfx_fill_rect(0, 38, SCREEN_W, 48, c_hdr);
     gfx_draw_gradient_h(0, 38, SCREEN_W, 48, gfx_rgba(32, 24, 48, 80), gfx_rgba(22, 18, 34, 80));
@@ -657,27 +595,22 @@ static void draw_dk_grid_tabs(int total) {
     gfx_fill_rect(0, 88, SCREEN_W, 2, c_sh2);
     gfx_fill_rect(0, 90, SCREEN_W, 1, c_sh3);
     ui_draw_dk_top_status(-26.0f);
-
     UiGridTab tabs[64];
     int n = ui_grid_get_tabs(tabs, 64);
     if (n == 0) return;
-
     float bar_y = 48.0f, ph = 28.0f;
     int bw = 38, bh = 28;
     float x0 = 24.0f + (float)bw + 16.0f;
     float max_x = 936.0f - (float)bw - 16.0f;
     float gapt = 10.0f;
-
     int sel = 0;
     for (int i = 0; i < n; i++) {
         if (tabs[i].showcat == g_app.current_category) { sel = i; break; }
     }
-
     char up_texts[64][128];
     char cnt_texts[64][16];
     bool has_cnt[64];
     int widths[64];
-
     for (int i = 0; i < n; i++) {
         for (int j = 0; tabs[i].label[j] && j < 127; j++) {
             up_texts[i][j] = (char)toupper((unsigned char)tabs[i].label[j]);
@@ -695,11 +628,9 @@ static void draw_dk_grid_tabs(int total) {
         }
         widths[i] = w;
     }
-
     if (g_ui.tab_scroll < 0) g_ui.tab_scroll = 0;
     if (g_ui.tab_scroll >= n) g_ui.tab_scroll = n - 1;
     if (sel < g_ui.tab_scroll) g_ui.tab_scroll = sel;
-
     int last_i = g_ui.tab_scroll;
     while (true) {
         float xx = x0;
@@ -714,18 +645,15 @@ static void draw_dk_grid_tabs(int total) {
         g_ui.tab_scroll++;
     }
     if (last_i < g_ui.tab_scroll) last_i = g_ui.tab_scroll;
-
     float vis_w = 0.0f;
     for (int i = g_ui.tab_scroll; i <= last_i; i++) {
         vis_w += widths[i] + (i > g_ui.tab_scroll ? gapt : 0.0f);
     }
     float start_x = x0 + fmaxf(0.0f, floorf((max_x - x0 - vis_w) * 0.5f));
-
     ui_ps5_round_rect(24, bar_y, 24 + bw, bar_y + bh, 6, c_badge);
     gfx_draw_text_center(24 + (float)bw * 0.5f, bar_y + 5.0f, 15, c_btxt, "L1");
     ui_ps5_round_rect(936 - bw, bar_y, 936, bar_y + bh, 6, c_badge);
     gfx_draw_text_center(936 - (float)bw * 0.5f, bar_y + 5.0f, 15, c_btxt, "R1");
-
     g_ui.tab_hit_count = 0;
     if (n > 1) {
         int prev_c = tabs[(sel - 1 + n) % n].showcat;
@@ -733,7 +661,6 @@ static void draw_dk_grid_tabs(int total) {
         g_ui.tab_hits[g_ui.tab_hit_count++] = (UiHitRect){16, (int)(bar_y - 4), 24 + bw + 8, (int)(bar_y + ph + 4), prev_c};
         g_ui.tab_hits[g_ui.tab_hit_count++] = (UiHitRect){936 - bw - 8, (int)(bar_y - 4), 944, (int)(bar_y + ph + 4), next_c};
     }
-
     float target_x = -1.0f, target_w = 0.0f;
     float xx = start_x;
     for (int i = g_ui.tab_scroll; i <= last_i; i++) {
@@ -755,7 +682,6 @@ static void draw_dk_grid_tabs(int total) {
         float pw1 = floorf(s_dk_pill_w + 0.5f);
         ui_ps5_round_rect(px1, bar_y, px1 + pw1, bar_y + ph, 14, g_ui.gtab ? white : c_pill);
     }
-
     xx = start_x;
     for (int i = g_ui.tab_scroll; i <= last_i; i++) {
         bool active = (tabs[i].showcat == g_app.current_category);
@@ -772,24 +698,20 @@ static void draw_dk_grid_tabs(int total) {
         xx += widths[i] + gapt;
     }
 }
-
 static void draw_dk_grid_footer(const GameList *def, int total) {
     float fy = 502.0f;
     unsigned int c_black = gfx_rgba(0, 0, 0, 255);
-    unsigned int c_sh2   = gfx_rgba(0, 0, 0, 42);
-    unsigned int c_tab   = gfx_rgba(178, 184, 196, 255);
-    unsigned int c_info  = gfx_rgba(140, 148, 162, 255);
-    unsigned int white   = gfx_rgba(255, 255, 255, 255);
-
+    unsigned int c_sh2 = gfx_rgba(0, 0, 0, 42);
+    unsigned int c_tab = gfx_rgba(178, 184, 196, 255);
+    unsigned int c_info = gfx_rgba(140, 148, 162, 255);
+    unsigned int white = gfx_rgba(255, 255, 255, 255);
     gfx_fill_rect(0, fy - 2, SCREEN_W, 2, c_sh2);
     gfx_fill_rect(0, fy, SCREEN_W, 544 - fy, c_black);
-
     char start_up[64], menu_up[64];
     const char *st_src = "Start";
     const char *mn_src = lang_get(LK_Menu);
     for (int i = 0; st_src[i] && i < 63; i++) { start_up[i] = (char)toupper((unsigned char)st_src[i]); start_up[i + 1] = '\0'; }
-    for (int i = 0; mn_src[i] && i < 63; i++) { menu_up[i]  = (char)toupper((unsigned char)mn_src[i]); menu_up[i + 1]  = '\0'; }
-
+    for (int i = 0; mn_src[i] && i < 63; i++) { menu_up[i] = (char)toupper((unsigned char)mn_src[i]); menu_up[i + 1] = '\0'; }
     int stw = gfx_text_width(start_up, 14);
     int mw = gfx_text_width(menu_up, 14);
     float bh = 28.0f;
@@ -799,17 +721,14 @@ static void draw_dk_grid_footer(const GameList *def, int total) {
     gfx_draw_text(bx1 + 16, by1 + 6, 14, c_black, start_up);
     gfx_draw_text(bx2 + 12, by1 + 6, 14, c_tab, menu_up);
     g_ui.top_store_hit = (UiHitRect){(int)(bx1 - 4), (int)fy, (int)(bx2 + 12 + mw + 8), 544, 1};
-
     float left_end = bx2 + 12.0f + (float)mw + 24.0f;
     float iy = fy + 10.0f, ty = fy + 12.0f;
     float g1 = 8.0f, g2 = 22.0f, ow = 40.0f, iw = 20.0f;
-
-    const char *cat_lbl  = lang_get(LK_Category);
+    const char *cat_lbl = lang_get(LK_Category);
     const char *back_lbl = lang_get(LK_Back);
     int cw = gfx_text_width(cat_lbl, 14);
     int bw2 = gfx_text_width(back_lbl, 14);
     float right_start = 946.0f;
-
     if (g_ui.gtab || total < 1) {
         const char *sel_lbl = lang_get(LK_Select);
         int sw = gfx_text_width(sel_lbl, 14);
@@ -830,7 +749,7 @@ static void draw_dk_grid_footer(const GameList *def, int total) {
         g_ui.layout_btn_hit = (UiHitRect){(int)(hx - 6), (int)fy, (int)(hx + iw + g1 + bw2 + 6), 544, 0};
     } else {
         const char *play_lbl = lang_get(LK_Launch);
-        const char *det_lbl  = lang_get(LK_Details);
+        const char *det_lbl = lang_get(LK_Details);
         int pw = gfx_text_width(play_lbl, 14);
         int dw = gfx_text_width(det_lbl, 14);
         float tot_w = (iw + g1 + pw) + g2 + (iw + g1 + dw) + g2 + (ow + g1 + cw) + g2 + (iw + g1 + bw2);
@@ -853,7 +772,6 @@ static void draw_dk_grid_footer(const GameList *def, int total) {
         gfx_draw_text(hx + iw + g1, ty, 14, white, back_lbl);
         g_ui.layout_btn_hit = (UiHitRect){(int)(hx - 6), (int)fy, (int)(hx + iw + g1 + bw2 + 6), 544, 0};
     }
-
     if (!g_ui.gtab && total >= 1 && def && g_app.selected_index < total) {
         int p = g_app.selected_index + 1;
         char item_val[32];
@@ -872,7 +790,6 @@ static void draw_dk_grid_footer(const GameList *def, int total) {
         }
     }
 }
-
 static void draw_nsw_slash(float x, float y, float w, float h, unsigned int col) {
     if (w < 3.0f) w = 3.0f;
     if (h < 5.0f) h = 5.0f;
@@ -885,15 +802,12 @@ static void draw_nsw_slash(float x, float y, float w, float h, unsigned int col)
         gfx_fill_rect(xx, yy, 2.0f, 1.0f, col);
     }
 }
-
 static void draw_nsw_grid_header(void) {
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     const char *title = cat_get_label(g_app.current_category);
     if (!title || !title[0]) title = lang_get(LK_All_Software);
-
     if (g_ui_assets.nsw_grid_icon) gfx_draw_image(g_ui_assets.nsw_grid_icon, 50, 21);
     gfx_draw_text(98, 25, 22, white, title);
-
     float lr_y = 29.0f, l_x = 860.0f, r_x = 893.0f;
     if (g_ui_assets.nsw_grid_l_badge) gfx_draw_image(g_ui_assets.nsw_grid_l_badge, l_x, lr_y);
     if (g_ui_assets.nsw_grid_r_badge) gfx_draw_image(g_ui_assets.nsw_grid_r_badge, r_x, lr_y);
@@ -901,7 +815,6 @@ static void draw_nsw_grid_header(void) {
     float sy = lr_y + floorf((19.0f - 11.0f) * 0.5f);
     draw_nsw_slash(sx, sy, 6.0f, 11.0f, gfx_rgba(255, 255, 255, 168));
     gfx_fill_rect(22, 65, 916, 1, gfx_rgba(225, 225, 225, 205));
-
     g_ui.tab_hit_count = 0;
     UiGridTab tabs[64];
     int n = ui_grid_get_tabs(tabs, 64);
@@ -916,7 +829,6 @@ static void draw_nsw_grid_header(void) {
         g_ui.tab_hits[g_ui.tab_hit_count++] = (UiHitRect){(int)(r_x - 4), 18, (int)(r_x + 25), 57, next_c};
     }
 }
-
 static void draw_nsw_grid_footer(void) {
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     gfx_fill_rect(22, 485, 916, 59, gfx_rgba(45, 45, 45, 255));
@@ -924,24 +836,20 @@ static void draw_nsw_grid_footer(void) {
     if (g_ui_assets.nsw_grid_controller) gfx_draw_image(g_ui_assets.nsw_grid_controller, 40, 501);
     if (g_ui_assets.btn_o) gfx_draw_image_scaled(g_ui_assets.btn_o, 101, 503, 20, 20, white);
     g_ui.layout_btn_hit = (UiHitRect){34, 493, 127, 532, 0};
-
     const char *det_lbl = lang_get(LK_Details);
-    const char *st_lbl  = "Start";
+    const char *st_lbl = "Start";
     int w_det = 20 + 7 + gfx_text_width(det_lbl, 20);
-    int w_st  = 20 + 7 + gfx_text_width(st_lbl, 20);
+    int w_st = 20 + 7 + gfx_text_width(st_lbl, 20);
     float total_w = (float)(w_det + 24 + w_st);
     float x = 938.0f - total_w;
-
     if (g_ui_assets.btn_triangle) gfx_draw_image_scaled(g_ui_assets.btn_triangle, x, 502, 20, 20, white);
     gfx_draw_text(x + 27, 500, 20, white, det_lbl);
     g_ui.pill_hits[2] = (UiHitRect){(int)(x - 5), 493, (int)(x + w_det + 5), 532, 2};
     x += (float)w_det + 24.0f;
-
     if (g_ui_assets.btn_x) gfx_draw_image_scaled(g_ui_assets.btn_x, x, 502, 20, 20, white);
     gfx_draw_text(x + 27, 500, 20, white, st_lbl);
     g_ui.pill_hits[1] = (UiHitRect){(int)(x - 5), 493, (int)(x + w_st + 5), 532, 1};
 }
-
 static void draw_dk_grid(const GameList *def, bool is_nsw) {
     int total = def ? def->count : 0;
     if (total > 0) {
@@ -950,14 +858,12 @@ static void draw_dk_grid(const GameList *def, bool is_nsw) {
     } else if (!is_nsw) {
         g_ui.gtab = true;
     }
-
     if (is_nsw) {
         gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(45, 45, 45, 255));
         draw_nsw_grid_header();
     } else {
         gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(14, 17, 24, 255));
     }
-
     g_ui.grid_hit_count = 0;
     float tab_a = 1.0f, tab_yoff = 0.0f;
     if (!is_nsw) {
@@ -966,7 +872,6 @@ static void draw_dk_grid(const GameList *def, bool is_nsw) {
         tab_a = te;
         tab_yoff = floorf((1.0f - te) * 14.0f + 0.5f);
     }
-
     if (total >= 1) {
         UiGridLayout GL = ui_grid_layout(total);
         int p = g_app.selected_index + 1;
@@ -976,12 +881,10 @@ static void draw_dk_grid(const GameList *def, bool is_nsw) {
         int sel_row = (p - 1) / GL.cols;
         int max_row = GL.rows - sel_rows;
         if (max_row < 0) max_row = 0;
-
         if (sel_row < g_ui.grid_scroll) g_ui.grid_scroll = sel_row;
         else if (sel_row >= g_ui.grid_scroll + sel_rows) g_ui.grid_scroll = sel_row - sel_rows + 1;
         if (g_ui.grid_scroll < 0) g_ui.grid_scroll = 0;
         if (g_ui.grid_scroll > max_row) g_ui.grid_scroll = max_row;
-
         float spos = (float)g_ui.grid_scroll;
         if (!is_nsw) {
             float sd = (float)g_ui.grid_scroll - g_ui.dk_scroll_pos;
@@ -989,21 +892,17 @@ static void draw_dk_grid(const GameList *def, bool is_nsw) {
             else g_ui.dk_scroll_pos += sd * 0.24f;
             spos = g_ui.dk_scroll_pos;
         }
-
         int r_first = (int)floorf(spos) - (is_nsw ? 0 : 1);
         if (r_first < 0) r_first = 0;
         int r_last = is_nsw ? (g_ui.grid_scroll + GL.rows_vis - 1) : ((int)ceilf(spos) + 2);
         if (r_last >= GL.rows) r_last = GL.rows - 1;
-
         int first = r_first * GL.cols + 1;
         int last = (r_last + 1) * GL.cols;
         if (last > total) last = total;
-
         int cr0 = GL.rounded ? ui_cover_radius((float)GL.tw, (float)GL.th) : 0;
         bool grid_focused = is_nsw || !g_ui.gtab;
         float sel_x = 0.0f, sel_y = 0.0f, sel_k = 1.0f;
         bool has_sel = false;
-
         for (int i = first; i <= last; i++) {
             const GameEntry *g = &def->items[i - 1];
             int idx = i - 1;
@@ -1048,7 +947,6 @@ static void draw_dk_grid(const GameList *def, bool is_nsw) {
                 }
             }
         }
-
         if (grid_focused && has_sel) {
             const GameEntry *g = &def->items[p - 1];
             const char *cp = ui_game_cover_path(g, (GL.tw == GL.th) ? 2 : 1);
@@ -1063,7 +961,6 @@ static void draw_dk_grid(const GameList *def, bool is_nsw) {
                 else gfx_fill_rect(sel_x, sel_y, (float)GL.tw, (float)GL.th, tc);
             }
             if (!is_nsw) {
-
                 gfx_draw_rect_outline(sel_x - 2.0f, sel_y - 2.0f, (float)GL.tw + 4.0f, (float)GL.th + 4.0f,
                                       2.5f, ui_fade_color(gfx_rgba(236, 242, 252, 255), sel_k));
                 if (sel_y + (float)GL.th + 18.0f < 502.0f) {
@@ -1083,7 +980,6 @@ static void draw_dk_grid(const GameList *def, bool is_nsw) {
                               ui_fade_color(gfx_rgba(255, 255, 255, 255), sel_k), 2, 3);
             }
             ui_draw_compat_pill(sel_x, sel_y, (float)GL.tw, (float)GL.th, g, (uint8_t)(255.0f * sel_k + 0.5f));
-
             if (is_nsw && g->apptitle[0]) {
                 char shown[128];
                 gfx_fit_text(shown, sizeof(shown), g->apptitle, 22, 430.0f);
@@ -1096,7 +992,6 @@ static void draw_dk_grid(const GameList *def, bool is_nsw) {
                 bool point_up = true;
                 if (ly + label_h + 8.0f > 475.0f) { ly = sel_y - label_h - 8.0f; point_up = false; }
                 if (ly < 62.0f) { ly = 62.0f; point_up = true; }
-
                 unsigned int bg = gfx_rgba(255, 255, 255, 235);
                 ui_ps5_round_rect(lx + 1, ly + 2, lx + label_w + 1, ly + label_h + 2, 4, gfx_rgba(0, 0, 0, 28));
                 if (point_up) {
@@ -1115,7 +1010,6 @@ static void draw_dk_grid(const GameList *def, bool is_nsw) {
                 gfx_draw_text(tx, ly + 4, 22, ui_nsw_theme(255), shown);
             }
         }
-
         if (GL.scrolls) {
             float tx = is_nsw ? 948.0f : 926.0f;
             float ty0 = (float)GL.gy;
@@ -1134,12 +1028,10 @@ static void draw_dk_grid(const GameList *def, bool is_nsw) {
             g_ui.sb_max_row = max_row; g_ui.sb_rows_vis = GL.rows_vis;
         }
     }
-
     if (!is_nsw) draw_dk_grid_tabs(total);
     if (is_nsw) draw_nsw_grid_footer();
     else draw_dk_grid_footer(def, total);
 }
-
 static void draw_xg_ring(float cx, float cy, int pct) {
     unsigned int acc = ui_xbox_hl(255);
     unsigned int track = gfx_rgba(58, 62, 60, 255);
@@ -1155,20 +1047,17 @@ static void draw_xg_ring(float cx, float cy, int pct) {
     int tw = gfx_text_width(buf, 14);
     gfx_draw_text(cx - (float)(tw / 2), cy - 8, 14, gfx_rgba(255, 255, 255, 255), buf);
 }
-
 static void draw_xg_sidebar(void) {
-    unsigned int c_side  = gfx_rgba(14, 16, 15, 248);
-    unsigned int c_line  = gfx_rgba(255, 255, 255, 28);
+    unsigned int c_side = gfx_rgba(14, 16, 15, 248);
+    unsigned int c_line = gfx_rgba(255, 255, 255, 28);
     unsigned int c_hover = gfx_rgba(255, 255, 255, 30);
-    unsigned int c_sub   = gfx_rgba(150, 156, 153, 255);
-    unsigned int c_tab   = gfx_rgba(188, 193, 190, 255);
-    unsigned int c_box   = gfx_rgba(46, 49, 48, 255);
-    unsigned int white   = gfx_rgba(255, 255, 255, 255);
-    unsigned int acc     = ui_xbox_hl(255);
-
+    unsigned int c_sub = gfx_rgba(150, 156, 153, 255);
+    unsigned int c_tab = gfx_rgba(188, 193, 190, 255);
+    unsigned int c_box = gfx_rgba(46, 49, 48, 255);
+    unsigned int white = gfx_rgba(255, 255, 255, 255);
+    unsigned int acc = ui_xbox_hl(255);
     gfx_fill_rect(0, 0, XG_SB_W, SCREEN_H, c_side);
     gfx_fill_rect(XG_SB_W - 1, 0, 1, SCREEN_H, c_line);
-
     float ax = 22.0f, ay = 24.0f, asz = 36.0f;
     if (g_ui_assets.xish_avatar) {
         gfx_draw_image_scaled(g_ui_assets.xish_avatar, ax, ay, asz, asz, white);
@@ -1177,58 +1066,45 @@ static void draw_xg_sidebar(void) {
     }
     gfx_draw_text_clipped(ax + asz + 10, ay + 6, (float)XG_SB_W - (ax + asz + 10) - 14, 20, white,
                           g_app.cfg.username[0] ? g_app.cfg.username : "Player");
-
     s_xg_side_count = 0;
     int sy0 = 82;
     s_xg_side_items[s_xg_side_count++] = (XgSideItem){0, 0, "", -1, sy0, sy0 + 30};
-
     int y = 128;
     GameList *g_all = cache_get_raw_category_list(0);
     s_xg_side_items[s_xg_side_count] = (XgSideItem){1, 0, "Games", g_all ? g_all->count : 0, y, y + 30};
     s_xg_side_count++; y += 32;
-
     {
         GameList *g_hb = cache_get_raw_category_list(2);
         s_xg_side_items[s_xg_side_count] = (XgSideItem){1, 2, "", g_hb ? g_hb->count : 0, y, y + 30};
         snprintf(s_xg_side_items[s_xg_side_count].label, 128, "%s", lang_get(LK_Homebrews));
         s_xg_side_count++; y += 32;
     }
-
     GameList *g_fav = cache_get_raw_category_list(48);
     s_xg_side_items[s_xg_side_count] = (XgSideItem){1, 48, "", g_fav ? g_fav->count : 0, y, y + 30};
     snprintf(s_xg_side_items[s_xg_side_count].label, 128, "%s", lang_get(LK_Favorites));
     s_xg_side_count++; y += 32;
-
     y += 8;
     int sep_y = y - 5;
-
     s_xg_side_items[s_xg_side_count] = (XgSideItem){2, 0, "", -1, y, y + 30};
     snprintf(s_xg_side_items[s_xg_side_count].label, 128, "%s", lang_get(LK_Store));
     s_xg_side_count++; y += 32;
-
     s_xg_side_items[s_xg_side_count] = (XgSideItem){3, 0, "", -1, y, y + 30};
     snprintf(s_xg_side_items[s_xg_side_count].label, 128, "%s", lang_get(LK_Files));
     s_xg_side_count++; y += 32;
-
     s_xg_side_items[s_xg_side_count] = (XgSideItem){4, 0, "", -1, y, y + 30};
     snprintf(s_xg_side_items[s_xg_side_count].label, 128, "%s", lang_get(LK_Settings));
     s_xg_side_count++; y += 32;
-
     s_xg_side_items[s_xg_side_count] = (XgSideItem){5, 0, "", -1, y, y + 30};
     snprintf(s_xg_side_items[s_xg_side_count].label, 128, "%s", lang_get(LK_Page_PSVita_Settings));
     s_xg_side_count++;
-
     ui_ps5_round_rect(16, (float)sy0, (float)(XG_SB_W - 16), (float)(sy0 + 30), 15, c_box);
     const char *stxt = lang_get(LK_Search);
     int sw = gfx_text_width(stxt, 20);
     gfx_draw_text(floorf((float)XG_SB_W * 0.5f - (float)sw * 0.5f) + 8, (float)sy0 + 3, 20, white, stxt);
     if (g_ui_assets.xish_search) gfx_draw_image_scaled(g_ui_assets.xish_search, 24, (float)sy0 + 5, 20, 20, white);
-
     gfx_fill_rect(16, (float)sep_y, XG_SB_W - 32, 1, c_line);
-
     if (g_ui.xg_side_sel < 0) g_ui.xg_side_sel = 0;
     if (g_ui.xg_side_sel >= s_xg_side_count) g_ui.xg_side_sel = s_xg_side_count - 1;
-
     for (int i = 0; i < s_xg_side_count; i++) {
         const XgSideItem *it = &s_xg_side_items[i];
         if (it->kind != 0) {
@@ -1258,7 +1134,6 @@ static void draw_xg_sidebar(void) {
         }
         s_xg_side_hits[i] = (UiHitRect){0, it->y1, XG_SB_W, it->y2, i};
     }
-
     if (!s_st_valid || g_ui.frame - s_st_frame >= 900) {
         s_st_frame = g_ui.frame;
         uint64_t fr = 0, tot = 0;
@@ -1276,29 +1151,24 @@ static void draw_xg_sidebar(void) {
         gfx_draw_text(26, 464, 20, c_sub, s_st_free_txt);
         draw_xg_ring((float)(XG_SB_W - 48), 462.0f, s_st_pct);
     }
-
     float hint_cy = 512.0f;
     const char *backtxt = lang_get(LK_Back);
     if (g_ui_assets.btn_o) gfx_draw_image_scaled(g_ui_assets.btn_o, 16, hint_cy - 10, 20, 20, white);
     gfx_draw_text(42, hint_cy - 11, 20, white, backtxt);
     int back_w = 26 + gfx_text_width(backtxt, 20);
     g_ui.layout_btn_hit = (UiHitRect){12, (int)(hint_cy - 14), 16 + back_w + 4, (int)(hint_cy + 14), 0};
-
     const char *xlbl = g_ui.xg_side_focus ? "OK" : lang_get(LK_Launch);
     int act_w = 26 + gfx_text_width(xlbl, 20);
     float act_x = 960.0f - 16.0f - (float)act_w;
     if (g_ui_assets.btn_x) gfx_draw_image_scaled(g_ui_assets.btn_x, act_x, hint_cy - 10, 20, 20, white);
     gfx_draw_text(act_x + 26, hint_cy - 11, 20, white, xlbl);
 }
-
 static void draw_xg_top(int total) {
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     unsigned int c_tab = gfx_rgba(188, 193, 190, 255);
     unsigned int c_sub = gfx_rgba(150, 156, 153, 255);
-    unsigned int acc   = ui_xbox_hl(255);
-
+    unsigned int acc = ui_xbox_hl(255);
     gfx_draw_text(XG_GX0, 22, 22, white, lang_get(LK_Full_library));
-
     UiGridTab all_tabs[64];
     int all_n = ui_grid_get_tabs(all_tabs, 64);
     UiGridTab tabs[64];
@@ -1306,7 +1176,6 @@ static void draw_xg_top(int total) {
     for (int i = 0; i < all_n; i++) {
         if (all_tabs[i].showcat != 2) tabs[n++] = all_tabs[i];
     }
-
     float bar_y = 62.0f;
     g_ui.tab_hit_count = 0;
     if (n > 0) {
@@ -1318,7 +1187,6 @@ static void draw_xg_top(int total) {
         }
         int widths[64];
         for (int i = 0; i < n; i++) widths[i] = gfx_text_width(tabs[i].label, 20) + (int)(pad * 2.0f);
-
         if (g_ui.tab_scroll < 0) g_ui.tab_scroll = 0;
         if (g_ui.tab_scroll >= n) g_ui.tab_scroll = n - 1;
         if (sel < g_ui.tab_scroll) g_ui.tab_scroll = sel;
@@ -1333,19 +1201,16 @@ static void draw_xg_top(int total) {
             if (last >= sel || g_ui.tab_scroll >= sel) break;
             g_ui.tab_scroll++;
         }
-
         if (g_ui_assets.cat_l) gfx_draw_image_scaled(g_ui_assets.cat_l, XG_GX0, bar_y + 3, 20, 20, white);
         else gfx_draw_text(XG_GX0 + 4, bar_y + 2, 20, c_tab, "L");
         if (g_ui_assets.cat_r) gfx_draw_image_scaled(g_ui_assets.cat_r, XG_GX1 - 20, bar_y + 3, 20, 20, white);
         else gfx_draw_text(XG_GX1 - 16, bar_y + 2, 20, c_tab, "R");
-
         if (n > 1) {
             int prev_c = tabs[(sel - 1 + n) % n].showcat;
             int next_c = tabs[(sel + 1) % n].showcat;
             g_ui.tab_hits[g_ui.tab_hit_count++] = (UiHitRect){XG_GX0 - 6, (int)(bar_y - 4), XG_GX0 + 26, (int)(bar_y + 36), prev_c};
             g_ui.tab_hits[g_ui.tab_hit_count++] = (UiHitRect){XG_GX1 - 26, (int)(bar_y - 4), XG_GX1 + 6, (int)(bar_y + 36), next_c};
         }
-
         float xx = x0;
         for (int i = g_ui.tab_scroll; i < n; i++) {
             int w = widths[i];
@@ -1359,22 +1224,18 @@ static void draw_xg_top(int total) {
             xx += w + gapt;
         }
     }
-
     char cnt[64];
     snprintf(cnt, sizeof(cnt), lang_get(LK_GAMES_upper), total);
     int cw = gfx_text_width(cnt, 20);
     gfx_draw_text((float)(XG_GX1 - cw), 98, 20, c_sub, cnt);
 }
-
 static void draw_xbox_grid(const GameList *def) {
     gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(10, 12, 11, 236));
-
     int total = def ? def->count : 0;
     if (total > 0) {
         if (g_app.selected_index < 0) g_app.selected_index = 0;
         if (g_app.selected_index >= total) g_app.selected_index = total - 1;
     }
-
     g_ui.grid_hit_count = 0;
     if (total >= 1) {
         UiGridLayout GL = ui_grid_layout(total);
@@ -1383,19 +1244,15 @@ static void draw_xbox_grid(const GameList *def) {
         int sel_row = (p - 1) / GL.cols;
         int max_row = GL.rows - GL.sel_rows;
         if (max_row < 0) max_row = 0;
-
         if (sel_row < g_ui.grid_scroll) g_ui.grid_scroll = sel_row;
         else if (sel_row >= g_ui.grid_scroll + GL.sel_rows) g_ui.grid_scroll = sel_row - GL.sel_rows + 1;
         if (g_ui.grid_scroll < 0) g_ui.grid_scroll = 0;
         if (g_ui.grid_scroll > max_row) g_ui.grid_scroll = max_row;
-
         int first = g_ui.grid_scroll * GL.cols + 1;
         int last = (g_ui.grid_scroll + GL.rows_vis) * GL.cols;
         if (last > total) last = total;
-
         float sel_x = 0.0f, sel_y = 0.0f;
         bool has_sel = false;
-
         for (int i = first; i <= last; i++) {
             const GameEntry *g = &def->items[i - 1];
             int idx = i - 1;
@@ -1415,7 +1272,6 @@ static void draw_xbox_grid(const GameList *def) {
                 g_ui.grid_hits[g_ui.grid_hit_count++] = (UiHitRect){(int)x, (int)y, (int)(x + GL.tw), (int)(y + GL.th), i - 1};
             }
         }
-
         if (has_sel) {
             const GameEntry *g = &def->items[p - 1];
             unsigned int oc = ui_xbox_hl(g_ui.xg_side_focus ? 110 : 255);
@@ -1430,7 +1286,6 @@ static void draw_xbox_grid(const GameList *def) {
                                   gfx_rgba(255, 255, 255, 255), g->apptitle);
             ui_draw_fav_pill(sel_x, sel_y, (float)GL.tw, (float)GL.th, g, 255, "tr");
         }
-
         if (GL.scrolls) {
             float tx = 916.0f, ty0 = (float)GL.gy, ty1 = fminf((float)(GL.gy + GL.gh), (float)GL.sb_bot);
             gfx_fill_rect(tx, ty0, 5.0f, ty1 - ty0, gfx_rgba(58, 62, 60, 255));
@@ -1443,11 +1298,9 @@ static void draw_xbox_grid(const GameList *def) {
             g_ui.sb_max_row = max_row; g_ui.sb_rows_vis = GL.rows_vis;
         }
     }
-
     draw_xg_sidebar();
     draw_xg_top(total);
 }
-
 void ui_grid_draw(const GameList *def) {
     int vs = g_app.cfg.ps5ViewStyle;
     if (vs == VIEW_PSISH) {
@@ -1460,7 +1313,6 @@ void ui_grid_draw(const GameList *def) {
         draw_xbox_grid(def);
     }
 }
-
 static void activate_xg_side_item(const XgSideItem *it) {
     if (!it) return;
     if (it->kind == 0) {
@@ -1475,11 +1327,10 @@ static void activate_xg_side_item(const XgSideItem *it) {
     } else if (it->kind == 4) {
         g_app.show_menu = 2;
     } else if (it->kind == 5) {
-        sys_launch_app("NPXS10015");
+        launcher_launch_default_app("NPXS10015");
     }
     audio_play_click();
 }
-
 static bool handle_grid_top_input(void) {
     if (input_pressed(SCE_CTRL_LEFT)) {
         if (g_ui.top > 1) { g_ui.top--; audio_play_click(); }
@@ -1495,11 +1346,9 @@ static bool handle_grid_top_input(void) {
     }
     return true;
 }
-
 static bool handle_grid_tabs_input(void) {
     if (input_pressed(SCE_CTRL_LTRIGGER)) { audio_play_click(); ui_grid_change_category(-1); return true; }
     if (input_pressed(SCE_CTRL_RTRIGGER)) { audio_play_click(); ui_grid_change_category(1); return true; }
-
     int vs = g_app.cfg.ps5ViewStyle;
     if (vs == VIEW_DECKISH) {
         if (input_pressed(SCE_CTRL_LEFT)) { audio_play_click(); ui_grid_change_category(-1); }
@@ -1512,16 +1361,12 @@ static bool handle_grid_tabs_input(void) {
         }
         return true;
     }
-
     if (g_ui.top > 0) return handle_grid_top_input();
-
     UiGridTab tabs[64];
     int n = ui_grid_get_tabs(tabs, 64);
     if (n <= 0) { g_ui.gtab = false; return true; }
-
     if (g_ui.gtab_i < 0) g_ui.gtab_i = 0;
     if (g_ui.gtab_i >= n) g_ui.gtab_i = n - 1;
-
     if (input_pressed(SCE_CTRL_LEFT)) {
         if (g_ui.gtab_i > 0) { g_ui.gtab_i--; audio_play_click(); }
         else if (vs == VIEW_PSISH) { g_ui.gtab = false; g_ui.grid_lib_focus = true; audio_play_click(); }
@@ -1537,7 +1382,6 @@ static bool handle_grid_tabs_input(void) {
     }
     return true;
 }
-
 int ui_grid_touch_hit(float px, float py) {
     for (int i = 0; i < g_ui.grid_hit_count; i++) {
         UiHitRect *h = &g_ui.grid_hits[i];
@@ -1545,7 +1389,6 @@ int ui_grid_touch_hit(float px, float py) {
     }
     return -1;
 }
-
 void ui_grid_touch_select(int idx, bool click) {
     if (idx < 0 || idx >= g_app.active_view_list.count || idx == g_app.selected_index) return;
     g_ui.xg_side_focus = false;
@@ -1554,13 +1397,11 @@ void ui_grid_touch_select(int idx, bool click) {
     g_ui.settle = 0;
     if (click) audio_play_click();
 }
-
 void ui_grid_sb_drag(float py) {
     int total = g_app.active_view_list.count;
     if (total < 1) return;
     UiGridLayout GL = ui_grid_layout(total);
     if (!GL.scrolls) return;
-
     float ty0 = (float)g_ui.sb_y0;
     float ty1 = (float)g_ui.sb_y1;
     float th2 = fmaxf(18.0f, floorf((ty1 - ty0) * (float)GL.rows_vis / (float)GL.rows));
@@ -1575,11 +1416,9 @@ void ui_grid_sb_drag(float py) {
     g_ui.grid_scroll = row;
     ui_grid_touch_select(np, true);
 }
-
 static bool hit_rect(const UiHitRect *r, float px, float py) {
     return (px >= r->x0 && px <= r->x1 && py >= r->y0 && py <= r->y1);
 }
-
 bool ui_grid_update_input(void) {
     if (!g_ui.grid_mode) return false;
     if (g_ui.gt_dir != 0) {
@@ -1588,7 +1427,6 @@ bool ui_grid_update_input(void) {
     }
     int vs = g_app.cfg.ps5ViewStyle;
     int total = g_app.active_view_list.count;
-
     if (input_pressed(SCE_CTRL_SELECT)) {
         ui_open_search();
         return true;
@@ -1614,7 +1452,6 @@ bool ui_grid_update_input(void) {
         ui_grid_toggle_layout(false);
         return true;
     }
-
     if (vs == VIEW_PSISH && g_ui.grid_lib_focus) {
         if (input_pressed(SCE_CTRL_DOWN)) {
             g_ui.grid_lib_focus = false;
@@ -1637,7 +1474,6 @@ bool ui_grid_update_input(void) {
         }
         return true;
     }
-
     if (vs == VIEW_XISH && g_ui.xg_side_focus) {
         if (input_pressed(SCE_CTRL_LTRIGGER)) { audio_play_click(); ui_grid_change_category(-1); return true; }
         if (input_pressed(SCE_CTRL_RTRIGGER)) { audio_play_click(); ui_grid_change_category(1); return true; }
@@ -1655,7 +1491,6 @@ bool ui_grid_update_input(void) {
         } else if (input_accept_pressed()) {
             activate_xg_side_item(&s_xg_side_items[g_ui.xg_side_sel]);
         }
-
         const InputState *in = input_get();
         if (in->touch_just_released) {
             float tx = (float)in->touch_x, ty = (float)in->touch_y;
@@ -1669,11 +1504,9 @@ bool ui_grid_update_input(void) {
         }
         return true;
     }
-
     if ((vs == VIEW_PSISH || vs == VIEW_DECKISH) && (g_ui.gtab || (vs == VIEW_PSISH && g_ui.top > 0))) {
         return handle_grid_tabs_input();
     }
-
     if (input_pressed(SCE_CTRL_LTRIGGER)) { audio_play_click(); ui_grid_change_category(-1); return true; }
     if (input_pressed(SCE_CTRL_RTRIGGER)) { audio_play_click(); ui_grid_change_category(1); return true; }
     if (input_pressed(SCE_CTRL_SQUARE)) {
@@ -1682,7 +1515,6 @@ bool ui_grid_update_input(void) {
         else ui_open_search();
         return true;
     }
-
     const InputState *in = input_get();
     if (in->touch_just_pressed) {
         float px = (float)in->touch_x, py = (float)in->touch_y;
@@ -1703,7 +1535,6 @@ bool ui_grid_update_input(void) {
         float px = (float)in->touch_x, py = (float)in->touch_y;
         g_ui.touch_down = false;
         if (g_ui.touch_mode == 3) { g_ui.touch_mode = 0; return true; }
-
         if (vs == VIEW_XISH) {
             for (int i = 0; i < s_xg_side_count; i++) {
                 if (hit_rect(&s_xg_side_hits[i], px, py)) {
@@ -1725,7 +1556,7 @@ bool ui_grid_update_input(void) {
             return true;
         }
         if (hit_rect(&g_ui.top_search_hit, px, py)) { ui_open_search(); return true; }
-        if (hit_rect(&g_ui.top_gear_hit, px, py))   { g_app.show_menu = 2; audio_play_click(); return true; }
+        if (hit_rect(&g_ui.top_gear_hit, px, py)) { g_app.show_menu = 2; audio_play_click(); return true; }
         if (hit_rect(&g_ui.pill_hits[1], px, py) && total > 0) {
             audio_play_ps_click();
             launcher_launch_game(&g_app.active_view_list.items[g_app.selected_index]);
@@ -1738,7 +1569,6 @@ bool ui_grid_update_input(void) {
         }
         if (hit_rect(&g_ui.pill_hits[4], px, py)) { ui_grid_change_category(-1); audio_play_click(); return true; }
         if (hit_rect(&g_ui.pill_hits[3], px, py)) { ui_grid_change_category(1); audio_play_click(); return true; }
-
         int hit = ui_grid_touch_hit(px, py);
         if (hit >= 0) {
             if (hit == g_app.selected_index) {
@@ -1750,7 +1580,6 @@ bool ui_grid_update_input(void) {
             return true;
         }
     }
-
     if (total < 1) {
         if (vs == VIEW_DECKISH && input_pressed(SCE_CTRL_UP)) {
             g_ui.gtab = true;
@@ -1758,7 +1587,6 @@ bool ui_grid_update_input(void) {
         }
         return true;
     }
-
     UiGridLayout GL = ui_grid_layout(total);
     int p = g_app.selected_index + 1;
     int dir = 0;
@@ -1766,7 +1594,6 @@ bool ui_grid_update_input(void) {
     else if (input_held(SCE_CTRL_RIGHT)) dir = 2;
     else if (input_held(SCE_CTRL_UP)) dir = 3;
     else if (input_held(SCE_CTRL_DOWN)) dir = 4;
-
     if (s_wait_dir_release) {
         if (dir == 0) {
             s_wait_dir_release = false;
@@ -1775,7 +1602,6 @@ bool ui_grid_update_input(void) {
             dir = 0;
         }
     }
-
     uint64_t now = sys_get_time_ms();
     bool step = false, fresh = false;
     if (dir == 0) {
@@ -1792,7 +1618,6 @@ bool ui_grid_update_input(void) {
         s_hold_next = now + iv;
         step = true;
     }
-
     bool moved = false;
     if (step) {
         if (dir == 1 && vs == VIEW_XISH && ((p - 1) % GL.cols) == 0 && fresh) {
@@ -1833,7 +1658,6 @@ bool ui_grid_update_input(void) {
             if (np != p) { p = np; moved = true; }
         }
     }
-
     if (moved) {
         g_app.selected_index = p - 1;
         g_ui.grid_p = p;
@@ -1841,7 +1665,6 @@ bool ui_grid_update_input(void) {
         audio_play_click();
         return true;
     }
-
     if (input_accept_pressed()) {
         if (vs == VIEW_PSISH) ui_ps5_track_new_game_view(&g_app.active_view_list.items[g_app.selected_index], true);
         audio_play_ps_click();

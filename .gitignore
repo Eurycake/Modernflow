@@ -1,7 +1,14 @@
-build/
-*.o
+# Build output
+build/*
+!build/libbearssl.a
 *.elf
 *.velf
-*.vpk
-!ModernFlow v0.5.0.vpk
+/*.vpk
+
+# Vendored VitaSDK sysroot (large build input)
 third_party/sysroot-hardfp/
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+*.swp
