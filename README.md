@@ -85,5 +85,14 @@ short, plain summary you can use on the release page.
 
 ## Credits
 
-- Fanatiikon for Vita Auto Launcher and ValCover.
-- The VitaSDK, vita2d, BearSSL, stb and mpg123 projects.
+- **RetroFlow Launcher** — [jimbob4000](https://github.com/jimbob4000) | [Source](https://github.com/jimbob4000/RetroFlow-Launcher)
+- **HexFlow Launcher** — [VitaHEX-Games](https://github.com/VitaHEX-Games) | [Source](https://github.com/VitaHEX-Games/HexFlow-Launcher)
+- **Return to Launcher** — [jimbob4000](https://github.com/jimbob4000) | [Source](https://github.com/jimbob4000/Vita-Return-to-Launcher) | MIT
+- **Vita Auto Launcher** — [Fanatiikon](https://github.com/Fanatiik0n) | [Source](https://github.com/Fanatiik0n/VitaAutoLauncher)
+- **ValCover** — [Fanatiikon](https://github.com/Fanatiik0n) | [Source](https://github.com/Fanatiik0n/ValCover)
+- **BetterTrackPlug** — [FMudanyali](https://github.com/FMudanyali) | [Source](https://github.com/FMudanyali/BetterTrackPlug)
+- **AutoBoot** — [Rinnegatamante](https://github.com/Rinnegatamante) | [Source](https://github.com/Rinnegatamante/AutoBoot)
+- **VitaSDK** — [VitaSDK project and contributors](https://github.com/vitasdk) | [Source](https://github.com/vitasdk/vita-headers)
+- **vita2d** — [xerpi](https://github.com/xerpi) | [Source](https://github.com/xerpi/vita2dlib)
+- **BearSSL** — [Thomas Pornin](https://bearssl.org/) | [Source](https://github.com/BearSSL/BearSSL)
+- **stb** — [Sean Barrett](https://github.com/nothings) | [Source](https://github.com/nothings/stb)
