@@ -9,21 +9,26 @@
 #include "platform/vita_input.h"
 #include "platform/vita_audio.h"
 #include "platform/vita_db.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+
 #define ADR_OPTS_FILE MF_DATA_DIR "/adrenaline_overrides.dat"
 #define LAST_LAUNCHED_FILE MF_DATA_DIR "/last_launched.dat"
 #define RETROLNCR_DIR "ux0:/app/RETROLNCR"
 #define RETROLNCR_VPK "app0:/payloads/RetroFlow Adrenaline Launcher.vpk"
+
 typedef struct {
     char id[256];
     AdrenalineGameOpts opts;
 } AdrOptRec;
+
 static AdrOptRec *s_adr_opts = NULL;
 static int s_adr_n = 0;
 static int s_adr_cap = 0;
+
 void launcher_load_adrenaline_opts(void) {
     s_adr_n = 0;
     size_t sz = 0;
@@ -53,6 +58,7 @@ void launcher_load_adrenaline_opts(void) {
     }
     free(txt);
 }
+
 static void save_adr_opts(void) {
     FILE *fp = fopen(ADR_OPTS_FILE, "w");
     if (!fp) return;
@@ -64,6 +70,7 @@ static void save_adr_opts(void) {
     }
     fclose(fp);
 }
+
 void launcher_get_adrenaline_opts(const char *game_id, AdrenalineGameOpts *out) {
     memset(out, 0, sizeof(*out));
     if (!game_id) return;
@@ -74,6 +81,7 @@ void launcher_get_adrenaline_opts(const char *game_id, AdrenalineGameOpts *out) 
         }
     }
 }
+
 void launcher_set_adrenaline_opts(const char *game_id, const AdrenalineGameOpts *opts) {
     if (!game_id || !game_id[0] || !opts) return;
     for (int i = 0; i < s_adr_n; i++) {
@@ -92,12 +100,14 @@ void launcher_set_adrenaline_opts(const char *game_id, const AdrenalineGameOpts 
     s_adr_n++;
     save_adr_opts();
 }
+
 static void wr_le32(uint8_t *buf, uint32_t off, uint32_t val) {
     buf[off + 0] = (uint8_t)(val & 0xFF);
     buf[off + 1] = (uint8_t)((val >> 8) & 0xFF);
     buf[off + 2] = (uint8_t)((val >> 16) & 0xFF);
     buf[off + 3] = (uint8_t)((val >> 24) & 0xFF);
 }
+
 static bool write_adrenaline_boot_bin(const char *rom_path, const AdrenalineGameOpts *opts) {
     if (!sys_does_dir_exist(RETROLNCR_DIR "/data")) return false;
     size_t sz = 0;
@@ -107,22 +117,32 @@ static bool write_adrenaline_boot_bin(const char *rom_path, const AdrenalineGame
         bin = (uint8_t *)calloc(1, 320);
         sz = 320;
     }
+
     sys_delete_file(RETROLNCR_DIR "/data/boot.inf");
     sys_delete_file(RETROLNCR_DIR "/data/boot.bin");
     sys_delete_file(RETROLNCR_DIR "/data/config.bin");
+
+    /* Driver: 0=NP9660, 1=INFERNO, 2=MARCH33 */
     uint32_t drv = 0;
     if (opts->driver == 1) drv = 1;
     else if (opts->driver == 2) drv = 2;
     wr_le32(bin, 0x04, drv);
     memcpy(bin + 0x2C, "BBD1", 4);
+
+    /* Bin execute: 0=EBOOT.BIN, 1=EBOOT.OLD, 2=BOOT.BIN */
     uint32_t bval = (opts->bin >= 1 && opts->bin <= 3) ? (uint32_t)(opts->bin - 1) : 0;
     wr_le32(bin, 0x08, bval);
+
+    /* PS button */
     wr_le32(bin, 0x14, (uint32_t)g_app.cfg.setAdrPSButton);
+
     if (opts->suspend != 0) wr_le32(bin, 0x18, (uint32_t)opts->suspend);
     if (opts->speed != 0)   wr_le32(bin, 0x1C, (uint32_t)opts->speed);
     if (opts->plugins != 0) wr_le32(bin, 0x20, (uint32_t)opts->plugins);
     if (opts->nonpdrm != 0) wr_le32(bin, 0x24, (uint32_t)opts->nonpdrm);
     if (opts->hm != 0)      wr_le32(bin, 0x28, (uint32_t)opts->hm);
+
+    /* Format path2game: append /EBOOT.PBP if directory, strip leading slash before pspemu, lowercase */
     char p2g[512];
     char check_pbp[544];
     snprintf(check_pbp, sizeof(check_pbp), "%s/EBOOT.PBP", rom_path);
@@ -131,25 +151,31 @@ static bool write_adrenaline_boot_bin(const char *rom_path, const AdrenalineGame
     } else {
         snprintf(p2g, sizeof(p2g), "%s", rom_path);
     }
+    /* Replace "/pspemu/" -> "pspemu/" */
     char *pspe = strstr(p2g, "/pspemu/");
     if (pspe) memmove(pspe, pspe + 1, strlen(pspe + 1) + 1);
     for (char *c = p2g; *c; c++) *c = (char)tolower((unsigned char)*c);
+
     memset(bin + 0x40, 0, 256);
     size_t pl = strlen(p2g);
     if (pl > 255) pl = 255;
     memcpy(bin + 0x40, p2g, pl);
+
     bool ok = sys_write_file_all(RETROLNCR_DIR "/data/boot.bin", bin, sz);
     free(bin);
     return ok;
 }
+
 static bool ensure_emulator(const char *title_id, const char *err_msg) {
     if (sys_does_app_exist(title_id)) return true;
     input_msg_alert(err_msg);
     return false;
 }
+
 static bool is_pspemu_path(const char *path) {
     return path && (strstr(path, "/pspemu/") != NULL || strstr(path, ":/pspemu/") != NULL);
 }
+
 static bool finish_launch_res(int rc, const char *label, bool exit_on_success) {
     if (rc < 0) {
         plugin_clear_stale_launch_req();
@@ -160,11 +186,14 @@ static bool finish_launch_res(int rc, const char *label, bool exit_on_success) {
         return false;
     }
     if (exit_on_success) {
+        /* Exit immediately like original Lua System.exit() so Vita doesn't pop up
+           "The following application will close: MODERNFLOW" */
         audio_stop_bgm();
         sys_exit();
     }
     return true;
 }
+
 static bool launch_sysapp_uri(const char *tid) {
     struct { const char *id; const char *uri; } map[] = {
         {"NPXS10000", "near:"},
@@ -185,8 +214,10 @@ static bool launch_sysapp_uri(const char *tid) {
             return finish_launch_res(sys_execute_uri(map[i].uri), tid, false);
         }
     }
+    /* No URI scheme: open by name. psgm:play gave C2-12570-5 for Content Manager, Friends, etc. */
     return finish_launch_res(sys_launch_sysapp(tid), tid, false);
 }
+
 static void emu4_encode(const char *src, char *dst, size_t max_len) {
     static const char hex[] = "0123456789ABCDEF";
     size_t j = 0;
@@ -202,17 +233,22 @@ static void emu4_encode(const char *src, char *dst, size_t max_len) {
     }
     dst[j] = '\0';
 }
+
 bool launcher_install_adrenaline_vpk(void) {
     return sys_install_vpk(RETROLNCR_VPK);
 }
+
 bool launcher_install_adrenaline_vpk_begin(void) {
     return sys_install_vpk_begin(RETROLNCR_VPK);
 }
+
 int launcher_install_adrenaline_vpk_poll(void) {
     return sys_install_vpk_poll();
 }
+
 bool launcher_launch_default_app(const char *title_id) {
     if (!title_id || !title_id[0]) return false;
+    /* PS Vita Settings: "settings_dlg:" crashed. Open the app directly and stay here. */
     if (strcmp(title_id, "NPXS10015") == 0) {
         return finish_launch_res(sys_open_settings(), title_id, false);
     }
@@ -226,6 +262,7 @@ bool launcher_launch_default_app(const char *title_id) {
     plugin_mark_launch_req();
     return finish_launch_res(sys_launch_app(title_id), title_id, true);
 }
+
 static void derive_tid_from_path(const GameEntry *g, char *out, size_t max_len) {
     if (g->name[0]) {
         snprintf(out, max_len, "%s", g->name);
@@ -237,6 +274,7 @@ static void derive_tid_from_path(const GameEntry *g, char *out, size_t max_len) 
     const char *seg = slash ? (slash + 1) : g->game_path;
     snprintf(out, max_len, "%s", seg);
 }
+
 static void save_last_launched(const GameEntry *g) {
     if (!g) return;
     FILE *fp = fopen(LAST_LAUNCHED_FILE, "w");
@@ -244,6 +282,7 @@ static void save_last_launched(const GameEntry *g) {
     fprintf(fp, "%d\t%d\t%s\t%s\n", g_app.current_category, g->app_type, g->name, g->game_path);
     fclose(fp);
 }
+
 static int find_game_in_list(const GameList *list, int app_type, const char *name, const char *game_path) {
     if (!list || list->count <= 0) return -1;
     if (game_path && game_path[0]) {
@@ -269,6 +308,7 @@ static int find_game_in_list(const GameList *list, int app_type, const char *nam
     }
     return -1;
 }
+
 bool launcher_restore_last_launched(void) {
     size_t sz = 0;
     char *txt = (char *)sys_read_file_all(LAST_LAUNCHED_FILE, &sz);
@@ -276,6 +316,7 @@ bool launcher_restore_last_launched(void) {
     int app_type = -1;
     char name[256] = "";
     char gpath[512] = "";
+
     if (txt) {
         char *eol = strchr(txt, '\n');
         if (eol) *eol = '\0';
@@ -298,12 +339,17 @@ bool launcher_restore_last_launched(void) {
     } else {
         return false;
     }
+
     if (!name[0] && !gpath[0]) return false;
+
+    /* 1. Try the currently active startup category first */
     int idx = find_game_in_list(&g_app.active_view_list, app_type, name, gpath);
     if (idx >= 0) {
         g_app.selected_index = idx;
         return true;
     }
+
+    /* 2. Try the category from which the game was launched (if valid & visible) */
     if (saved_cat >= 0 && saved_cat != g_app.current_category &&
         (saved_cat < 51 || (saved_cat - 51 < g_app.collection_count)) &&
         config_is_category_visible(saved_cat)) {
@@ -318,6 +364,8 @@ bool launcher_restore_last_launched(void) {
         g_app.current_category = prev_cat;
         cache_rebuild_active_list();
     }
+
+    /* 3. Fall back to All Games (0) or Homebrews (2) if the launched game lives there */
     int fallbacks[2] = { 0, 2 };
     for (int f = 0; f < 2; f++) {
         int fc = fallbacks[f];
@@ -336,18 +384,22 @@ bool launcher_restore_last_launched(void) {
     }
     return false;
 }
+
 static void record_game_launch(const GameEntry *g) {
     config_mark_game_seen(g);
     cache_push_recently_played(g);
     save_last_launched(g);
     plugin_mark_launch_req();
 }
+
 bool launcher_launch_game(const GameEntry *g) {
     if (!g) return false;
+    /* Always launch using the game's true original system type so category overrides never break launching */
     int t = g->app_type_default;
     if (t == 0 && g->app_type != 0 && config_get_override_apptype(g->name) < 0) {
         t = g->app_type;
     }
+
     if (t == 0 || t == 1) {
         char tid[64];
         derive_tid_from_path(g, tid, sizeof(tid));
@@ -358,11 +410,14 @@ bool launcher_launch_game(const GameEntry *g) {
         record_game_launch(g);
         return finish_launch_res(sys_launch_app(tid), g->apptitle[0] ? g->apptitle : tid, true);
     }
+
     if (t == 42) {
         config_mark_game_seen(g);
         return launch_sysapp_uri(g->name);
     }
+
     if (t == 39) {
+        /* PSM via app.db check, falling back to filesystem probe */
         DbHandle *db = db_open_readonly("ur0:shell/db/app.db");
         char out[256] = "";
         bool ok = false;
@@ -378,6 +433,7 @@ bool launcher_launch_game(const GameEntry *g) {
         record_game_launch(g);
         return finish_launch_res(sys_launch_app(g->name), g->apptitle[0] ? g->apptitle : g->name, true);
     }
+
     if (t == 2 || (t == 3 && is_pspemu_path(g->game_path))) {
         if (!sys_does_app_exist("RETROLNCR")) {
             if (input_msg_confirm("RetroFlow Adrenaline Launcher (RETROLNCR) is not installed.\nInstall it now?")) {
@@ -401,10 +457,13 @@ bool launcher_launch_game(const GameEntry *g) {
         plugin_clear_stale_launch_req();
         return false;
     }
+
+    /* Check file/dir availability for ROM systems */
     if (!sys_does_file_exist(g->game_path) && !sys_does_dir_exist(g->game_path)) {
         input_msg_alert(lang_get(LK_Game_not_installed_rescan));
         return false;
     }
+
     char uri[1024];
     if (t == 40) {
         if (!ensure_emulator("VSCU00001", lang_get(LK_Emulator_not_installed_ScummVM))) return false;
@@ -448,6 +507,8 @@ bool launcher_launch_game(const GameEntry *g) {
         snprintf(uri, sizeof(uri), "psgm:play?titleid=EASYRPG01&project-path=%s", g->game_path);
         return finish_launch_res(sys_execute_uri(uri), "EasyRPG", true);
     }
+
+    /* RetroArch / Emu4Vita++ */
     const char *core_id = cores_resolve_launch_core_id(t, g->game_path);
     const CoreDef *cd = core_find_by_id(core_id);
     if (cd && cd->emulator == EMU_EMU4VITA) {

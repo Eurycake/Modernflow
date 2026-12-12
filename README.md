@@ -3,9 +3,9 @@
 ModernFlow is a native launcher for the PlayStation Vita. It scans your games,
 shows them as a cover grid with four view styles, and launches them.
 
-- Version: v0.5.1
+- Version: v0.5.2
 - Title ID: `MODFLWC01`
-- App version in the VPK: `00.51`
+- App version in the VPK: `00.52`
 - Language: C, built with VitaSDK
 
 ## Views
@@ -18,11 +18,20 @@ shows them as a cover grid with four view styles, and launches them.
 You can change the view, the theme, the cover shape, the background and the
 plugins in the settings menu.
 
+## Fixes in v0.5.2
+
+- **Details > Category tab:** now has "Override Category" and "Add to Collection", with a "+ Add New" option.
+- **Details > Artwork tab:** "Download All Artwork" now shows real download progress.
+- **Settings > Scanning & Emulators:** installing the RetroFlow Adrenaline Launcher VPK no longer hangs or crashes the Vita. It shows an install screen and tells you when it is done.
+- **Backup Themes & Settings:** now also backs up the artwork you set.
+- **Swap X and O buttons:** now works everywhere in the app.
+
+See `CHANGELOG.md` for all releases.
+
 ## Install
 
-1. Copy `modernflow-v0.5.1.vpk` to the Vita (for example to `ux0:`).
-2. Open the file in VitaShell.
-3. Accept the overwrite if an older ModernFlow is installed.
+1. Copy `ModernFlow v0.5.2.vpk` to the Vita (for example to `ux0:`).
+2. Open the file in VitaShell to install.
 
 The Vita must run HENkaku / h-encore. The app needs no other files.
 

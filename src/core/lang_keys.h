@@ -1,6 +1,8 @@
 #ifndef MODERNFLOW_LANG_KEYS_H
-#define MODERNFLOW_LANG_KEYS_H 
+#define MODERNFLOW_LANG_KEYS_H
+
 #define MF_LANG_KEY_COUNT 428
+
 typedef enum {
     LK_Settings = 0,
     LK_Launch = 1,
@@ -432,4 +434,5 @@ typedef enum {
     LK_Default_alt_translation_2 = 427,
     LK_COUNT
 } LangKey;
-#endif
+
+#endif /* MODERNFLOW_LANG_KEYS_H */

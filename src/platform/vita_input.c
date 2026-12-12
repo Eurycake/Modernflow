@@ -1,42 +1,56 @@
 #include "platform/vita_input.h"
 #include "platform/vita_sys.h"
 #include "platform/vita_gfx.h"
+
 #include <psp2/touch.h>
 #include <psp2/ime_dialog.h>
 #include <psp2/message_dialog.h>
 #include <psp2/common_dialog.h>
 #include <psp2/display.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/apputil.h>
+#include <psp2/system_param.h>
+#include <psp2/common_dialog.h>
+#include "core/lang.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+
 static InputState s_in;
 static uint64_t s_rep_next[32];
+
 void input_init(void) {
     memset(&s_in, 0, sizeof(s_in));
     memset(s_rep_next, 0, sizeof(s_rep_next));
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
 }
+
 static bool s_blocked = false;
 void input_set_blocked(bool b) { s_blocked = b; }
+
 void input_update(bool swap_xo) {
     SceCtrlData pad;
     memset(&pad, 0, sizeof(pad));
     sceCtrlPeekBufferPositive(0, &pad, 1);
+
     s_in.prev_buttons = s_in.buttons;
     s_in.buttons = pad.buttons;
     s_in.lx = (int)pad.lx - 128;
     s_in.ly = (int)pad.ly - 128;
     s_in.rx = (int)pad.rx - 128;
     s_in.ry = (int)pad.ry - 128;
+
+    /* Map strong left-analog tilt into virtual d-pad directions for convenience */
     if (s_in.lx < -64) s_in.buttons |= SCE_CTRL_LEFT;
-    if (s_in.lx > 64) s_in.buttons |= SCE_CTRL_RIGHT;
+    if (s_in.lx >  64) s_in.buttons |= SCE_CTRL_RIGHT;
     if (s_in.ly < -64) s_in.buttons |= SCE_CTRL_UP;
-    if (s_in.ly > 64) s_in.buttons |= SCE_CTRL_DOWN;
-    s_in.pressed = s_in.buttons & ~s_in.prev_buttons;
+    if (s_in.ly >  64) s_in.buttons |= SCE_CTRL_DOWN;
+
+    s_in.pressed  = s_in.buttons & ~s_in.prev_buttons;
     s_in.released = ~s_in.buttons & s_in.prev_buttons;
     s_in.repeated = s_in.pressed;
+
     uint64_t now = sys_get_time_ms();
     for (int bit = 0; bit < 32; bit++) {
         uint32_t m = 1U << bit;
@@ -47,6 +61,8 @@ void input_update(bool swap_xo) {
             s_rep_next[bit] = now + 75;
         }
     }
+
+    lang_set_swap_xo(swap_xo);
     if (swap_xo) {
         s_in.accept_btn = SCE_CTRL_CIRCLE;
         s_in.cancel_btn = SCE_CTRL_CROSS;
@@ -54,14 +70,18 @@ void input_update(bool swap_xo) {
         s_in.accept_btn = SCE_CTRL_CROSS;
         s_in.cancel_btn = SCE_CTRL_CIRCLE;
     }
+
+    /* Front touch */
     SceTouchData td;
     memset(&td, 0, sizeof(td));
     sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1);
+
     bool prev_down = s_in.touch_down;
     s_in.touch_just_pressed = false;
     s_in.touch_just_released = false;
     s_in.touch_dx = 0;
     s_in.touch_dy = 0;
+
     if (td.reportNum > 0) {
         int tx = (int)((float)td.report[0].x * (float)SCREEN_W / 1920.0f);
         int ty = (int)((float)td.report[0].y * (float)SCREEN_H / 1088.0f);
@@ -87,6 +107,7 @@ void input_update(bool swap_xo) {
         s_in.touch_down = false;
         s_in.touch_just_released = true;
     }
+
     if (s_blocked) {
         s_in.buttons = 0; s_in.pressed = 0; s_in.released = 0; s_in.repeated = 0;
         s_in.lx = s_in.ly = s_in.rx = s_in.ry = 0;
@@ -94,18 +115,22 @@ void input_update(bool swap_xo) {
         s_in.touch_dx = s_in.touch_dy = 0;
     }
 }
+
 const InputState *input_get(void) { return &s_in; }
 bool input_pressed(uint32_t mask) { return (s_in.pressed & mask) != 0; }
 bool input_held(uint32_t mask) { return (s_in.buttons & mask) != 0; }
 bool input_repeated(uint32_t mask) { return (s_in.repeated & mask) != 0; }
 bool input_accept_pressed(void) { return (s_in.pressed & s_in.accept_btn) != 0; }
 bool input_cancel_pressed(void) { return (s_in.pressed & s_in.cancel_btn) != 0; }
+
 bool input_touch_in_rect(int x, int y, int w, int h) {
     return s_in.touch_x >= x && s_in.touch_x < x + w && s_in.touch_y >= y && s_in.touch_y < y + h;
 }
+
 bool input_touch_tapped_rect(int x, int y, int w, int h) {
     return s_in.touch_just_released && !s_in.touch_dragged && input_touch_in_rect(x, y, w, h);
 }
+
 static size_t utf8_to_utf16(const char *src, uint16_t *dst, size_t max_u16) {
     size_t out = 0;
     const unsigned char *p = (const unsigned char *)src;
@@ -120,6 +145,7 @@ static size_t utf8_to_utf16(const char *src, uint16_t *dst, size_t max_u16) {
     dst[out] = 0;
     return out;
 }
+
 static void utf16_to_utf8(const uint16_t *src, char *dst, size_t max_bytes) {
     size_t out = 0;
     for (size_t i = 0; src[i] != 0; i++) {
@@ -140,6 +166,7 @@ static void utf16_to_utf8(const uint16_t *src, char *dst, size_t max_bytes) {
     }
     dst[out] = '\0';
 }
+
 static void wait_input_released_before_dialog(void) {
     for (int i = 0; i < 30; i++) {
         SceCtrlData pad;
@@ -152,6 +179,7 @@ static void wait_input_released_before_dialog(void) {
     }
     sceKernelDelayThread(30000);
 }
+
 static void drain_input_after_dialog(void) {
     sceKernelDelayThread(80000);
     SceCtrlData pad;
@@ -167,14 +195,29 @@ static void drain_input_after_dialog(void) {
     s_in.touch_just_released = false;
     s_in.touch_dragged = false;
 }
+
+static void apply_dialog_buttons(void) {
+    int lang = SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
+    sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_LANG, &lang);
+    SceCommonDialogConfigParam p;
+    sceCommonDialogConfigParamInit(&p);
+    p.language = (SceSystemParamLang)lang;
+    p.enterButtonAssign = (s_in.accept_btn == SCE_CTRL_CIRCLE)
+        ? SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE : SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS;
+    sceCommonDialogSetConfigParam(&p);
+}
+
 bool input_ime_run(const char *title, const char *initial_text, char *out_utf8, size_t max_len) {
     if (!out_utf8 || max_len == 0) return false;
     uint16_t u16_title[128];
     uint16_t u16_init[512];
     uint16_t u16_res[512];
     memset(u16_res, 0, sizeof(u16_res));
+
+    apply_dialog_buttons();
     utf8_to_utf16(title ? title : "", u16_title, 128);
     utf8_to_utf16(initial_text ? initial_text : "", u16_init, 512);
+
     SceImeDialogParam param;
     sceImeDialogParamInit(&param);
     param.supportedLanguages = 0;
@@ -188,12 +231,15 @@ bool input_ime_run(const char *title, const char *initial_text, char *out_utf8, 
     param.maxTextLength = (SceUInt32)(max_len > 255 ? 255 : max_len - 1);
     param.initialText = u16_init;
     param.inputTextBuffer = u16_res;
+
     if (sceImeDialogInit(&param) < 0) return false;
+
     bool accepted = false;
     while (1) {
         gfx_begin_frame();
         gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(12, 16, 24, 255));
         gfx_end_frame_dialog();
+
         SceCommonDialogStatus st = sceImeDialogGetStatus();
         if (st == SCE_COMMON_DIALOG_STATUS_FINISHED || st == SCE_COMMON_DIALOG_STATUS_NONE) {
             SceImeDialogResult res;
@@ -210,7 +256,9 @@ bool input_ime_run(const char *title, const char *initial_text, char *out_utf8, 
     drain_input_after_dialog();
     return accepted;
 }
+
 static bool run_msg_dialog(const char *msg, int btn_type) {
+    apply_dialog_buttons();
     wait_input_released_before_dialog();
     SceMsgDialogParam param;
     sceMsgDialogParamInit(&param);
@@ -220,12 +268,14 @@ static bool run_msg_dialog(const char *msg, int btn_type) {
     user_param.msg = (const SceChar8 *)(msg ? msg : "");
     user_param.buttonType = btn_type;
     param.userMsgParam = &user_param;
+
     if (sceMsgDialogInit(&param) < 0) return false;
     bool yes = false;
     while (1) {
         gfx_begin_frame();
         gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(12, 16, 24, 255));
         gfx_end_frame_dialog();
+
         SceCommonDialogStatus st = sceMsgDialogGetStatus();
         if (st == SCE_COMMON_DIALOG_STATUS_FINISHED || st == SCE_COMMON_DIALOG_STATUS_NONE) {
             SceMsgDialogResult res;
@@ -239,9 +289,11 @@ static bool run_msg_dialog(const char *msg, int btn_type) {
     drain_input_after_dialog();
     return yes;
 }
+
 bool input_msg_confirm(const char *msg) {
     return run_msg_dialog(msg, SCE_MSG_DIALOG_BUTTON_TYPE_YESNO);
 }
+
 void input_msg_alert(const char *msg) {
     run_msg_dialog(msg, SCE_MSG_DIALOG_BUTTON_TYPE_OK);
 }

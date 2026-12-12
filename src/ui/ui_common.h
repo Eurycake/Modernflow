@@ -1,12 +1,15 @@
 #ifndef MODERNFLOW_UI_COMMON_H
-#define MODERNFLOW_UI_COMMON_H 
+#define MODERNFLOW_UI_COMMON_H
+
 #include "core/types.h"
 #include <vita2d.h>
 #include <stdint.h>
 #include <stdbool.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
 typedef enum {
     SET_IC_THEME = 0,
     SET_IC_ARTWORK,
@@ -25,6 +28,7 @@ typedef enum {
     SET_IC_SORT_DOWN,
     SET_IC_COUNT
 } SettingIconId;
+
 typedef enum {
     NSW_CAT_RING = 0,
     NSW_CAT_CUBE,
@@ -40,6 +44,7 @@ typedef enum {
     NSW_CAT_SETTINGS,
     NSW_CAT_ICON_COUNT
 } NswCatIconId;
+
 typedef struct {
     vita2d_texture *btn_x;
     vita2d_texture *btn_o;
@@ -59,10 +64,10 @@ typedef struct {
     vita2d_texture *fav_large_off;
     vita2d_texture *hidden_small;
     vita2d_texture *hidden_large;
-    vita2d_texture *compat[4];
+    vita2d_texture *compat[4]; /* 0=unknown, 1=verified, 2=playable, 3=unsupported */
     vita2d_texture *user;
     vita2d_texture *user_circle;
-    vita2d_texture *user_avatar;
+    vita2d_texture *user_avatar; /* user_circle36.png */
     vita2d_texture *xish_avatar;
     vita2d_texture *xish_search;
     vita2d_texture *xish_gear;
@@ -77,7 +82,7 @@ typedef struct {
     vita2d_texture *nsw_grid_r_badge;
     vita2d_texture *nsw_cat_shadow;
     vita2d_texture *nsw_cat_ring_hl;
-    vita2d_texture *nsw_cat[NSW_CAT_ICON_COUNT][2];
+    vita2d_texture *nsw_cat[NSW_CAT_ICON_COUNT][2]; /* [id][0=light, 1=dark] */
     vita2d_texture *ps5_lib_bg;
     vita2d_texture *ps5_lib_icon;
     vita2d_texture *lib_glyph;
@@ -110,7 +115,9 @@ typedef struct {
     vita2d_texture *opt_trash;
     vita2d_texture *badge_new_excl;
 } UiAssets;
+
 extern UiAssets g_ui_assets;
+
 typedef struct {
     bool active;
     int view;
@@ -122,12 +129,16 @@ typedef struct {
     float t;
     float interval;
 } UiFlingState;
+
 typedef struct {
     int x0, y0, x1, y1;
     int val;
 } UiHitRect;
+
 typedef struct {
     uint32_t frame;
+
+    /* Shared carousel scroll & category tracking */
     float scroll;
     float target;
     int prev_p;
@@ -138,27 +149,31 @@ typedef struct {
     int last_cat;
     const GameEntry *last_bg_file;
     int bg_dir;
-    int focus;
-    int rsel;
-    int top;
-    bool lib;
-    float lib_t;
+
+    /* PSish / Shared Grid state */
+    int focus;            /* 0 = carousel, 1 = recent row */
+    int rsel;             /* 1-based recent index */
+    int top;              /* 0 = none, 1..5 = top bar focus */
+    bool lib;             /* PS5 Game Library virtual tile focused */
+    float lib_t;          /* 0..1 peek animation */
     bool lib_ret;
     bool grid_mode;
-    float gt;
-    int gt_dir;
+    float gt;             /* 0..1 grid transition */
+    int gt_dir;           /* -1, 0, +1 */
     bool gt_peek;
     int grid_p;
-    int grid_scroll;
-    float dk_scroll_pos;
-    bool gtab;
-    int gtab_i;
-    int tab_scroll;
+    int grid_scroll;      /* first visible row (0-based) */
+    float dk_scroll_pos;  /* smooth vertical scroll row */
+    bool gtab;            /* grid tabs focused */
+    int gtab_i;           /* 0-based tab index */
+    int tab_scroll;       /* first visible tab index */
     bool grid_lib_focus;
     float hdr_a;
-    int steam_tab;
-    int steam_focus;
-    int steam_rsel;
+
+    /* DECKish state */
+    int steam_tab;        /* 1=Recent, 2=Favs, 3=Homebrews, 4=SysApps */
+    int steam_focus;      /* 0=Recent hero row, 1=Categories row */
+    int steam_rsel;       /* 1-based */
     int steam_roff;
     float steam_hoff;
     float steam_ha;
@@ -167,31 +182,39 @@ typedef struct {
     float steam_yoff;
     float dk_tab_fade;
     float dk_hdr_dy;
-    int xbox_focus;
+
+    /* Xish state */
+    int xbox_focus;       /* 0=carousel, 1=recent/cats */
     int xbox_rsel;
     float xbox_hoff;
     float xbox_ha;
     bool xg_side_focus;
     int xg_side_sel;
     bool xg_strip_focus;
-    int xg_strip_sel;
-    int nsw_focus;
-    int nsw_rsel;
-    int nsw_csel;
+    int xg_strip_sel;     /* 1..5 */
+
+    /* NSWish & Cartridge state */
+    int nsw_focus;        /* 0=carousel, 1=recents, 2=circle bar */
+    int nsw_rsel;         /* 1-based recents index */
+    int nsw_csel;         /* 0-based index into circle items */
     int nsw_csel_cat;
-    int nsw_carousel_item;
+    int nsw_carousel_item; /* 1-based, total+1 = virtual All Software */
     int nsw_carousel_cat;
     int nsw_carousel_total;
     float nsw_hoff;
     float nsw_ha;
     float cart_scroll_vel;
     float cart_tilt;
+
+    /* Store & Category quick overlay */
     bool store_open;
     float store_px;
     int store_item;
     bool store_cm;
     int store_cm_sel;
     int store_cm_top;
+
+    /* Intro / Veils */
     bool ps5_intro_active;
     bool ps5_intro_rev_set;
     bool ps5_intro_is_cat;
@@ -203,14 +226,18 @@ typedef struct {
     int nsw_veil_dir;
     float xish_veil_t;
     int xish_veil_dir;
+
+    /* Fling & Touch */
     UiFlingState fling;
     bool touch_down;
-    int touch_mode;
+    int touch_mode;       /* 0=none, 1='h', 2='v', 3='sb' */
     float touch_sx, touch_sy;
     float touch_lx, touch_ly;
     float touch_vx, touch_vy;
     bool touch_moved;
     uint32_t touch_down_ms;
+
+    /* Recorded hitboxes from last draw frame */
     UiHitRect tile_hits[32];
     int tile_hit_count;
     UiHitRect recent_hits[16];
@@ -231,7 +258,9 @@ typedef struct {
     int sb_x0, sb_x1, sb_y0, sb_y1;
     int sb_max_row, sb_rows_vis;
 } UiViewState;
+
 extern UiViewState g_ui;
+
 void ui_common_init(void);
 void ui_common_shutdown(void);
 void ui_ensure_view_assets(int view_style);
@@ -239,9 +268,12 @@ void ui_ensure_menu_assets(void);
 void ui_ensure_compat_assets(void);
 void ui_common_refresh_button_icons(void);
 void ui_common_begin_frame(void);
+
+/* Background & wallpaper management */
 void ui_apply_view_wallpaper(void);
 const char *ui_resolve_game_bg_path(const GameEntry *g, char *buf, size_t max_len);
 const char *ui_resolve_game_logo_path(const GameEntry *g, char *buf, size_t max_len);
+/* Fast RAM-cached logo, background & wide cover path lookups (zero per-frame disk stats); returns "" if none */
 const char *ui_get_cached_logo_path(const GameEntry *g);
 const char *ui_get_cached_bg_path(const GameEntry *g);
 const char *ui_get_cached_wide_cover_path(const GameEntry *g);
@@ -268,6 +300,8 @@ void ui_bg_request_crossfade(void);
 void ui_draw_background(const GameEntry *focused_game, float darken_alpha);
 void ui_draw_corner_vignette(void);
 void ui_shade_ps5(void);
+
+/* Exact view colors matching index.lua */
 unsigned int ui_fade_color(unsigned int c, float k);
 unsigned int ui_ps5_panel_col(int idx);
 unsigned int ui_ps5_psish_panel_col(int idx);
@@ -277,31 +311,39 @@ unsigned int ui_steam_accent(uint8_t a);
 unsigned int ui_steam_hl(uint8_t a);
 unsigned int ui_xbox_accent(uint8_t a);
 unsigned int ui_xbox_hl(uint8_t a);
-extern bool g_ui_cover_subpixel;
+extern bool g_ui_cover_subpixel; /* true: draw covers without pixel snapping */
 unsigned int ui_nsw_accent(uint8_t a);
 unsigned int ui_nsw_theme(uint8_t a);
 unsigned int ui_nsw_hl(uint8_t a);
 unsigned int ui_nsw_panel(void);
-bool ui_nsw_is_light(void);
-const char *ui_hl_label(int idx);
+bool         ui_nsw_is_light(void);
+const char  *ui_hl_label(int idx);
+
+/* Legacy/generic skin color helpers */
 unsigned int ui_theme_color(uint8_t alpha);
 unsigned int ui_panel_color(uint8_t alpha);
 unsigned int ui_highlight_color(uint8_t alpha);
 unsigned int ui_text_primary(void);
 unsigned int ui_text_muted(void);
+
+/* Sprite-based anti-aliased rounded rects, outlines & rounded covers */
 void ui_ps5_round_rect(float x1, float y1, float x2, float y2, int r, unsigned int color);
 void ui_mf_outline(float ix, float iy, float dw, float dh, int cr, unsigned int color, int thick, int gap);
 void ui_cover_shape_bounds(float x, float y, float w, float h, int iw, int ih, int shape,
                            float *ox, float *oy, float *ow, float *oh);
-int ui_cover_radius(float w, float h);
+int  ui_cover_radius(float w, float h);
 float ui_cover_size_mul(void);
 float ui_focus_zoom_mul(void);
 void ui_no_connection_popup(void);
 void ui_draw_cover_with_shape(const vita2d_texture *tex, float x, float y, float w, float h, int shape, unsigned int tint);
 void ui_draw_cover_rounded(const vita2d_texture *tex, float x, float y, float w, float h,
                            int shape, int r, bool coarse, unsigned int tint);
+
+/* Shared cover tile drawing (fallback / menus) */
 void ui_draw_cover_tile(const GameEntry *g, float x, float y, float w, float h,
                         bool selected, bool draw_reflection, bool draw_badges, float alpha);
+
+/* Pills & system icons matching index.lua */
 void ui_draw_compat_pill(float ix, float iy, float dw, float dh, const GameEntry *g, uint8_t alpha);
 void ui_draw_fav_pill(float ix, float iy, float dw, float dh, const GameEntry *g, uint8_t alpha, const char *corner);
 void ui_draw_new_badge(float ix, float iy, float dw, float dh, const GameEntry *g, float alpha);
@@ -312,41 +354,67 @@ vita2d_texture *ui_compat_sys_icon(int app_type);
 vita2d_texture *ui_nsw_sys_icon(int cat);
 void ui_compat_draw(float x, float y, float size, int status, unsigned int color);
 const char *ui_compat_label(int status);
+
+/* Status bars */
 void ui_format_time(char *out, int max_len);
 void ui_draw_dk_top_status(float dy);
 void ui_draw_ps5_top_status(float he, float hdy);
 void ui_draw_footer_hint(float x, float y, vita2d_texture *icon, const char *label, unsigned int col);
+
+/* Category navigation & search */
 void ui_select_category(int showcat);
 void ui_step_category(int dir);
-void ui_jump_alpha(int dir);
+void ui_jump_alpha(int dir); /* Down + L / R */
 void ui_open_search(void);
 void ui_open_random_game(void);
 bool ui_launch_default_app(const char *kind);
-bool ui_launch_default_app_at(const char *kind, float ax0, float ay0, float ax1, float ay1, bool right_flyout);
+bool ui_launch_default_app_at(const char *kind, float ax0, float ay0, float ax1, float ay1, bool right_flyout); /* "store" / "files" */
+
+/* Fling & glide physics */
 void ui_fling_reset(void);
 void ui_fling_release(int view, int focus);
 void ui_fling_tick(int seq_total);
+
+/* Shared PS5 intro easing (L16347-L16380) */
 float ui_ps5_ie(float delay, float dur, bool full);
 float ui_ps5_tile_off(float x);
+
+/* Music playback manager */
 void ui_music_scan_and_start(void);
 void ui_music_tick(void);
+
+/* Resolves square cover (icon2_path) when shape==2 if available, else icon_path */
 const char *ui_game_cover_path(const GameEntry *g, int shape);
+
+/* Artwork downloader & cache purge (mode: 0=All, 1=Covers, 2=Backgrounds, 3=Logos) */
 bool ui_download_game_all(GameEntry *g);
 bool ui_download_game_cover(GameEntry *g);
 bool ui_download_game_bg(GameEntry *g);
 bool ui_download_game_logo(GameEntry *g);
 void ui_download_all_missing_artwork(int mode);
+/* If no SteamGridDB key is set, asks the user to set one now (camera scan or manual entry).
+   Returns true when a key is set afterwards. */
 bool ui_ensure_sgdb_api_key(void);
 void ui_purge_all_artwork(void);
+
+/* Live scan progress callback */
 void ui_render_scan_progress(int done, int total, const char *status_text);
 void ui_render_download_wait(const char *status_text);
+void ui_dl_progress_item(int base, int total, const char *name);
+void ui_dl_progress_end(void);
 void ui_set_initial_setup_mode(bool on);
 void ui_show_initial_boot_splash(void);
 void ui_show_boot_background(void);
 void ui_run_initial_artwork_setup(void);
+
+/* Common view switcher */
 bool ui_handle_global_game_actions(void);
+
+/* Active view entry points */
 void ui_views_reset_for_style_change(void);
+
 #ifdef __cplusplus
 }
 #endif
-#endif
+
+#endif /* MODERNFLOW_UI_COMMON_H */

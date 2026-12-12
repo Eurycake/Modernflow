@@ -14,11 +14,14 @@
 #include "platform/vita_input.h"
 #include "platform/vita_audio.h"
 #include "platform/async_tex.h"
+
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-#define DK_LEFT 40.0f
+
+/* Exact original Deckish 3-tier homescreen geometry (Hero UP <-> Main <-> Full Recents DOWN) */
+#define DK_LEFT       40.0f
 #define DK_COVER_LEFT 42.0f
 #define DK_CY (170.0f + DK_SHIFT)
 #define DK_CW (160.0f * ui_cover_size_mul())
@@ -28,48 +31,63 @@
 #define DK_TOPH fmaxf(DK_SH, DK_CH)
 #define DK_EXTRA fmaxf(0.0f, DK_TOPH - 300.0f)
 #define DK_SHIFT fmaxf(0.0f, (DK_TOPH - 292.0f) * 0.5f - 8.0f)
-#define DK_GAP 12.0f
+#define DK_GAP        12.0f
 #define DK_TITLE_Y (286.0f + DK_EXTRA)
 #define DK_INFO_Y (316.0f + DK_EXTRA)
 #define DK_PILL_Y (380.0f + DK_EXTRA)
-#define DK_PILL_H 34.0f
+#define DK_PILL_H     34.0f
 #define DK_LABEL_Y (406.0f + DK_EXTRA)
 #define DK_RECENT_Y (432.0f + DK_EXTRA)
-#define DK_RCW 152.0f
-#define DK_RCH 214.0f
-#define DK_RGAP 18.0f
-#define DK_RECENT_N 5
-#define DK_HMAX 3
-#define DK_PAGE_DROP 250.0f
-#define DK_ROW_DROP 213.0f
+#define DK_RCW        152.0f
+#define DK_RCH        214.0f
+#define DK_RGAP       18.0f
+#define DK_RECENT_N   5
+#define DK_HMAX       3
+#define DK_PAGE_DROP  250.0f
+#define DK_ROW_DROP   213.0f
 #define STORE_PANEL_W 300.0f
+
 static float s_hz = 1.0f;
-static bool s_hero = true;
-static int s_sec = 0;
-static bool s_stick_lock = false;
+static bool  s_hero = true;
+static int   s_sec = 0; /* 0 = cards, 1 = tabs */
+static bool  s_stick_lock = false;
+
+/* Smooth vertical scroll offset for Hero <-> Main <-> Full Recents transitions */
 static float s_yoff_smooth = 0.0f;
+
+/* Smooth secondary scroller & highlight */
 static float s_cs = 0.0f;
 static float s_ca = 0.0f;
-static int s_cs_tab = 1;
-static int s_cs_tot = -1;
+static int   s_cs_tab = 1;
+static int   s_cs_tot = -1;
+
+/* Fast wide-hero tile expansion (matches Image 3 wide selected tile with top-right logo) */
 static uint64_t s_dwell_t0 = 0;
-static bool s_dwell_fired = false;
-static int s_dwell_p = -1;
-static int s_dwell_cat = -999;
-static int s_wide_state = 0;
+static bool     s_dwell_fired = false;
+static int      s_dwell_p = -1;
+static int      s_dwell_cat = -999;
+static int      s_wide_state = 0; /* 0=none, 1=on, 2=closing */
 static const GameEntry *s_wide_file = NULL;
-static int s_wide_l = 0;
-static float s_wide_W = 0.0f;
+static int      s_wide_l = 0;
+static float    s_wide_W = 0.0f;
+
+/* Cached file size */
 static const GameEntry *s_dk_size_file = NULL;
 static char s_dk_size_str[32] = "-";
-static int s_dk_hold_dir = 0;
+
+/* Hold repeat */
+static int      s_dk_hold_dir = 0;
 static uint64_t s_dk_hold_t0 = 0;
 static uint64_t s_dk_hold_next = 0;
+
+/* Store slide-out Start menu */
 static UiHitRect s_store_items[8];
 static UiHitRect s_store_panel = {0};
+
 static bool hit_rect(const UiHitRect *r, float px, float py) {
     return (r->x1 > r->x0 && px >= r->x0 && px <= r->x1 && py >= r->y0 && py <= r->y1);
 }
+
 void view_deckish_reset(void) {
     int total = g_app.active_view_list.count;
     int p = (total > 0) ? (g_app.selected_index + 1) : 1;
@@ -96,18 +114,26 @@ void view_deckish_reset(void) {
     g_ui.dk_veil_t = 1.0f;
     ui_fling_reset();
 }
+
 static float steam_hdrop(void) {
     return floorf(DK_PAGE_DROP * s_hz + 0.5f);
 }
+
 static float steam_yoff_target(void) {
     return ((g_ui.steam_focus == 1) ? -186.0f : 0.0f) + steam_hdrop();
 }
+
 static float steam_yoff(void) {
     return s_yoff_smooth;
 }
+
 static float steam_rowshift(void) {
     return floorf((DK_ROW_DROP - DK_PAGE_DROP) * s_hz + 0.5f);
 }
+
+/* Active DECKish lower-panel tabs:
+   0 = "What's New" (temporary, shown only while games installed in last 24h exist),
+   1 = Recent Games, 2 = Favorites, 3 = Homebrews, 4 = System Apps */
 static int steam_get_tabs(int out_ids[5]) {
     int n = 0;
     if (config_has_whats_new()) out_ids[n++] = 0;
@@ -117,6 +143,7 @@ static int steam_get_tabs(int out_ids[5]) {
     out_ids[n++] = 4;
     return n;
 }
+
 static void steam_ensure_valid_tab(void) {
     if (g_ui.steam_tab == 0 && !config_has_whats_new()) {
         g_ui.steam_tab = 1;
@@ -127,6 +154,7 @@ static void steam_ensure_valid_tab(void) {
         g_ui.steam_tab = 1;
     }
 }
+
 static const GameList *get_secondary_list(int tab, GameList *scratch_list) {
     if (tab == 0) {
         config_get_whats_new_games(scratch_list);
@@ -148,6 +176,7 @@ static const GameList *get_secondary_list(int tab, GameList *scratch_list) {
     }
     return &g_app.recently_played;
 }
+
 static const char *steam_tab_label(int tab) {
     if (tab == 0) return lang_get(LK_Whats_New);
     if (tab == 2) return lang_get(LK_Favorites);
@@ -155,6 +184,7 @@ static const char *steam_tab_label(int tab) {
     if (tab == 4) return lang_get(LK_System_Apps);
     return lang_get(LK_Recent_Games);
 }
+
 static void steam_set_tab(int t) {
     if (t == 0 && !config_has_whats_new()) t = 1;
     if (t < 0 || t > 4) t = 1;
@@ -165,6 +195,7 @@ static void steam_set_tab(int t) {
         s_cs_tab = -1;
     }
 }
+
 static void steam_step_tab(int dir) {
     int ids[5];
     int nt = steam_get_tabs(ids);
@@ -175,6 +206,7 @@ static void steam_step_tab(int dir) {
     int nxt = (cur_i + dir + nt) % nt;
     steam_set_tab(ids[nxt]);
 }
+
 static void steam_outline_pill(float x1, float y1, float x2, float y2, float t, unsigned int col) {
     float h = y2 - y1;
     int ih = (int)h;
@@ -195,6 +227,7 @@ static void steam_outline_pill(float x1, float y1, float x2, float y2, float t, 
         }
     }
 }
+
 static const char *dk_cached_size(const GameEntry *g) {
     if (!g) return "-";
     if (s_dk_size_file == g) return s_dk_size_str;
@@ -213,6 +246,7 @@ static const char *dk_cached_size(const GameEntry *g) {
     else snprintf(s_dk_size_str, sizeof(s_dk_size_str), "%.0f KB", (double)bytes / 1024.0);
     return s_dk_size_str;
 }
+
 static void launch_or_details_sec(const GameEntry *g, bool details) {
     if (!g) return;
     if (details) {
@@ -235,6 +269,7 @@ static void launch_or_details_sec(const GameEntry *g, bool details) {
     audio_play_deck_launch();
     launcher_launch_game(master);
 }
+
 static void draw_store_menu_icon(int idx, float x, float y, unsigned int col) {
     if (idx == 0) {
         float cx = x + 20.0f;
@@ -261,6 +296,7 @@ static void draw_store_menu_icon(int idx, float x, float y, unsigned int col) {
     int h = (int)vita2d_texture_get_height(img);
     gfx_draw_image_tint(img, x + floorf((40.0f - w) * 0.5f), y + floorf((40.0f - h) * 0.5f), col);
 }
+
 static const char *store_menu_lbl(int idx) {
     switch (idx) {
         case 0: return lang_get(LK_Home);
@@ -274,6 +310,7 @@ static const char *store_menu_lbl(int idx) {
         default: return "";
     }
 }
+
 static void activate_store_item(int idx) {
     audio_play_ps_click();
     if (idx != 2 && idx != 3) g_ui.store_open = false;
@@ -306,22 +343,27 @@ static void activate_store_item(int idx) {
         default: break;
     }
 }
+
 static void draw_store_overlay_and_footer(void) {
     float BAR_Y = 502.0f;
     float target = g_ui.store_open ? 0.0f : -STORE_PANEL_W;
     g_ui.store_px += (target - g_ui.store_px) * 0.36f;
     if (fabsf(target - g_ui.store_px) < 1.0f) g_ui.store_px = target;
+
     bool panel_vis = (g_ui.store_px > -STORE_PANEL_W + 1.0f);
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     unsigned int black = gfx_rgba(0, 0, 0, 255);
-    unsigned int grey = gfx_rgba(176, 184, 196, 255);
+    unsigned int grey  = gfx_rgba(176, 184, 196, 255);
+
     if (panel_vis) {
         float px = floorf(g_ui.store_px);
         float t_open = fmaxf(0.0f, fminf(1.0f, (g_ui.store_px + STORE_PANEL_W) / STORE_PANEL_W));
         gfx_fill_rect(0, 0, SCREEN_W, BAR_Y, ui_fade_color(gfx_rgba(6, 10, 16, 218), t_open));
         ui_draw_dk_top_status(g_ui.grid_mode ? -26.0f : -10.0f);
+
         gfx_fill_rect(px, 0, STORE_PANEL_W, BAR_Y, gfx_rgba(23, 27, 34, 252));
         gfx_fill_rect(px + STORE_PANEL_W, 0, 3, BAR_Y, ui_fade_color(gfx_rgba(0, 0, 0, 110), t_open));
+
         for (int i = 0; i < 8; i++) {
             float y1 = 46.0f + (float)i * 50.0f;
             bool sel = (g_ui.store_item == i);
@@ -336,6 +378,7 @@ static void draw_store_overlay_and_footer(void) {
         }
         s_store_panel = (UiHitRect){(int)px, 0, (int)(px + STORE_PANEL_W), (int)BAR_Y, 0};
     }
+
     if (!g_ui.grid_mode || panel_vis) {
         gfx_fill_rect(0, BAR_Y, SCREEN_W, 544.0f - BAR_Y, black);
         char start_up[64], menu_up[64];
@@ -355,6 +398,7 @@ static void draw_store_overlay_and_footer(void) {
         gfx_draw_text(bx1 + 16, by1 + 6, 14, black, start_up);
         gfx_draw_text(bx2 + 12, by1 + 6, 14, grey, menu_up);
         g_ui.top_store_hit = (UiHitRect){(int)(bx1 - 4), (int)BAR_Y, (int)(bx2 + 12 + mw + 8), 544, 1};
+
         if (g_ui.store_open) {
             const char *okl = lang_get(LK_Select);
             const char *bkl = lang_get(LK_Back);
@@ -372,7 +416,7 @@ static void draw_store_overlay_and_footer(void) {
         } else if (!g_ui.grid_mode) {
             const char *det = lang_get(LK_Details);
             const char *cat = lang_get(LK_Category);
-            const char *vw = lang_get(LK_View);
+            const char *vw  = lang_get(LK_View);
             int dw = gfx_text_width(det, 14);
             int cw = gfx_text_width(cat, 14);
             int vwid = gfx_text_width(vw, 14);
@@ -395,6 +439,7 @@ static void draw_store_overlay_and_footer(void) {
         }
     }
 }
+
 static void draw_steam_recent(void) {
     GameList scratch_fav;
     gamelist_init(&scratch_fav);
@@ -402,8 +447,10 @@ static void draw_steam_recent(void) {
     int total = full ? full->count : 0;
     bool scroller = (g_ui.steam_tab != 1 && total > DK_RECENT_N);
     int n = scroller ? DK_RECENT_N : (total > DK_RECENT_N ? DK_RECENT_N : total);
+
     if (g_ui.steam_rsel > n) g_ui.steam_rsel = n > 0 ? n : 1;
     if (g_ui.steam_focus == 1 && s_sec == 0 && n == 0) s_sec = 1;
+
     float yoff = steam_yoff();
     g_ui.recent_hit_count = 0;
     if (n == 0) {
@@ -416,6 +463,7 @@ static void draw_steam_recent(void) {
         gamelist_free(&scratch_fav);
         return;
     }
+
     float target = scroller ? (float)(g_ui.steam_roff % total) : 0.0f;
     if (s_cs_tab != g_ui.steam_tab || s_cs_tot != total) {
         s_cs = target;
@@ -423,6 +471,7 @@ static void draw_steam_recent(void) {
         s_cs_tab = g_ui.steam_tab;
         s_cs_tot = total;
     }
+
     float d = 0.0f;
     if (scroller) {
         d = fmodf(target - s_cs + (float)total * 0.5f, (float)total);
@@ -433,16 +482,22 @@ static void draw_steam_recent(void) {
     } else {
         s_cs = 0.0f;
     }
+
     float hd = (float)(g_ui.steam_rsel - 1) - s_ca;
     if (fabsf(hd) < 0.01f) s_ca = (float)(g_ui.steam_rsel - 1);
     else s_ca += hd * 0.25f;
+
     float pitch = DK_RCW + DK_RGAP;
+    /* Balanced 64px left/right margin for a full 5-card row (5*152 + 4*18 = 832; (960-832)/2 = 64),
+       so 1-4 cards left-align cleanly at 64px and 5+ / scrolling rows keep equal 64px margins */
     float x0 = floorf((SCREEN_W - ((float)DK_RECENT_N * DK_RCW + (float)(DK_RECENT_N - 1) * DK_RGAP)) * 0.5f);
     int jmin = scroller ? -3 : 0;
     int jmax = scroller ? (n + 2) : (n - 1);
     bool focused = (g_ui.steam_focus == 1 && s_sec == 0);
     float slot_y = DK_RECENT_Y + yoff;
+    /* Recents row always shows full-size portrait covers + game name below */
     int recent_shape = 1;
+
     for (int j = jmin; j <= jmax; j++) {
         int idx = scroller ? (((g_ui.steam_roff + j) % total + total) % total) : j;
         if (idx < 0 || idx >= total) continue;
@@ -479,6 +534,7 @@ static void draw_steam_recent(void) {
             } else {
                 ui_ps5_round_rect(cx, slot_y, cx + DK_RCW, slot_y + DK_RCH, ui_cover_radius(DK_RCW, DK_RCH), gfx_rgba(30, 30, 34, 235));
             }
+            /* Draw game name below full-size portrait cover */
             float name_y = slot_y + DK_RCH + 7.0f;
             if (name_y + 16.0f < 502.0f) {
                 unsigned int name_col = (t > 0.5f) ? gfx_rgba(255, 255, 255, 255) : gfx_rgba(202, 210, 224, 235);
@@ -488,11 +544,13 @@ static void draw_steam_recent(void) {
     }
     gamelist_free(&scratch_fav);
 }
+
 static vita2d_texture *s_dkmask = NULL;
 #define DKM_S 3
 #define DKM_X0 (-24.0f)
 #define DKM_W 296
 #define DKM_H 290
+
 static void dk_mask_build(void) {
     int tw = DKM_W * DKM_S, th = DKM_H * DKM_S;
     s_dkmask = vita2d_create_empty_texture_format(tw, th, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR);
@@ -527,6 +585,7 @@ static void dk_mask_build(void) {
     }
     free(cov);
 }
+
 static void draw_deck_veil(void) {
     if (g_ui.dk_veil_t <= 0.0f) return;
     g_ui.dk_veil_t -= 0.0175f;
@@ -540,12 +599,16 @@ static void draw_deck_veil(void) {
     if (!s_dkmask) { gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, black); return; }
     ui_draw_zoom_tex(s_dkmask, 480.0f + (DKM_X0 - 160.5f) * sc, 272.0f - 145.0f * sc, sc / (float)DKM_S, black, true);
 }
+
 void view_deckish_draw(void) {
     ui_common_begin_frame();
     steam_ensure_valid_tab();
+
     const GameList *def = &g_app.active_view_list;
     int total = def->count;
     int p = (total > 0) ? (g_app.selected_index + 1) : 1;
+
+    /* Focused background game (copy stack entry so Favorites scratch list never dangles) */
     GameEntry focused_copy;
     const GameEntry *focused = NULL;
     if (g_ui.steam_focus == 1) {
@@ -564,27 +627,35 @@ void view_deckish_draw(void) {
     } else if (total > 0 && g_app.selected_index >= 0 && g_app.selected_index < total) {
         focused = &def->items[g_app.selected_index];
     }
+
     ui_draw_background(focused, 0.0f);
+
     if (g_ui.grid_mode) {
         ui_grid_draw(def);
         draw_store_overlay_and_footer();
         return;
     }
+
+    /* Original 3-tier vertical hero/main/recents animation tick */
     float hz_tgt = (s_hero && g_ui.steam_focus == 0) ? 1.0f : 0.0f;
     float dhz = hz_tgt - s_hz;
     if (fabsf(dhz) < 0.003f) s_hz = hz_tgt;
     else s_hz += dhz * 0.20f;
+
     float ytgt = steam_yoff_target();
     float dy_s = ytgt - s_yoff_smooth;
     if (fabsf(dy_s) < 0.5f) s_yoff_smooth = ytgt;
     else s_yoff_smooth += dy_s * 0.25f;
+
     float yoff = steam_yoff();
+    /* Blanket dim removed: ui_draw_background() already applies the vignette shading. */
     float panel_y = (DK_INFO_Y + 48.0f) + yoff;
     gfx_draw_gradient_v(0.0f, panel_y - 46.0f, SCREEN_W, 46.0f,
                         gfx_rgba(18, 24, 34, 0), gfx_rgba(18, 24, 34, 185));
     gfx_fill_rect(0, panel_y, SCREEN_W, 544.0f - panel_y,
                   (g_app.cfg.deckPanelColor > 0) ? ui_ps5_panel_col(g_app.cfg.deckPanelColor)
                                                  : gfx_rgba(22, 28, 38, 240));
+
     if (total < 1) {
         draw_steam_recent();
         ui_draw_dk_top_status(-10.0f);
@@ -592,9 +663,12 @@ void view_deckish_draw(void) {
         draw_deck_veil();
         return;
     }
+
+    /* Scroll + hoff smoothing (non-wrapping left-bound mode when <= 5 games fit on screen) */
     bool dk_finite = (total <= 5);
     int hmax = dk_finite ? (total - 1) : ((total - 2 < DK_HMAX) ? (total - 2 < 0 ? 0 : total - 2) : DK_HMAX);
     if (!dk_finite) ui_fling_tick(total);
+
     if (dk_finite) {
         g_ui.scroll = 1.0f;
         g_ui.target = 1.0f;
@@ -638,11 +712,15 @@ void view_deckish_draw(void) {
         else if (fabsf(dist) < 0.01f || fabsf(dist) > 12.0f) g_ui.scroll = g_ui.target;
         else g_ui.scroll += dist * 0.25f;
     }
+
     float hd = g_ui.steam_hoff - g_ui.steam_ha;
     if (fabsf(hd) < 0.01f) g_ui.steam_ha = g_ui.steam_hoff;
     else g_ui.steam_ha += hd * 0.25f;
+
     float s = g_ui.scroll;
     float hs = s + g_ui.steam_ha;
+
+    /* 2-second dwell delay before selected cover expands into landscape hero cover with scaled logo */
     uint64_t now = sys_get_time_ms();
     bool moving = fabsf(g_ui.target - g_ui.scroll) > 0.02f || fabsf(g_ui.steam_hoff - g_ui.steam_ha) > 0.02f;
     if (s_dwell_cat != g_app.current_category || s_dwell_p != p || g_ui.steam_focus != 0 || moving) {
@@ -657,6 +735,7 @@ void view_deckish_draw(void) {
         if (s_wide_state == 0) s_wide_W = 0.0f;
         s_wide_state = 1;
     }
+
     if (s_wide_state == 1) {
         int dd = (p - s_wide_l) % total;
         if (dd < 0) dd += total;
@@ -671,6 +750,7 @@ void view_deckish_draw(void) {
         s_wide_W = fmaxf(0.0f, s_wide_W - fmaxf(s_wide_W * 0.24f, 0.025f));
         if (s_wide_W <= 0.01f) { s_wide_W = 0.0f; s_wide_state = 0; s_wide_file = NULL; }
     }
+
     int wide_idx = -999;
     float wide_ew = 0.0f;
     if (s_wide_state > 0 && s_wide_file) {
@@ -694,10 +774,14 @@ void view_deckish_draw(void) {
             }
         }
         if (wide_idx == -999) { s_wide_W = 0.0f; s_wide_state = 0; s_wide_file = NULL; }
-        else wide_ew = 240.0f * s_wide_W;
+        else wide_ew = 240.0f * s_wide_W; /* 160 + 240 = 400x210 (~1.9:1 Steam Deck wide hero banner) */
     }
+
+    /* Original ModernFlow rolling preload: covers (9 ahead/5 behind), backgrounds (3 ahead/1 behind), logos */
     int shape = g_app.cfg.viewCoverShape[VIEW_DECKISH];
     ui_preload_nearby_art(def, g_app.selected_index, shape, true);
+
+    /* Compute row tile slots */
     typedef struct {
         float t, ix, iy, dw, dh;
         int l, idx;
@@ -706,12 +790,16 @@ void view_deckish_draw(void) {
     } DkTileItem;
     DkTileItem items[12];
     int icnt = 0;
+
+    /* Topmost view: lift big covers so they never reach the bottom margin (bottom edge <= 529) */
     float cy = DK_CY + yoff + steam_rowshift() + (fminf(0.0f, (292.0f - DK_TOPH) * 0.5f) - DK_SHIFT) * s_hz;
     float hxs = dk_finite ? 0.0f : floorf(-(DK_COVER_LEFT - (DK_GAP + (DK_SW - DK_CW) * 0.5f)) * s_hz + 0.5f);
     int base = dk_finite ? 1 : (int)floorf(s);
     int kmin = dk_finite ? 0 : -1;
     int kmax = dk_finite ? (total - 1) : 8;
     int limit = dk_finite ? (total - 1) : ((total - 1 < 7) ? (total - 1) : 7);
+
+    /* Clamp wide-tile expansion strictly inside [DK_COVER_LEFT, SCREEN_W - 24] so it NEVER overflows left or right */
     float wide_lsh = 0.0f;
     float wide_rsh = 0.0f;
     if (wide_idx != -999 && wide_ew > 0.001f) {
@@ -722,6 +810,7 @@ void view_deckish_draw(void) {
         float wide_base_x = DK_COVER_LEFT + hxs + wd * (DK_CW + DK_GAP + wlead) + (DK_SW - DK_CW) * 0.5f * wcdh;
         float wide_full_w = DK_CW + wide_ew;
         float max_right = SCREEN_W - DK_COVER_LEFT;
+        /* Slide the enlarged tile smoothly to the leftmost position (DK_COVER_LEFT + hxs) */
         float target_left = DK_COVER_LEFT + hxs;
         float want_l = wide_base_x + (target_left - wide_base_x) * s_wide_W;
         if (want_l + wide_full_w > max_right) want_l = max_right - wide_full_w;
@@ -729,6 +818,8 @@ void view_deckish_draw(void) {
         wide_lsh = wide_base_x - want_l;
         wide_rsh = wide_ew - wide_lsh;
     }
+
+    /* Section heading above carousel when scrolled into Main View (like "Recent Games" in Image 3) */
     if (s_hz < 0.75f && g_ui.steam_focus == 0) {
         float ha = fmaxf(0.0f, fminf(1.0f, (0.75f - s_hz) / 0.55f));
         const char *cat_hdr = cat_get_label(g_app.current_category);
@@ -736,6 +827,7 @@ void view_deckish_draw(void) {
         gfx_draw_text(DK_COVER_LEFT, (cy - DK_CH * 0.5f) - 34.0f, 20,
                       ui_fade_color(gfx_rgba(242, 246, 252, 255), ha), cat_hdr);
     }
+
     for (int k = kmin; k <= kmax && icnt < 12; k++) {
         int idx = base + k;
         float d = (float)idx - s;
@@ -758,9 +850,11 @@ void view_deckish_draw(void) {
                 if (slot_x < DK_COVER_LEFT) slot_x = DK_COVER_LEFT;
                 if (slot_x + slot_w > SCREEN_W - DK_COVER_LEFT) slot_x = (SCREEN_W - DK_COVER_LEFT) - slot_w;
             }
+
             const char *cp = ui_game_cover_path(g, shape);
             vita2d_texture *cov = cp[0] ? async_tex_request(cp) : NULL;
             if (!cov && !g->has_cover) cov = g_ui_assets.noimg;
+
             float dw = floorf(slot_w + 0.5f), dh = floorf(slot_h + 0.5f);
             float ix = floorf(slot_x + 0.5f), iy = floorf(cy - dh * 0.5f + 0.5f);
             if (!is_wide && cov) {
@@ -774,6 +868,8 @@ void view_deckish_draw(void) {
             }
         }
     }
+
+    /* Sort back-to-front by t */
     for (int i = 0; i < icnt - 1; i++) {
         for (int j = i + 1; j < icnt; j++) {
             if (items[j].t < items[i].t) {
@@ -781,6 +877,7 @@ void view_deckish_draw(void) {
             }
         }
     }
+
     bool row_active = (g_ui.steam_focus == 0);
     g_ui.tile_hit_count = 0;
     for (int i = 0; i < icnt; i++) {
@@ -796,6 +893,7 @@ void view_deckish_draw(void) {
             ui_ps5_round_rect(it->ix - 1, it->iy - 1, it->ix + it->dw + 1, it->iy + it->dh + 1, cr + 1,
                               gfx_rgba(0, 0, 0, (uint8_t)(90.0f * tile_alpha)));
         }
+
         vita2d_texture *draw_tex = it->tex;
         bool using_wide_bg = false;
         if (it->is_wide) {
@@ -818,6 +916,8 @@ void view_deckish_draw(void) {
             ui_ps5_round_rect(it->ix, it->iy, it->ix + it->dw, it->iy + it->dh, cr,
                               gfx_rgba(30, 30, 34, (uint8_t)(235.0f * tile_alpha)));
         }
+
+        /* Overlay transparent game logo centered & scaled to fill the expanded Deckish landscape tile */
         if (it->is_wide && s_wide_W > 0.55f) {
             (void)using_wide_bg;
             const char *lp = ui_get_cached_logo_path(g);
@@ -836,6 +936,7 @@ void view_deckish_draw(void) {
                     float lh = floorf((float)rh * sc + 0.5f);
                     float lx = floorf(it->ix + (it->dw - lw) * 0.5f + 0.5f);
                     float ly = floorf(it->iy + (it->dh - lh) * 0.5f + 0.5f);
+
                     ui_ps5_round_rect(it->ix, it->iy, it->ix + it->dw, it->iy + it->dh, cr,
                                       gfx_rgba(0, 0, 0, (uint8_t)(72.0f * la)));
                     gfx_draw_image_scaled(ltex, lx + 2.0f, ly + 2.0f, lw, lh,
@@ -853,6 +954,8 @@ void view_deckish_draw(void) {
             g_ui.tile_hits[g_ui.tile_hit_count++] = (UiHitRect){(int)it->ix, (int)it->iy, (int)(it->ix + it->dw), (int)(it->iy + it->dh), it->idx};
         }
     }
+
+    /* Info + PLAY pill below hero transition */
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     unsigned int c_label = gfx_rgba(190, 190, 200, 255);
     const GameEntry *shown = focused ? focused : &def->items[p - 1];
@@ -861,6 +964,7 @@ void view_deckish_draw(void) {
     const char *sysname = sdef ? cat_get_label(apptype_to_showcat(shown->app_type)) : "";
     char pt[48] = "";
     bool has_pt = plugin_get_playtime(shown->name, pt, sizeof(pt)) && pt[0];
+
     if (g_ui.steam_focus == 1) {
         snprintf(info_str, sizeof(info_str), "%s  |  %s%s%s  |  %s",
                  sysname[0] ? sysname : "-",
@@ -876,6 +980,7 @@ void view_deckish_draw(void) {
                  has_pt ? pt : "",
                  dk_cached_size(shown), p, total);
     }
+
     const char *play_label = "PLAY";
     float play_pad = 16.0f, play_iw = 30.0f;
     float play_w = play_pad + play_iw + (float)gfx_text_width(play_label, 25) + play_pad + 2.0f;
@@ -884,8 +989,10 @@ void view_deckish_draw(void) {
     float play_x = DK_COVER_LEFT;
     float title_x = play_x + play_w + 16.0f;
     float text_w = 920.0f - title_x;
+
     gfx_draw_text_clipped(title_x, DK_TITLE_Y + yoff + drop, text_w, 25, white, shown->apptitle);
     float info_x = title_x, info_w = text_w;
+    /* Crisp green play arrow + system icon (Image 3 accent detail) */
     for (int r = 0; r < 5; r++) {
         gfx_fill_rect(info_x + (float)r, (DK_INFO_Y + yoff + drop + 7.0f) + (float)r,
                       1.5f, (float)(9 - 2 * r), gfx_rgba(74, 222, 128, 255));
@@ -899,6 +1006,8 @@ void view_deckish_draw(void) {
         info_w -= 28.0f;
     }
     gfx_draw_text_clipped(info_x, DK_INFO_Y + yoff + drop, info_w, 20, c_label, info_str);
+
+    /* Hero title above selected cover when in Scroll-Up Hero View (s_hz > 0.02) */
     if (s_hz > 0.02f) {
         float hk = s_hz * s_hz;
         float hx0 = DK_COVER_LEFT + hxs;
@@ -912,12 +1021,17 @@ void view_deckish_draw(void) {
             gfx_draw_text(hx0, hty + 28.0f, 20, ui_fade_color(c_label, hk), pt_up);
         }
     }
+
+    /* PLAY pill */
     ui_ps5_round_rect(play_x, block_y, play_x + play_w, block_y + 50.0f, 25, ui_steam_accent(235));
     g_ui.pill_hits[1] = (UiHitRect){(int)play_x, (int)block_y, (int)(play_x + play_w), (int)(block_y + 50), 1};
     if (g_ui_assets.btn_x) gfx_draw_image_scaled(g_ui_assets.btn_x, play_x + play_pad, block_y + 15.0f, 20, 20, white);
     gfx_draw_text(play_x + play_pad + play_iw, block_y + 9.0f, 25, white, play_label);
+
+    /* Secondary tab pills (temporary 24h "What's New" + Recent Games + Favorites + Homebrews + System Apps) */
     int tab_ids[5];
     int nt = steam_get_tabs(tab_ids);
+
     int fav_cnt = 0;
     for (int i = 0; i < g_app.all_games.count; i++) {
         if (g_app.all_games.items[i].is_favourite &&
@@ -931,11 +1045,13 @@ void view_deckish_draw(void) {
         wn_cnt = config_get_whats_new_games(&wn_tmp);
         gamelist_free(&wn_tmp);
     }
+
     char fav_num[16], wn_num[16];
     snprintf(fav_num, sizeof(fav_num), "%d", fav_cnt);
     snprintf(wn_num, sizeof(wn_num), "%d", wn_cnt);
     int fav_bw = (fav_cnt > 0) ? (gfx_text_width(fav_num, 14) + 16) : 0;
-    int wn_bw = (wn_cnt > 0) ? (gfx_text_width(wn_num, 14) + 16) : 0;
+    int wn_bw  = (wn_cnt > 0)  ? (gfx_text_width(wn_num, 14) + 16)  : 0;
+
     int pad_x = 16, gap = 14;
     int tab_tw[5], sum = 0;
     for (int ti = 0; ti < nt; ti++) {
@@ -947,7 +1063,7 @@ void view_deckish_draw(void) {
         sum += tab_tw[ti];
     }
     if (sum + pad_x * 2 * nt + gap * (nt - 1) > 920) { pad_x = 10; gap = 8; }
-    if (sum + pad_x * 2 * nt + gap * (nt - 1) > 928) { pad_x = 8; gap = 6; }
+    if (sum + pad_x * 2 * nt + gap * (nt - 1) > 928) { pad_x = 8;  gap = 6; }
     int total_w = sum + pad_x * 2 * nt + gap * (nt - 1);
     float bx = floorf((SCREEN_W - (float)total_w) * 0.5f);
     float py = DK_PILL_Y + yoff;
@@ -973,11 +1089,13 @@ void view_deckish_draw(void) {
         g_ui.pill_hits[6 + ti] = (UiHitRect){(int)bx, (int)py, (int)tx2, (int)(py + DK_PILL_H), tid};
         bx = tx2 + (float)gap;
     }
+
     draw_steam_recent();
     ui_draw_dk_top_status(-10.0f);
     draw_store_overlay_and_footer();
     draw_deck_veil();
 }
+
 static void steam_nav(int dir) {
     int total = g_app.active_view_list.count;
     if (total < 1) return;
@@ -985,6 +1103,7 @@ static void steam_nav(int dir) {
     int np = p + dir;
     if (np > total) np = 1;
     else if (np < 1) np = total;
+
     if (total <= 5) {
         g_ui.target = 1.0f;
         g_ui.steam_hoff = (float)(np - 1);
@@ -994,11 +1113,14 @@ static void steam_nav(int dir) {
         if (nh >= 0 && nh <= hmax) g_ui.steam_hoff = (float)nh;
         else g_ui.target += (float)dir;
     }
+
     g_ui.bg_dir = dir;
     g_app.selected_index = np - 1;
     g_ui.prev_p = np;
 }
+
 void view_deckish_update(void) {
+    /* Start menu overlay */
     if (g_ui.store_open) {
         if (input_pressed(SCE_CTRL_START) || input_cancel_pressed() ||
             input_pressed(SCE_CTRL_TRIANGLE) || input_pressed(SCE_CTRL_SQUARE)) {
@@ -1028,10 +1150,12 @@ void view_deckish_update(void) {
         }
         return;
     }
+
     if (g_ui.grid_mode) {
         ui_grid_update_input();
         return;
     }
+
     if (input_pressed(SCE_CTRL_START)) {
         g_ui.store_open = true;
         g_ui.store_item = 0;
@@ -1047,16 +1171,21 @@ void view_deckish_update(void) {
         ui_grid_toggle_layout(false);
         return;
     }
+
     const GameList *def = &g_app.active_view_list;
     int total = def->count;
     steam_ensure_valid_tab();
+
     GameList scratch_fav; gamelist_init(&scratch_fav);
     const GameList *sec_list = get_secondary_list(g_ui.steam_tab, &scratch_fav);
     int sec_total = sec_list ? sec_list->count : 0;
     bool scroller = (g_ui.steam_tab != 1 && sec_total > DK_RECENT_N);
     int n = scroller ? DK_RECENT_N : (sec_total > DK_RECENT_N ? DK_RECENT_N : sec_total);
+    /* Keep the secondary-row cursor inside the list before any button uses it. */
     if (g_ui.steam_rsel > n) g_ui.steam_rsel = n;
     if (g_ui.steam_rsel < 1) g_ui.steam_rsel = 1;
+
+    /* Touch input (preserves exact 3-tier vertical swipe: Hero <-> Main <-> Full Recents) */
     const InputState *in = input_get();
     if (in->touch_just_pressed) {
         g_ui.touch_down = true;
@@ -1076,6 +1205,7 @@ void view_deckish_update(void) {
         float dx = px - g_ui.touch_sx, dy = py - g_ui.touch_sy;
         if (fabsf(dx) > 40.0f || fabsf(dy) > 40.0f) g_ui.touch_moved = true;
         if (g_ui.touch_mode == 0 && g_ui.touch_moved) g_ui.touch_mode = (fabsf(dy) > fabsf(dx)) ? 2 : 1;
+
         if (g_ui.touch_mode == 2) {
             if (dy < -80.0f && g_ui.steam_focus == 0) {
                 if (s_hero) s_hero = false;
@@ -1144,7 +1274,7 @@ void view_deckish_update(void) {
             for (int i = 0; i < g_ui.tile_hit_count; i++) {
                 if (hit_rect(&g_ui.tile_hits[i], tx, ty)) {
                     int tidx = g_ui.tile_hits[i].val;
-                    if (total <= 0) { gamelist_free(&scratch_fav); return; }
+                    if (total <= 0) { gamelist_free(&scratch_fav); return; } /* stale tile hit */
                     int l = ((tidx - 1) % total + total) % total;
                     if (l < 0 || l >= total) { gamelist_free(&scratch_fav); return; }
                     g_ui.steam_focus = 0; s_sec = 0;
@@ -1171,6 +1301,7 @@ void view_deckish_update(void) {
             }
         }
     }
+
     if (g_ui.steam_focus == 0) {
         s_sec = 0;
         if (input_held(SCE_CTRL_DOWN)) {
@@ -1180,6 +1311,7 @@ void view_deckish_update(void) {
             if (input_pressed(SCE_CTRL_LTRIGGER)) { audio_play_deck_tab(); ui_step_category(-1); gamelist_free(&scratch_fav); return; }
             if (input_pressed(SCE_CTRL_RTRIGGER)) { audio_play_deck_tab(); ui_step_category(1); gamelist_free(&scratch_fav); return; }
         }
+
         if (input_pressed(SCE_CTRL_DOWN) && !s_stick_lock) {
             if (s_hero) s_hero = false;
             else { g_ui.steam_focus = 1; s_sec = 1; }
@@ -1193,9 +1325,11 @@ void view_deckish_update(void) {
             gamelist_free(&scratch_fav);
             return;
         }
+
         int rdir = 0;
         if (input_held(SCE_CTRL_LEFT)) rdir = -1;
         else if (input_held(SCE_CTRL_RIGHT)) rdir = 1;
+
         uint64_t now = sys_get_time_ms();
         bool step = false;
         if (rdir == 0) {
@@ -1217,6 +1351,7 @@ void view_deckish_update(void) {
             gamelist_free(&scratch_fav);
             return;
         }
+
         if (input_accept_pressed() && total > 0) {
             audio_play_deck_launch();
             launcher_launch_game(&def->items[g_app.selected_index]);
@@ -1227,8 +1362,11 @@ void view_deckish_update(void) {
         gamelist_free(&scratch_fav);
         return;
     }
+
+    /* steam_focus == 1: tabs or full recents row */
     if (input_pressed(SCE_CTRL_LTRIGGER)) { steam_step_tab(-1); audio_play_deck_tab(); gamelist_free(&scratch_fav); return; }
     if (input_pressed(SCE_CTRL_RTRIGGER)) { steam_step_tab(1); audio_play_deck_tab(); gamelist_free(&scratch_fav); return; }
+
     if (s_sec == 1) {
         if (input_pressed(SCE_CTRL_UP)) { g_ui.steam_focus = 0; s_sec = 0; audio_play_click(); }
         else if (input_repeated(SCE_CTRL_LEFT)) { steam_step_tab(-1); audio_play_deck_tab(); }
@@ -1241,6 +1379,7 @@ void view_deckish_update(void) {
         gamelist_free(&scratch_fav);
         return;
     }
+
     if (input_pressed(SCE_CTRL_UP)) {
         s_sec = 1; audio_play_click();
     } else if (input_repeated(SCE_CTRL_LEFT) || input_repeated(SCE_CTRL_RIGHT)) {
@@ -1267,8 +1406,11 @@ void view_deckish_update(void) {
         int idx = scroller ? (((g_ui.steam_roff + g_ui.steam_rsel - 1) % sec_total + sec_total) % sec_total) : (g_ui.steam_rsel - 1);
         launch_or_details_sec(&sec_list->items[idx], true);
     }
+
     gamelist_free(&scratch_fav);
 }
+
+/* Build the boot cutout mask before the animation starts, so its first frame does not hitch. */
 void view_deckish_boot_prebuild(void) {
     if (!s_dkmask) dk_mask_build();
 }

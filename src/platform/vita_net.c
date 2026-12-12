@@ -1,35 +1,47 @@
+#include <psp2/kernel/threadmgr.h>
 #include "platform/vita_net.h"
 #include "platform/vita_sys.h"
+
 #include <psp2/sysmodule.h>
 #include <psp2/kernel/rng.h>
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
 #include <psp2/io/fcntl.h>
+
 #include <bearssl.h>
+
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
 static bool s_net_inited = false;
 static uint8_t *s_net_mem = NULL;
 static char s_last_err[192] = "";
+
 typedef struct {
     char host[128];
     SceNetInAddr addr;
     bool valid;
 } DnsCacheEntry;
+
 static DnsCacheEntry s_dns_cache[8];
 static int s_dns_next = 0;
+
 void net_clear_last_error(void) {
     s_last_err[0] = '\0';
 }
+
 const char *net_get_last_error(void) {
     return s_last_err;
 }
+
 void net_init(void) {
     if (s_net_inited) return;
     s_net_inited = true;
+
     sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
+
     SceNetInitParam net_param;
     size_t mem_sz = 1 * 1024 * 1024;
     s_net_mem = (uint8_t *)malloc(mem_sz);
@@ -43,6 +55,7 @@ void net_init(void) {
     memset(s_dns_cache, 0, sizeof(s_dns_cache));
     s_dns_next = 0;
 }
+
 void net_shutdown(void) {
     if (!s_net_inited) return;
     sceNetCtlTerm();
@@ -51,12 +64,18 @@ void net_shutdown(void) {
     s_net_mem = NULL;
     s_net_inited = false;
 }
+
 bool net_is_wifi_enabled(void) {
     if (!s_net_inited) net_init();
     int state = 0;
     if (sceNetCtlInetGetState(&state) < 0) return false;
-    return state == 3;
+    return state == 3; /* SCE_NETCTL_STATE_CONNECTED */
 }
+
+/* ---------- Minimal No-Anchor X.509 Extractor for BearSSL ----------
+   Extracts the server's end-entity RSA or ECDSA public key so BearSSL performs
+   full TLS 1.2 + ECDHE-ECDSA/RSA handshake without requiring a 2026 CA bundle. */
+
 typedef struct {
     const br_x509_class *vtable;
     br_x509_decoder_context dc;
@@ -64,6 +83,7 @@ typedef struct {
     bool has_pkey;
     br_x509_pkey pkey;
 } NoAnchorX509;
+
 static void na_start_chain(const br_x509_class **ctx, const char *server_name) {
     (void)server_name;
     NoAnchorX509 *xc = (NoAnchorX509 *)ctx;
@@ -71,6 +91,7 @@ static void na_start_chain(const br_x509_class **ctx, const char *server_name) {
     xc->has_pkey = false;
     memset(&xc->pkey, 0, sizeof(xc->pkey));
 }
+
 static void na_start_cert(const br_x509_class **ctx, uint32_t length) {
     (void)length;
     NoAnchorX509 *xc = (NoAnchorX509 *)ctx;
@@ -78,12 +99,14 @@ static void na_start_cert(const br_x509_class **ctx, uint32_t length) {
         br_x509_decoder_init(&xc->dc, NULL, NULL);
     }
 }
+
 static void na_append(const br_x509_class **ctx, const unsigned char *buf, size_t len) {
     NoAnchorX509 *xc = (NoAnchorX509 *)ctx;
     if (xc->cert_idx == 0) {
         br_x509_decoder_push(&xc->dc, buf, len);
     }
 }
+
 static void na_end_cert(const br_x509_class **ctx) {
     NoAnchorX509 *xc = (NoAnchorX509 *)ctx;
     if (xc->cert_idx == 0) {
@@ -95,16 +118,19 @@ static void na_end_cert(const br_x509_class **ctx) {
     }
     xc->cert_idx++;
 }
+
 static unsigned na_end_chain(const br_x509_class **ctx) {
     NoAnchorX509 *xc = (NoAnchorX509 *)ctx;
     return xc->has_pkey ? 0 : BR_ERR_X509_EMPTY_CHAIN;
 }
+
 static const br_x509_pkey *na_get_pkey(const br_x509_class *const *ctx, unsigned *usages) {
     const NoAnchorX509 *xc = (const NoAnchorX509 *)ctx;
     if (!xc->has_pkey) return NULL;
     if (usages) *usages = BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN;
     return &xc->pkey;
 }
+
 static const br_x509_class s_na_x509_vtable = {
     sizeof(NoAnchorX509),
     na_start_chain,
@@ -114,6 +140,9 @@ static const br_x509_class s_na_x509_vtable = {
     na_end_chain,
     na_get_pkey
 };
+
+/* ---------- Socket & BearSSL Stream Transport ---------- */
+
 typedef struct {
     int sock;
     bool use_tls;
@@ -125,6 +154,7 @@ typedef struct {
     size_t rpos;
     size_t rlen;
 } HttpConn;
+
 static int sock_read_cb(void *ctx, unsigned char *buf, size_t len) {
     int sock = *(int *)ctx;
     for (;;) {
@@ -134,6 +164,7 @@ static int sock_read_cb(void *ctx, unsigned char *buf, size_t len) {
         return -1;
     }
 }
+
 static int sock_write_cb(void *ctx, const unsigned char *buf, size_t len) {
     int sock = *(int *)ctx;
     for (;;) {
@@ -142,17 +173,22 @@ static int sock_write_cb(void *ctx, const unsigned char *buf, size_t len) {
         return -1;
     }
 }
+
 static bool resolve_host_ipv4(const char *host, SceNetInAddr *out_addr) {
     if (!host || !host[0] || !out_addr) return false;
+
+    /* Numeric IPv4? */
     if (sceNetInetPton(SCE_NET_AF_INET, host, out_addr) == 1) {
         return true;
     }
+
     for (int i = 0; i < 8; i++) {
         if (s_dns_cache[i].valid && strcmp(s_dns_cache[i].host, host) == 0) {
             *out_addr = s_dns_cache[i].addr;
             return true;
         }
     }
+
     int rid = sceNetResolverCreate("mf_dns", NULL, 0);
     if (rid < 0) {
         snprintf(s_last_err, sizeof(s_last_err), "dns_create=0x%08X", (unsigned int)rid);
@@ -164,6 +200,7 @@ static bool resolve_host_ipv4(const char *host, SceNetInAddr *out_addr) {
         snprintf(s_last_err, sizeof(s_last_err), "dns_%s=0x%08X", host, (unsigned int)r);
         return false;
     }
+
     DnsCacheEntry *e = &s_dns_cache[s_dns_next];
     s_dns_next = (s_dns_next + 1) % 8;
     snprintf(e->host, sizeof(e->host), "%s", host);
@@ -171,30 +208,36 @@ static bool resolve_host_ipv4(const char *host, SceNetInAddr *out_addr) {
     e->valid = true;
     return true;
 }
+
 static HttpConn *http_conn_open(const char *host, unsigned short port, bool use_tls) {
     SceNetInAddr addr;
     if (!resolve_host_ipv4(host, &addr)) return NULL;
+
     int sock = sceNetSocket("mf_http", SCE_NET_AF_INET, SCE_NET_SOCK_STREAM, 0);
     if (sock < 0) {
         snprintf(s_last_err, sizeof(s_last_err), "sock=0x%08X", (unsigned int)sock);
         return NULL;
     }
+
     int snd_to = 10 * 1000 * 1000;
     int rcv_to = 15 * 1000 * 1000;
     sceNetSetsockopt(sock, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &snd_to, sizeof(snd_to));
     sceNetSetsockopt(sock, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &rcv_to, sizeof(rcv_to));
+
     SceNetSockaddrIn sin;
     memset(&sin, 0, sizeof(sin));
     sin.sin_len = sizeof(sin);
     sin.sin_family = SCE_NET_AF_INET;
     sin.sin_port = sceNetHtons(port);
     sin.sin_addr = addr;
+
     int cr = sceNetConnect(sock, (const SceNetSockaddr *)&sin, sizeof(sin));
     if (cr < 0) {
         snprintf(s_last_err, sizeof(s_last_err), "connect=0x%08X", (unsigned int)cr);
         sceNetSocketClose(sock);
         return NULL;
     }
+
     HttpConn *c = (HttpConn *)calloc(1, sizeof(HttpConn));
     if (!c) {
         sceNetSocketClose(sock);
@@ -202,11 +245,13 @@ static HttpConn *http_conn_open(const char *host, unsigned short port, bool use_
     }
     c->sock = sock;
     c->use_tls = use_tls;
+
     if (use_tls) {
         br_x509_minimal_context tmp_xc;
         br_ssl_client_init_full(&c->sc, &tmp_xc, NULL, 0);
         c->xc.vtable = &s_na_x509_vtable;
         br_ssl_engine_set_x509(&c->sc.eng, &c->xc.vtable);
+
         unsigned char seed[32];
         if (sceKernelGetRandomNumber(seed, sizeof(seed)) < 0) {
             uint64_t t = sys_get_time_ms();
@@ -221,6 +266,7 @@ static HttpConn *http_conn_open(const char *host, unsigned short port, bool use_
     }
     return c;
 }
+
 static void http_conn_close(HttpConn *c) {
     if (!c) return;
     if (c->sock >= 0) {
@@ -229,6 +275,7 @@ static void http_conn_close(HttpConn *c) {
     }
     free(c);
 }
+
 static bool http_conn_write_all(HttpConn *c, const void *buf, size_t len) {
     if (c->use_tls) {
         if (br_sslio_write_all(&c->ioc, buf, len) < 0 || br_sslio_flush(&c->ioc) < 0) {
@@ -250,6 +297,7 @@ static bool http_conn_write_all(HttpConn *c, const void *buf, size_t len) {
     }
     return true;
 }
+
 static int http_conn_read_raw(HttpConn *c, uint8_t *buf, size_t max_len) {
     if (c->use_tls) {
         int r = br_sslio_read(&c->ioc, buf, max_len);
@@ -259,7 +307,7 @@ static int http_conn_read_raw(HttpConn *c, uint8_t *buf, size_t max_len) {
                 snprintf(s_last_err, sizeof(s_last_err), "tls_read=%d", err);
                 return -1;
             }
-            return 0;
+            return 0; /* Clean EOF */
         }
         return r;
     }
@@ -270,6 +318,7 @@ static int http_conn_read_raw(HttpConn *c, uint8_t *buf, size_t max_len) {
     }
     return r;
 }
+
 static int http_conn_read_buffered(HttpConn *c, uint8_t *dst, size_t max_len) {
     if (c->rpos < c->rlen) {
         size_t avail = c->rlen - c->rpos;
@@ -280,6 +329,7 @@ static int http_conn_read_buffered(HttpConn *c, uint8_t *dst, size_t max_len) {
     }
     return http_conn_read_raw(c, dst, max_len);
 }
+
 static bool http_conn_read_line(HttpConn *c, char *line, size_t max_len) {
     size_t out = 0;
     while (1) {
@@ -301,6 +351,9 @@ static bool http_conn_read_line(HttpConn *c, char *line, size_t max_len) {
     line[out] = '\0';
     return true;
 }
+
+/* ---------- URL Parsing & HTTP/1.1 Execution ---------- */
+
 static bool parse_url(const char *url, bool *out_tls, char *host, size_t host_sz,
                       unsigned short *out_port, char *path, size_t path_sz) {
     const char *p = url;
@@ -315,20 +368,24 @@ static bool parse_url(const char *url, bool *out_tls, char *host, size_t host_sz
     } else {
         return false;
     }
+
     const char *slash = strchr(p, '/');
     const char *qmark = strchr(p, '?');
     const char *host_end = slash;
     if (qmark && (!host_end || qmark < host_end)) host_end = qmark;
     if (!host_end) host_end = p + strlen(p);
+
     const char *colon = memchr(p, ':', (size_t)(host_end - p));
     size_t hlen = colon ? (size_t)(colon - p) : (size_t)(host_end - p);
     if (hlen == 0 || hlen >= host_sz) return false;
     memcpy(host, p, hlen);
     host[hlen] = '\0';
+
     if (colon) {
         int pv = atoi(colon + 1);
         if (pv > 0 && pv <= 65535) *out_port = (unsigned short)pv;
     }
+
     if (*host_end == '/') {
         snprintf(path, path_sz, "%s", host_end);
     } else if (*host_end == '?') {
@@ -338,6 +395,7 @@ static bool parse_url(const char *url, bool *out_tls, char *host, size_t host_sz
     }
     return true;
 }
+
 static bool starts_with_ci(const char *s, const char *prefix) {
     while (*prefix) {
         if (tolower((unsigned char)*s) != tolower((unsigned char)*prefix)) return false;
@@ -345,14 +403,28 @@ static bool starts_with_ci(const char *s, const char *prefix) {
     }
     return true;
 }
+
 typedef bool (*BodySinkFn)(void *ctx, const uint8_t *data, size_t len);
+
+static NetProgressCb s_prog_cb = NULL;
+static int s_prog_thid = 0;
+void net_set_progress_cb(NetProgressCb cb) {
+    s_prog_cb = cb;
+    s_prog_thid = sceKernelGetThreadId();
+}
+static void net_report(size_t got, int64_t total) {
+    if (s_prog_cb && sceKernelGetThreadId() == s_prog_thid) s_prog_cb(got, total);
+}
+
 static bool http_execute_get(const char *start_url, const char *auth_bearer,
                              BodySinkFn sink, void *sink_ctx) {
     if (!start_url || !start_url[0]) return false;
     if (!s_net_inited) net_init();
+
     char cur_url[1024];
     snprintf(cur_url, sizeof(cur_url), "%s", start_url);
     char orig_host[128] = "";
+
     for (int hop = 0; hop < 5; hop++) {
         bool use_tls = true;
         char host[128], path[896];
@@ -362,8 +434,10 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
             return false;
         }
         if (hop == 0) snprintf(orig_host, sizeof(orig_host), "%s", host);
+
         HttpConn *c = http_conn_open(host, port, use_tls);
         if (!c) return false;
+
         char req_buf[1600];
         bool send_auth = (auth_bearer && auth_bearer[0] && strcmp(host, orig_host) == 0);
         int req_len;
@@ -371,7 +445,7 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
             req_len = snprintf(req_buf, sizeof(req_buf),
                                "GET %s HTTP/1.1\r\n"
                                "Host: %s\r\n"
-                               "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.51\r\n"
+                               "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.52\r\n"
                                "Accept: */*\r\n"
                                "Accept-Encoding: identity\r\n"
                                "Authorization: Bearer %s\r\n"
@@ -381,29 +455,34 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
             req_len = snprintf(req_buf, sizeof(req_buf),
                                "GET %s HTTP/1.1\r\n"
                                "Host: %s\r\n"
-                               "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.51\r\n"
+                               "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.52\r\n"
                                "Accept: */*\r\n"
                                "Accept-Encoding: identity\r\n"
                                "Connection: close\r\n\r\n",
                                path, host);
         }
+
         if (req_len <= 0 || (size_t)req_len >= sizeof(req_buf) ||
             !http_conn_write_all(c, req_buf, (size_t)req_len)) {
             http_conn_close(c);
             return false;
         }
+
         char line[1024];
         if (!http_conn_read_line(c, line, sizeof(line))) {
             if (!s_last_err[0]) snprintf(s_last_err, sizeof(s_last_err), "no_status_line");
             http_conn_close(c);
             return false;
         }
+
         int status = 0;
         const char *sp = strchr(line, ' ');
         if (sp) status = atoi(sp + 1);
+
         int64_t content_len = -1;
         bool chunked = false;
         char location[1024] = "";
+
         while (http_conn_read_line(c, line, sizeof(line))) {
             if (line[0] == '\0') break;
             if (starts_with_ci(line, "Content-Length:")) {
@@ -418,6 +497,8 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
                 snprintf(location, sizeof(location), "%s", v);
             }
         }
+
+        /* Handle redirects */
         if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308) && location[0]) {
             http_conn_close(c);
             if (strncmp(location, "http://", 7) == 0 || strncmp(location, "https://", 8) == 0) {
@@ -429,13 +510,17 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
             }
             continue;
         }
+
         if (status < 200 || status >= 300) {
             snprintf(s_last_err, sizeof(s_last_err), "http=%d host=%s", status, host);
             http_conn_close(c);
             return false;
         }
+
         bool ok = true;
         uint8_t buf[8192];
+        size_t got = 0;
+
         if (chunked) {
             while (ok) {
                 if (!http_conn_read_line(c, line, sizeof(line))) { ok = false; break; }
@@ -443,15 +528,19 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
                 if (semi) *semi = '\0';
                 unsigned long csz = strtoul(line, NULL, 16);
                 if (csz == 0) break;
+
                 size_t rem = (size_t)csz;
                 while (rem > 0) {
                     size_t want = rem < sizeof(buf) ? rem : sizeof(buf);
                     int r = http_conn_read_buffered(c, buf, want);
                     if (r <= 0) { ok = false; break; }
                     if (!sink(sink_ctx, buf, (size_t)r)) { ok = false; break; }
+                    got += (size_t)r;
+                    net_report(got, content_len);
                     rem -= (size_t)r;
                 }
                 if (!ok) break;
+                /* Consume CRLF after chunk */
                 http_conn_read_line(c, line, sizeof(line));
             }
         } else if (content_len >= 0) {
@@ -461,24 +550,34 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
                 int r = http_conn_read_buffered(c, buf, want);
                 if (r <= 0) { ok = false; break; }
                 if (!sink(sink_ctx, buf, (size_t)r)) { ok = false; break; }
+                    got += (size_t)r;
+                    net_report(got, content_len);
                 rem -= (int64_t)r;
             }
         } else {
             while (1) {
                 int r = http_conn_read_buffered(c, buf, sizeof(buf));
                 if (r < 0) {
+                    /* Some servers close TCP without TLS close_notify at EOF; accept if we got data */
                     break;
                 }
                 if (r == 0) break;
                 if (!sink(sink_ctx, buf, (size_t)r)) { ok = false; break; }
+                    got += (size_t)r;
+                    net_report(got, content_len);
             }
         }
+
         http_conn_close(c);
         return ok;
     }
+
     snprintf(s_last_err, sizeof(s_last_err), "too_many_redirects");
     return false;
 }
+
+/* ---------- Public API ---------- */
+
 static bool has_valid_image_magic(const uint8_t *hdr, size_t n) {
     if (n < 8) return false;
     if (hdr[0] == 0x89 && hdr[1] == 0x50 && hdr[2] == 0x4E && hdr[3] == 0x47 &&
@@ -489,6 +588,7 @@ static bool has_valid_image_magic(const uint8_t *hdr, size_t n) {
     if (hdr[0] == 'B' && hdr[1] == 'M') return true;
     return false;
 }
+
 typedef struct {
     SceUID fd;
     bool require_image;
@@ -496,6 +596,7 @@ typedef struct {
     size_t first_hdr_len;
     size_t total;
 } FileSinkCtx;
+
 static bool file_sink_cb(void *ctx, const uint8_t *data, size_t len) {
     FileSinkCtx *fs = (FileSinkCtx *)ctx;
     if (fs->first_hdr_len < sizeof(fs->first_hdr)) {
@@ -520,10 +621,12 @@ static bool file_sink_cb(void *ctx, const uint8_t *data, size_t len) {
     fs->total += len;
     return true;
 }
+
 static bool download_internal(const char *url, const char *dest_path, bool require_image) {
     if (!url || !url[0] || !dest_path || !dest_path[0]) return false;
     char tmp_path[544];
     snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", dest_path);
+
     FileSinkCtx fs;
     memset(&fs, 0, sizeof(fs));
     fs.require_image = require_image;
@@ -532,8 +635,10 @@ static bool download_internal(const char *url, const char *dest_path, bool requi
         snprintf(s_last_err, sizeof(s_last_err), "io_open=0x%08X", (unsigned int)fs.fd);
         return false;
     }
+
     bool ok = http_execute_get(url, NULL, file_sink_cb, &fs);
     sceIoClose(fs.fd);
+
     if (!ok || fs.total == 0 || (require_image && !has_valid_image_magic(fs.first_hdr, fs.first_hdr_len))) {
         sys_delete_file(tmp_path);
         return false;
@@ -545,24 +650,28 @@ static bool download_internal(const char *url, const char *dest_path, bool requi
     }
     return true;
 }
+
 bool net_download_file(const char *url, const char *dest_path) {
     return download_internal(url, dest_path, false);
 }
+
 bool net_download_image(const char *url, const char *dest_path) {
     return download_internal(url, dest_path, true);
 }
+
 typedef struct {
     char *buf;
     size_t len;
     size_t cap;
     bool hit_limit;
 } MemSinkCtx;
+
 static bool mem_sink_cb(void *ctx, const uint8_t *data, size_t len) {
     MemSinkCtx *ms = (MemSinkCtx *)ctx;
     const size_t MAX_BODY = 512 * 1024;
     if (ms->len >= MAX_BODY - 1) {
         ms->hit_limit = true;
-        return true;
+        return true; /* Discard trailing bytes cleanly without failing */
     }
     size_t take = len;
     if (ms->len + take > MAX_BODY - 1) {
@@ -583,6 +692,7 @@ static bool mem_sink_cb(void *ctx, const uint8_t *data, size_t len) {
     ms->buf[ms->len] = '\0';
     return true;
 }
+
 char *net_http_get_string(const char *url, const char *auth_bearer, size_t *out_len) {
     if (out_len) *out_len = 0;
     MemSinkCtx ms;
@@ -595,11 +705,13 @@ char *net_http_get_string(const char *url, const char *auth_bearer, size_t *out_
     if (out_len) *out_len = ms.len;
     return ms.buf;
 }
+
 char *net_http_post_ocr_jpeg(const char *url, const char *ocr_apikey,
                              const uint8_t *jpeg_buf, size_t jpeg_len, size_t *out_len) {
     if (out_len) *out_len = 0;
     if (!url || !url[0] || !jpeg_buf || jpeg_len == 0) return NULL;
     if (!s_net_inited) net_init();
+
     bool use_tls = true;
     char host[128], path[896];
     unsigned short port = 443;
@@ -607,6 +719,7 @@ char *net_http_post_ocr_jpeg(const char *url, const char *ocr_apikey,
         snprintf(s_last_err, sizeof(s_last_err), "bad_url");
         return NULL;
     }
+
     const char *boundary = "----ModernFlowOCRBoundary7f9a";
     char part_pre[512];
     int pre_len = snprintf(part_pre, sizeof(part_pre),
@@ -624,12 +737,13 @@ char *net_http_post_ocr_jpeg(const char *url, const char *ocr_apikey,
     char part_post[96];
     int post_len = snprintf(part_post, sizeof(part_post), "\r\n--%s--\r\n", boundary);
     if (pre_len <= 0 || post_len <= 0) return NULL;
+
     size_t body_len = (size_t)pre_len + jpeg_len + (size_t)post_len;
     char hdr[1024];
     int hdr_len = snprintf(hdr, sizeof(hdr),
         "POST %s HTTP/1.1\r\n"
         "Host: %s\r\n"
-        "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.51\r\n"
+        "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.52\r\n"
         "Accept: application/json\r\n"
         "Accept-Encoding: identity\r\n"
         "apikey: %s\r\n"
@@ -639,8 +753,10 @@ char *net_http_post_ocr_jpeg(const char *url, const char *ocr_apikey,
         path, host, (ocr_apikey && ocr_apikey[0]) ? ocr_apikey : "helloworld",
         boundary, (unsigned long)body_len);
     if (hdr_len <= 0 || (size_t)hdr_len >= sizeof(hdr)) return NULL;
+
     HttpConn *c = http_conn_open(host, port, use_tls);
     if (!c) return NULL;
+
     if (!http_conn_write_all(c, hdr, (size_t)hdr_len) ||
         !http_conn_write_all(c, part_pre, (size_t)pre_len) ||
         !http_conn_write_all(c, jpeg_buf, jpeg_len) ||
@@ -648,6 +764,7 @@ char *net_http_post_ocr_jpeg(const char *url, const char *ocr_apikey,
         http_conn_close(c);
         return NULL;
     }
+
     char line[1024];
     if (!http_conn_read_line(c, line, sizeof(line))) {
         http_conn_close(c);
@@ -656,6 +773,7 @@ char *net_http_post_ocr_jpeg(const char *url, const char *ocr_apikey,
     int status = 0;
     const char *sp = strchr(line, ' ');
     if (sp) status = atoi(sp + 1);
+
     int64_t content_len = -1;
     bool chunked = false;
     while (http_conn_read_line(c, line, sizeof(line))) {
@@ -673,6 +791,7 @@ char *net_http_post_ocr_jpeg(const char *url, const char *ocr_apikey,
         http_conn_close(c);
         return NULL;
     }
+
     MemSinkCtx ms;
     memset(&ms, 0, sizeof(ms));
     bool ok = true;
@@ -717,6 +836,7 @@ char *net_http_post_ocr_jpeg(const char *url, const char *ocr_apikey,
     if (out_len) *out_len = ms.len;
     return ms.buf;
 }
+
 void net_url_encode_segment(const char *src, char *dst, size_t max_len) {
     if (!dst || max_len == 0) return;
     if (!src) { dst[0] = '\0'; return; }

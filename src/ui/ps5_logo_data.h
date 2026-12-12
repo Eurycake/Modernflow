@@ -1,10 +1,13 @@
 #ifndef MODERNFLOW_PS5_LOGO_DATA_H
-#define MODERNFLOW_PS5_LOGO_DATA_H 
+#define MODERNFLOW_PS5_LOGO_DATA_H
+
 typedef struct {
     unsigned char count;
     float x[12];
 } PsLogoRow;
+
 #define PSLOGO_ROW_COUNT 360
+
 static const PsLogoRow s_pslogo_rows[PSLOGO_ROW_COUNT] = {
     { 2, { 174.6f, 177.1f } },
     { 2, { 174.5f, 182.2f } },
@@ -367,4 +370,5 @@ static const PsLogoRow s_pslogo_rows[PSLOGO_ROW_COUNT] = {
     { 2, { 245.7f, 250.2f } },
     { 2, { 248.8f, 250.2f } },
 };
+
 #endif

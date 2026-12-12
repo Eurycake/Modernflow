@@ -18,55 +18,71 @@
 #include "platform/vita_sys.h"
 #include "platform/vita_net.h"
 #include "platform/async_tex.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
 static int s_gsel = 0;
 static int s_gscroll = 0;
 static int s_prev_gmenu = 0;
 static int s_m20_parent = 1;
-static int s_det_imgcat = 0;
-static int s_dk_art_row = 0;
-static int s_dk_opt_row = 0;
-static int s_det_ovr_sel = 0;
-static int s_dk_zone = 0;
-static int s_dk_act_col = 0;
-static int s_dk_tab = 0;
-static bool s_dk_behind = false;
-static int s_ps_zone = 0;
-static int s_ps_tab = 0;
-static int s_ps_tab_row = 0;
-static int s_ps_opt_scroll = 0;
-static bool s_ps_behind = false;
+
+/* Menu 1 state (PSish/standard card & DECKish dk_det_run) */
+static int  s_det_imgcat = 0;      /* 0=All, 1=Cover, 2=Background, 3=Logo */
+static int  s_dk_art_row = 0;      /* 0=Download, 1=Cover Src, 2=BG Src, 3=Logo Src */
+static int  s_dk_opt_row = 0;      /* Selected row inside DECKish OPTIONS tab */
+static int  s_det_ovr_sel = 0;     /* 0..4 */
+static int  s_dk_zone = 0;         /* 0=Action row (PLAY/Fav/Options), 1=Tabs, 2=Content */
+static int  s_dk_act_col = 0;      /* 0=PLAY, 1=Favorite, 2=Options */
+static int  s_dk_tab = 0;          /* 0=INFO, 1..3=ARTWORK/CATEGORY/OPTIONS */
+static bool s_dk_behind = false;   /* Draw inactive dk_det_run behind Menus 20..23, 27 */
+
+/* PSish full-page Details state (Left cover+Play, Centered Tab Pills + Content, Favorite Heart) */
+static int  s_ps_zone = 0;         /* 0=Left Play pill, 1=Tab pills, 2=Tab content, 3=Favorite heart */
+static int  s_ps_tab = 0;          /* 0=INFO, 1..3=ARTWORK/CATEGORY/OPTIONS */
+static int  s_ps_tab_row = 0;      /* Row/pill inside active tab */
+static int  s_ps_opt_scroll = 0;   /* Scroll offset inside PSish OPTIONS tab */
+static bool s_ps_behind = false;   /* Draw inactive PSish details behind Options popup (m==20) & submenus */
+
+/* Game details page is shared by PSish, XISH and NSWish. The skin changes the look:
+   0 = PSish smoked glass, 1 = XISH flatter corners, 2 = NSWish flat Switch style. */
 static bool det_ps5_style(void) {
     int st = g_app.cfg.ps5ViewStyle;
     return st == VIEW_PSISH || st == VIEW_XISH || st == VIEW_NSWISH;
 }
+
 static int det_skin(void) {
     int st = g_app.cfg.ps5ViewStyle;
     if (st == VIEW_XISH) return 1;
     if (st == VIEW_NSWISH) return 2;
     return 0;
 }
+
+/* Corner radius of the details page. XISH is a little flatter, NSWish is near square. */
 static int det_r(int r) {
     int sk = det_skin();
     if (sk == 1) return (r <= 4) ? r : (r * 3 + 2) / 5;
     if (sk == 2) return (r <= 0) ? 0 : ((r >= 10) ? 3 : 2);
     return r;
 }
-static bool s_art_pick_open = false;
-static int s_art_pick_kind = 0;
-static int s_art_pick_sel = 0;
-static int s_art_pick_scroll = 0;
-static int s_art_pick_cnt = 0;
-static int s_art_pick_srcs[12];
+
+static bool s_art_pick_open   = false;
+static int  s_art_pick_kind   = 0;
+static int  s_art_pick_sel    = 0;
+static int  s_art_pick_scroll = 0;
+static int  s_art_pick_cnt    = 0;
+static int  s_art_pick_srcs[12];
 static char s_art_pick_paths[12][512];
+
 static char s_cached_key[300] = "";
 static char s_cached_ver[32] = "";
 static char s_cached_size[32] = "";
 static char s_cached_pt[64] = "";
 static char s_cached_lp[64] = "";
+
+/* Menu 20 dynamic rows */
 typedef enum {
     M20_FAV = 0,
     M20_COMPAT,
@@ -80,57 +96,77 @@ typedef enum {
     M20_REM_RECENT,
     M20_UNINSTALL
 } M20Action;
+
 typedef struct {
     M20Action act;
     char label[128];
-    int compat;
+    int compat; /* >=0 for compat badge row */
 } M20Row;
+
+/* Menu 21 Adrenaline options */
 static AdrenalineGameOpts s_adr_edit;
-static int s_col_pick_idx = 0;
+
+/* Menu 22 / 23 Collection pickers */
+static int s_col_pick_idx = 0; /* 0 = New collection (Menu 22), 1.. = existing */
 static int s_rem_col_indices[64];
 static int s_rem_col_count = 0;
 static int s_rem_pick_idx = 0;
+
+/* Menu 24 / 26 Edit collections */
 static int s_edit_col_idx = 0;
 static int s_sort_col_idx = 0;
 static bool s_sort_grabbed = false;
-static int s_filter_pick = 0;
-static int s_gcore_idx = 0;
+
+/* Menu 25 Filter / Category quick popup */
+static int s_filter_pick = 0; /* 0..4 */
+
+/* Menu 27 Per-game core selector */
+static int s_gcore_idx = 0; /* 0 = Use Global, 1..acnt = avail[idx-1] */
+
 static GameEntry *focused_game_mut(void) {
     if (g_app.active_view_list.count <= 0 || g_app.selected_index >= g_app.active_view_list.count) return NULL;
     return &g_app.active_view_list.items[g_app.selected_index];
 }
+
 static bool can_override_category(const GameEntry *g) {
     return (g != NULL);
 }
+
 static bool can_uninstall_game(const GameEntry *g) {
     if (!g || g->is_cartridge) return false;
     int def_t = g->app_type_default;
     if (def_t == 0 && g->app_type != 0 && config_get_override_apptype(g->name) < 0) {
         def_t = g->app_type;
     }
-    if (def_t == 42) return false;
+    if (def_t == 42) return false; /* System Apps */
     if (strncmp(g->name, "NPXS", 4) == 0 || strcmp(g->name, "MODFLWC01") == 0) return false;
     if (strncmp(g->game_path, "vs0:", 4) == 0 || strncmp(g->game_path, "gro0:", 5) == 0) return false;
     if (!g->game_path[0] || strlen(g->game_path) < 10) return false;
     return true;
 }
+
 static void gback(int parent);
+
 static bool perform_uninstall_game(const GameEntry *g) {
     if (!can_uninstall_game(g)) return false;
+
     GameEntry copy = *g;
     int def_t = copy.app_type_default;
     if (def_t == 0 && copy.app_type != 0 && config_get_override_apptype(copy.name) < 0) {
         def_t = copy.app_type;
     }
     const char *title = copy.apptitle[0] ? copy.apptitle : copy.name;
+
     char prompt[384];
     snprintf(prompt, sizeof(prompt),
              "Uninstall \"%s\"?\n\nThis will permanently remove the game from your PS Vita.",
              title);
     if (!input_msg_confirm(prompt)) return false;
+
     bool is_pkg = (strncmp(copy.game_path, "ux0:/app/", 9) == 0 ||
                    strncmp(copy.game_path, "ux0:/psm/", 9) == 0 ||
                    def_t == 0 || def_t == 1 || def_t == 39);
+
     bool ok = false;
     int rc = 0;
     sys_lock_home_button();
@@ -158,6 +194,7 @@ static bool perform_uninstall_game(const GameEntry *g) {
         ok = (!sys_does_file_exist(copy.game_path) && !sys_does_dir_exist(copy.game_path));
     }
     sys_unlock_home_button();
+
     if (!ok) {
         char err[256];
         if (is_pkg) {
@@ -168,15 +205,20 @@ static bool perform_uninstall_game(const GameEntry *g) {
         input_msg_alert(err);
         return false;
     }
+
     cache_remove_game_everywhere(&copy);
     gback(0);
+
     char done[256];
     snprintf(done, sizeof(done), "\"%s\" has been uninstalled.", title);
     input_msg_alert(done);
     return true;
 }
+
+/* All supported Vita categories for Override Category dropdown: Default (-1) + showcat 1..47 */
 static int s_ovr_apptypes[64];
 static int s_ovr_count = 0;
+
 static void build_ovr_options(MskinDdOpt *opts, int *out_cnt) {
     int n = 0;
     s_ovr_apptypes[n] = -1;
@@ -192,12 +234,14 @@ static void build_ovr_options(MskinDdOpt *opts, int *out_cnt) {
     s_ovr_count = n;
     if (out_cnt) *out_cnt = n;
 }
+
 static const char *ovr_name(int ov_apptype) {
     if (ov_apptype < 0 || ov_apptype >= 48) return lang_get(LK_Default);
     int sc = apptype_to_showcat(ov_apptype);
     const char *lbl = cat_get_label(sc);
     return (lbl && lbl[0]) ? lbl : lang_get(LK_Default);
 }
+
 static void refresh_game_meta_cache(const GameEntry *g) {
     if (!g) return;
     if (strcmp(s_cached_key, g->name) == 0) return;
@@ -206,6 +250,7 @@ static void refresh_game_meta_cache(const GameEntry *g) {
     s_cached_size[0] = '\0';
     s_cached_pt[0] = '\0';
     s_cached_lp[0] = '\0';
+
     if ((g->app_type == 0 || g->app_type == 1 || g->app_type == 39) && g->game_path[0]) {
         char sfop[512];
         snprintf(sfop, sizeof(sfop), "%s/sce_sys/param.sfo", g->game_path);
@@ -215,6 +260,7 @@ static void refresh_game_meta_cache(const GameEntry *g) {
             if (v && v[0]) snprintf(s_cached_ver, sizeof(s_cached_ver), "%s", v);
         }
     }
+
     if (!g->is_directory && g->game_path[0]) {
         int64_t sz = sys_file_size(g->game_path);
         if (sz > 0) {
@@ -227,7 +273,9 @@ static void refresh_game_meta_cache(const GameEntry *g) {
             }
         }
     }
+
     plugin_get_playtime(g->name, s_cached_pt, sizeof(s_cached_pt));
+
     for (int i = 0; i < g_app.recently_played.count; i++) {
         if (strcmp(g_app.recently_played.items[i].name, g->name) == 0) {
             snprintf(s_cached_lp, sizeof(s_cached_lp), "%s", (i == 0) ? "Most recent" : "Recently played");
@@ -235,6 +283,7 @@ static void refresh_game_meta_cache(const GameEntry *g) {
         }
     }
 }
+
 static bool is_in_recent(const GameEntry *g) {
     if (!g) return false;
     if (g_app.current_category == 49) return true;
@@ -243,31 +292,38 @@ static bool is_in_recent(const GameEntry *g) {
     }
     return false;
 }
+
 static void build_m20_rows(const GameEntry *g, M20Row *out, int *out_count) {
     int n = 0;
     if (!g) { *out_count = 0; return; }
+
     out[n].act = M20_FAV;
     out[n].compat = -1;
     snprintf(out[n].label, sizeof(out[n].label), "%s",
              g->is_favourite ? lang_get(LK_Remove_from_favorites) : lang_get(LK_Add_to_favorites));
     n++;
+
     out[n].act = M20_COMPAT;
     out[n].compat = g->compat_status;
     snprintf(out[n].label, sizeof(out[n].label), "Compatibility:");
     n++;
+
     out[n].act = M20_RENAME;
     out[n].compat = -1;
     snprintf(out[n].label, sizeof(out[n].label), "%s", lang_get(LK_Rename));
     n++;
+
     out[n].act = M20_HIDE;
     out[n].compat = -1;
     snprintf(out[n].label, sizeof(out[n].label), "%s",
              g->is_hidden ? lang_get(LK_Unhide_game) : lang_get(LK_Hide_game));
     n++;
+
     out[n].act = M20_ADD_COL;
     out[n].compat = -1;
     snprintf(out[n].label, sizeof(out[n].label), "%s", lang_get(LK_Add_to_collection));
     n++;
+
     bool any_rem = false;
     for (int ci = 0; ci < g_app.collection_count; ci++) {
         if (cache_is_in_collection(ci, g)) { any_rem = true; break; }
@@ -278,12 +334,14 @@ static void build_m20_rows(const GameEntry *g, M20Row *out, int *out_count) {
         snprintf(out[n].label, sizeof(out[n].label), "%s", lang_get(LK_Remove_from_collection));
         n++;
     }
+
     bool adr_flag = false;
     if ((g->app_type >= 1 && g->app_type <= 4) && strstr(g->game_path, "pspemu") != NULL) {
         char ebp[544];
         snprintf(ebp, sizeof(ebp), "%s/EBOOT.PBP", g->game_path);
         if (!sys_does_file_exist(ebp)) adr_flag = true;
     }
+
     if (adr_flag) {
         out[n].act = M20_ADR_OPTS;
         out[n].compat = -1;
@@ -300,12 +358,14 @@ static void build_m20_rows(const GameEntry *g, M20Row *out, int *out_count) {
         snprintf(out[n].label, sizeof(out[n].label), "%s", lang_get(LK_Emulator_core));
         n++;
     }
+
     if (is_in_recent(g)) {
         out[n].act = M20_REM_RECENT;
         out[n].compat = -1;
         snprintf(out[n].label, sizeof(out[n].label), "%s", lang_get(LK_Remove_from_recently_played));
         n++;
     }
+
     if (can_uninstall_game(g)) {
         out[n].act = M20_UNINSTALL;
         out[n].compat = -1;
@@ -314,6 +374,7 @@ static void build_m20_rows(const GameEntry *g, M20Row *out, int *out_count) {
     }
     *out_count = n;
 }
+
 static void gnav(int count, int vis) {
     if (count <= 0) { s_gsel = 0; s_gscroll = 0; return; }
     if (s_gsel >= count) s_gsel = count - 1;
@@ -330,11 +391,13 @@ static void gnav(int count, int vis) {
     if (s_gsel >= s_gscroll + vis) s_gscroll = s_gsel - vis + 1;
     if (s_gscroll < 0) s_gscroll = 0;
 }
+
 static void gback(int parent) {
     audio_play_click();
     g_app.show_menu = parent;
     menus_game_reset(parent);
 }
+
 void menus_game_reset(int menu_id) {
     if (s_prev_gmenu == menu_id && menu_id != 0) return;
     int prev = s_prev_gmenu;
@@ -345,6 +408,7 @@ void menus_game_reset(int menu_id) {
     s_gsel = 0;
     s_gscroll = 0;
     s_sort_grabbed = false;
+
     if (menu_id == 1) {
         s_dk_behind = false;
         s_ps_behind = false;
@@ -371,10 +435,12 @@ void menus_game_reset(int menu_id) {
         if (prev == 1 && g_app.cfg.ps5ViewStyle == VIEW_DECKISH) s_dk_behind = true;
         if (prev == 1 && det_ps5_style()) s_ps_behind = true;
     } else if ((menu_id >= 21 && menu_id <= 23) || menu_id == 27) {
+        /* keep s_dk_behind, s_ps_behind, and s_m20_parent */
     } else {
         s_dk_behind = false;
         s_ps_behind = false;
     }
+
     if (menu_id == 21) {
         GameEntry *g = focused_game_mut();
         if (g) launcher_get_adrenaline_opts(g->name, &s_adr_edit);
@@ -407,6 +473,9 @@ void menus_game_reset(int menu_id) {
         }
     }
 }
+
+/* ---------- Helper to apply single cover/bg download ---------- */
+
 static void run_single_art_download(GameEntry *g, int mode) {
     if (!g) return;
     if (!net_is_wifi_enabled()) {
@@ -417,10 +486,12 @@ static void run_single_art_download(GameEntry *g, int mode) {
         return;
     }
     net_clear_last_error();
-    ui_render_download_wait(lang_get(LK_Downloading_artwork));
+    /* The download blocks the frame loop, so draw the waiting card first. */
+    ui_dl_progress_item(0, 1, g->apptitle);
     bool ok = (mode == 0) ? ui_download_game_all(g)
             : ((mode == 1) ? ui_download_game_cover(g)
             : ((mode == 2) ? ui_download_game_bg(g) : ui_download_game_logo(g)));
+    ui_dl_progress_end();
     if (ok) {
         cache_save_all();
         const char *done_msg = (mode == 0) ? lang_get(LK_Downloaded_all_art)
@@ -443,12 +514,17 @@ static void run_single_art_download(GameEntry *g, int mode) {
         }
     }
 }
+
 static void apply_category_override(GameEntry *g, int target_apptype) {
     if (!g) return;
     cache_apply_category_override(g, target_apptype);
 }
+
+/* ---------- Themed Dropdown Callbacks & Openers for ALL Game Menus ---------- */
+
 static int s_dd_art_kind = 0;
 static int s_dd_adr_field = 0;
+
 static void dd_game_dl_art(int sel, void *u) {
     (void)u;
     GameEntry *g = focused_game_mut();
@@ -456,6 +532,7 @@ static void dd_game_dl_art(int sel, void *u) {
     s_det_imgcat = sel - 1;
     run_single_art_download(g, s_det_imgcat);
 }
+
 static void dd_game_ovr_cat(int sel, void *u) {
     (void)u;
     GameEntry *g = focused_game_mut();
@@ -464,6 +541,7 @@ static void dd_game_ovr_cat(int sel, void *u) {
     s_det_ovr_sel = target_t;
     apply_category_override(g, target_t);
 }
+
 static void dd_game_compat(int sel, void *u) {
     (void)u;
     GameEntry *g = focused_game_mut();
@@ -473,25 +551,28 @@ static void dd_game_compat(int sel, void *u) {
         config_compat_cycle(g);
     }
 }
+
 static void dd_adr_opt(int sel, void *u) {
     (void)u;
     int v = sel - 1;
     if (v < 0) return;
     switch (s_dd_adr_field) {
-        case 1: s_adr_edit.driver = v % 4; break;
-        case 2: s_adr_edit.bin = v % 4; break;
-        case 3: s_adr_edit.plugins = v % 3; break;
-        case 4: s_adr_edit.speed = v % 15; break;
-        case 5: s_adr_edit.hm = v % 3; break;
-        case 6: s_adr_edit.nonpdrm = v % 3; break;
-        case 7: s_adr_edit.suspend = v % 2; break;
+        case 1: s_adr_edit.driver  = v % 4;  break;
+        case 2: s_adr_edit.bin     = v % 4;  break;
+        case 3: s_adr_edit.plugins = v % 3;  break;
+        case 4: s_adr_edit.speed   = v % 15; break;
+        case 5: s_adr_edit.hm      = v % 3;  break;
+        case 6: s_adr_edit.nonpdrm = v % 3;  break;
+        case 7: s_adr_edit.suspend = v % 2;  break;
         default: break;
     }
 }
-static void dd_col_pick(int sel, void *u) { (void)u; if (sel >= 1) s_col_pick_idx = sel - 1; }
-static void dd_rem_pick(int sel, void *u) { (void)u; if (sel >= 1 && sel <= s_rem_col_count) s_rem_pick_idx = sel - 1; }
+
+static void dd_col_pick(int sel, void *u)      { (void)u; if (sel >= 1) s_col_pick_idx = sel - 1; }
+static void dd_rem_pick(int sel, void *u)      { (void)u; if (sel >= 1 && sel <= s_rem_col_count) s_rem_pick_idx = sel - 1; }
 static void dd_edit_col_pick(int sel, void *u) { (void)u; if (sel >= 1 && sel <= g_app.collection_count) s_edit_col_idx = sel - 1; }
-static void dd_gcore_pick(int sel, void *u) { (void)u; if (sel >= 1) s_gcore_idx = sel - 1; }
+static void dd_gcore_pick(int sel, void *u)    { (void)u; if (sel >= 1) s_gcore_idx = sel - 1; }
+
 static void dd_filter_pick(int sel, void *u) {
     (void)u;
     if (sel < 1 || sel > 5) return;
@@ -501,6 +582,7 @@ static void dd_filter_pick(int sel, void *u) {
     cache_rebuild_active_list();
     gback(0);
 }
+
 static void open_dl_art_dd(int menu_id, int row_idx) {
     MskinDdOpt opts[4];
     memset(opts, 0, sizeof(opts));
@@ -510,10 +592,12 @@ static void open_dl_art_dd(int menu_id, int row_idx) {
     snprintf(opts[3].label, 96, "%s", "Download Title Logo");
     mskin_dd_open(menu_id, row_idx, opts, 4, s_det_imgcat + 1, false, true, dd_game_dl_art, NULL, NULL);
 }
+
 static const char *art_picker_src_label(int kind, int src) {
     if (kind == 2 && src == ART_SRC_STEAMGRID) return "SteamGridDB";
     return config_art_source_name(src);
 }
+
 static void art_picker_clamp_scroll(void) {
     const int vis = 7;
     if (s_art_pick_sel < s_art_pick_scroll) s_art_pick_scroll = s_art_pick_sel;
@@ -522,6 +606,7 @@ static void art_picker_clamp_scroll(void) {
     if (s_art_pick_cnt > vis && s_art_pick_scroll > s_art_pick_cnt - vis) s_art_pick_scroll = s_art_pick_cnt - vis;
     if (s_art_pick_cnt <= vis) s_art_pick_scroll = 0;
 }
+
 static void open_art_src_dd(int menu_id, int row_idx, const GameEntry *g, int kind) {
     (void)menu_id;
     (void)row_idx;
@@ -531,6 +616,7 @@ static void open_art_src_dd(int menu_id, int row_idx, const GameEntry *g, int ki
     s_art_pick_open = true;
     s_art_pick_cnt = 0;
     s_art_pick_scroll = 0;
+
     int cur = config_get_art_source(g->name, kind);
     if (kind == 2) {
         static const int logo_srcs[4] = { ART_SRC_AUTO, ART_SRC_ORIGINAL, ART_SRC_STEAMGRID, ART_SRC_CUSTOM };
@@ -558,6 +644,7 @@ static void open_art_src_dd(int menu_id, int row_idx, const GameEntry *g, int ki
             s_art_pick_cnt++;
         }
     }
+
     s_art_pick_sel = 0;
     for (int i = 0; i < s_art_pick_cnt; i++) {
         if (s_art_pick_srcs[i] == cur) s_art_pick_sel = i;
@@ -565,9 +652,11 @@ static void open_art_src_dd(int menu_id, int row_idx, const GameEntry *g, int ki
     }
     art_picker_clamp_scroll();
 }
+
 static bool art_picker_update(GameEntry *g) {
     if (!s_art_pick_open) return false;
     if (!g) { s_art_pick_open = false; return true; }
+
     if (input_cancel_pressed()) {
         audio_play_click();
         s_art_pick_open = false;
@@ -589,6 +678,7 @@ static bool art_picker_update(GameEntry *g) {
         s_art_pick_open = false;
         return true;
     }
+
     const InputState *in = input_get();
     if (in->touch_just_released &&
         fabsf((float)(in->touch_x - in->touch_start_x)) < 16.0f &&
@@ -621,12 +711,16 @@ static bool art_picker_update(GameEntry *g) {
     }
     return true;
 }
+
 static void art_picker_draw(const GameEntry *g) {
     if (!s_art_pick_open || !g) return;
+
     gfx_fill_rect(0.0f, 0.0f, 960.0f, 544.0f, gfx_rgba(6, 8, 14, 212));
+
     float mx = 70.0f, my = 48.0f, mw = 820.0f, mh = 448.0f;
     ui_ps5_round_rect(mx - 1.0f, my - 1.0f, mx + mw + 1.0f, my + mh + 1.0f, 15, gfx_rgba(255, 255, 255, 36));
     ui_ps5_round_rect(mx, my, mx + mw, my + mh, 14, gfx_rgba(20, 24, 34, 250));
+
     const char *hdr = (s_art_pick_kind == 0) ? "Choose Portrait Cover"
                     : ((s_art_pick_kind == 4) ? "Choose Square Cover"
                     : ((s_art_pick_kind == 1) ? "Choose Background Asset"
@@ -635,6 +729,7 @@ static void art_picker_draw(const GameEntry *g) {
     const char *gtitle = g->apptitle[0] ? g->apptitle : g->name;
     gfx_draw_text_clipped(mx + 340.0f, my + 22.0f, mw - 364.0f, 16, gfx_rgba(165, 178, 198, 255), gtitle);
     gfx_fill_rect(mx + 22.0f, my + 52.0f, mw - 44.0f, 1.0f, gfx_rgba(255, 255, 255, 24));
+
     int cur_src = config_get_art_source(g->name, s_art_pick_kind);
     const int vis = 7;
     float lx = 92.0f, ly = 112.0f, lw = 266.0f, row_h = 40.0f, gap = 6.0f;
@@ -649,6 +744,7 @@ static void art_picker_draw(const GameEntry *g) {
         }
         ui_ps5_round_rect(lx, ry, lx + lw, ry + row_h, 8,
                           sel ? gfx_rgba(230, 235, 244, 255) : gfx_rgba(38, 44, 58, 255));
+
         unsigned int fg = sel ? gfx_rgba(14, 18, 26, 255) : gfx_rgba(255, 255, 255, 255);
         unsigned int sub_c = has_file ? (sel ? gfx_rgba(28, 110, 58, 255) : gfx_rgba(125, 215, 155, 255))
                                       : (sel ? gfx_rgba(110, 118, 130, 255) : gfx_rgba(140, 150, 165, 255));
@@ -668,9 +764,12 @@ static void art_picker_draw(const GameEntry *g) {
         gfx_draw_rounded_rect(lx + lw + 6.0f, ly, 4.0f, track_h, 2.0f, gfx_rgba(255, 255, 255, 24));
         gfx_draw_rounded_rect(lx + lw + 6.0f, sb_y, 4.0f, sb_h, 2.0f, gfx_rgba(255, 255, 255, 140));
     }
+
+    /* Right preview card */
     float px = 382.0f, py = 112.0f, pw = 484.0f, ph = 322.0f;
     ui_ps5_round_rect(px - 1.0f, py - 1.0f, px + pw + 1.0f, py + ph + 1.0f, 11, gfx_rgba(255, 255, 255, 28));
     ui_ps5_round_rect(px, py, px + pw, py + ph, 10, gfx_rgba(11, 14, 20, 255));
+
     const char *pp = s_art_pick_paths[s_art_pick_sel];
     if (pp[0]) {
         vita2d_texture *ptex = async_tex_request(pp);
@@ -685,6 +784,7 @@ static void art_picker_draw(const GameEntry *g) {
                 float ix = floorf(px + (pw - dw) * 0.5f + 0.5f);
                 float iy = floorf(py + 12.0f + (box_h - dh) * 0.5f + 0.5f);
                 gfx_draw_image_scaled(ptex, ix, iy, dw, dh, gfx_rgba(255, 255, 255, 255));
+
                 const char *fname = strrchr(pp, '/');
                 fname = fname ? (fname + 1) : pp;
                 char info[192];
@@ -697,12 +797,15 @@ static void art_picker_draw(const GameEntry *g) {
     } else {
         gfx_draw_text(px + 135.0f, py + ph * 0.5f - 8.0f, 16, gfx_rgba(150, 160, 178, 255), lang_get(LK_No_asset_for_source));
     }
+
+    /* Footer */
     float fy = my + mh - 36.0f;
     if (g_ui_assets.btn_x) gfx_draw_image_scaled(g_ui_assets.btn_x, mx + 24.0f, fy, 20.0f, 20.0f, gfx_rgba(255,255,255,255));
     gfx_draw_text(mx + 50.0f, fy + 2.0f, 15, gfx_rgba(220, 228, 240, 255), "Apply");
     if (g_ui_assets.btn_o) gfx_draw_image_scaled(g_ui_assets.btn_o, mx + 136.0f, fy, 20.0f, 20.0f, gfx_rgba(255,255,255,255));
     gfx_draw_text(mx + 162.0f, fy + 2.0f, 15, gfx_rgba(220, 228, 240, 255), "Cancel");
 }
+
 static void open_ovr_cat_dd(int menu_id, int row_idx, const GameEntry *g) {
     if (!g) return;
     MskinDdOpt opts[MSKIN_DD_MAX_OPTS];
@@ -716,6 +819,7 @@ static void open_ovr_cat_dd(int menu_id, int row_idx, const GameEntry *g) {
     }
     mskin_dd_open(menu_id, row_idx, opts, cnt, cur_1based, false, true, dd_game_ovr_cat, NULL, NULL);
 }
+
 static void open_compat_dd(int menu_id, int row_idx, const GameEntry *g) {
     if (!g) return;
     MskinDdOpt opts[4];
@@ -725,6 +829,7 @@ static void open_compat_dd(int menu_id, int row_idx, const GameEntry *g) {
     }
     mskin_dd_open(menu_id, row_idx, opts, 4, (g->compat_status % 4) + 1, false, true, dd_game_compat, NULL, NULL);
 }
+
 static void open_adr_opt_dd(int row_idx) {
     static const char *speeds[15] = {
         NULL, "20/10", "50/25", "75/37", "100/50", "111/55", "122/61", "133/66",
@@ -739,13 +844,13 @@ static void open_adr_opt_dd(int row_idx) {
     int cnt = 0, cur = 1;
     switch (row_idx) {
         case 1: cnt = 4; cur = (s_adr_edit.driver % 4) + 1; for (int i = 0; i < 4; i++) snprintf(opts[i].label, 96, "%s", drvs[i]); break;
-        case 2: cnt = 4; cur = (s_adr_edit.bin % 4) + 1; for (int i = 0; i < 4; i++) snprintf(opts[i].label, 96, "%s", bins[i]); break;
+        case 2: cnt = 4; cur = (s_adr_edit.bin % 4) + 1;    for (int i = 0; i < 4; i++) snprintf(opts[i].label, 96, "%s", bins[i]); break;
         case 3: cnt = 3; cur = (s_adr_edit.plugins % 3) + 1; for (int i = 0; i < 3; i++) snprintf(opts[i].label, 96, "%s", togs[i]); break;
         case 4:
             cnt = 15; cur = (s_adr_edit.speed % 15) + 1;
             for (int i = 0; i < 15; i++) snprintf(opts[i].label, 96, "%s", i == 0 ? lang_get(LK_Default) : speeds[i]);
             break;
-        case 5: cnt = 3; cur = (s_adr_edit.hm % 3) + 1; for (int i = 0; i < 3; i++) snprintf(opts[i].label, 96, "%s", togs[i]); break;
+        case 5: cnt = 3; cur = (s_adr_edit.hm % 3) + 1;      for (int i = 0; i < 3; i++) snprintf(opts[i].label, 96, "%s", togs[i]); break;
         case 6: cnt = 3; cur = (s_adr_edit.nonpdrm % 3) + 1; for (int i = 0; i < 3; i++) snprintf(opts[i].label, 96, "%s", togs[i]); break;
         case 7:
             cnt = 2; cur = (s_adr_edit.suspend ? 2 : 1);
@@ -756,6 +861,8 @@ static void open_adr_opt_dd(int row_idx) {
     }
     mskin_dd_open(21, row_idx, opts, cnt, cur, false, true, dd_adr_opt, NULL, NULL);
 }
+
+/* Shared M20 action executor used by Menu 20 and the Details OPTIONS tabs */
 static void exec_m20_action(GameEntry *g, M20Action act, bool from_details_tab) {
     if (!g) return;
     switch (act) {
@@ -767,7 +874,7 @@ static void exec_m20_action(GameEntry *g, M20Action act, bool from_details_tab) 
             break;
         case M20_COMPAT: {
             int dd_menu = from_details_tab ? 1 : 20;
-            int dd_row = from_details_tab
+            int dd_row  = from_details_tab
                         ? (det_ps5_style() ? s_ps_tab_row : s_dk_opt_row)
                         : s_gsel;
             open_compat_dd(dd_menu, dd_row, g);
@@ -832,6 +939,9 @@ static void exec_m20_action(GameEntry *g, M20Action act, bool from_details_tab) 
             return;
     }
 }
+
+/* ---------- Shared Details Tab Builder (INFO / ARTWORK / CATEGORY / OPTIONS) ---------- */
+
 static int det_build_tabs(const GameEntry *g, const char *tabs[4]) {
     int nt = 0;
     tabs[nt++] = "INFO";
@@ -840,7 +950,15 @@ static int det_build_tabs(const GameEntry *g, const char *tabs[4]) {
     tabs[nt++] = "OPTIONS";
     return nt;
 }
+
+/* Forward declaration for shared crisp 64x64 PS5/DECKish option row icons */
 static void draw_ps5_opt_icon(M20Action act, float x, float y, unsigned int col, const GameEntry *g);
+
+/* ---------- DECKish Details Page (dk_det_run) ---------- */
+
+/* DECKish details: content layout shared by drawing and touch.
+   CATEGORY: one wide row centred in the panel. OPTIONS: rows are stretched to fill the panel
+   (and centred when there are few), and a last odd row spans the full width. */
 static void dk_opt_rect(int cnt, int i, float *ox, float *oy, float *ow, float *oh) {
     const float area_y = 300.0f, area_h = 184.0f, gap = 5.0f;
     int rows = (cnt + 1) / 2;
@@ -857,20 +975,47 @@ static void dk_opt_rect(int cnt, int i, float *ox, float *oy, float *ow, float *
     if (last_single) { *ox = 78.0f; *ow = 804.0f; }
     else { *ox = (col == 0) ? 78.0f : 488.0f; *ow = 394.0f; }
 }
+
 static void add_to_new_category(GameEntry *g) {
     char cname[64] = "";
     if (!input_ime_run(lang_get(LK_New_collection_name), "", cname, 40) || !cname[0]) return;
     int nc = cache_create_collection(cname);
     if (nc < 0) return;
     cache_add_to_collection(nc, g);
+    /* Make sure the new category shows up like the others */
     g_app.cfg.showCollections = 1;
     config_set_collection_visible(nc, true);
     config_save_hidden_collections();
     config_save();
 }
+
+static void dd_cat_col(int sel, void *u) {
+    (void)u;
+    GameEntry *g = focused_game_mut();
+    if (!g || sel < 1) return;
+    if (sel > g_app.collection_count || sel > MSKIN_DD_MAX_OPTS - 1) { add_to_new_category(g); return; }
+    cache_add_to_collection(sel - 1, g);
+    char msg[96];
+    snprintf(msg, sizeof(msg), "Added to %s", g_app.collections[sel - 1].display_name);
+    mskin_toast_show(msg, 2000);
+}
+
+static void open_cat_col_dd(const GameEntry *g) {
+    MskinDdOpt opts[MSKIN_DD_MAX_OPTS];
+    memset(opts, 0, sizeof(opts));
+    int n = 0;
+    for (int ci = 0; ci < g_app.collection_count && n < MSKIN_DD_MAX_OPTS - 1; ci++, n++)
+        snprintf(opts[n].label, 96, "%s%s", g_app.collections[ci].display_name,
+                 cache_is_in_collection(ci, g) ? "  (added)" : "");
+    snprintf(opts[n].label, 96, "%s", "+ Add New");
+    n++;
+    mskin_dd_open(1, 1, opts, n, 1, false, true, dd_cat_col, NULL, NULL);
+}
+
 static void dk_cat_rect(int row, float *x, float *y, float *w, float *h) {
     *x = 84.0f; *w = 792.0f; *h = 56.0f; *y = 322.0f + (float)row * 70.0f;
 }
+
 static void dk_det_update(GameEntry *g) {
     if (!g) return;
     refresh_game_meta_cache(g);
@@ -879,15 +1024,17 @@ static void dk_det_update(GameEntry *g) {
     if (s_dk_tab >= nt) s_dk_tab = 0;
     const char *tabname = tabs[s_dk_tab];
     bool has_content = (strcmp(tabname, "INFO") != 0);
+
     M20Row opt_rows[12];
     int opt_cnt = 0;
     build_m20_rows(g, opt_rows, &opt_cnt);
     if (opt_cnt > 0 && s_dk_opt_row >= opt_cnt) s_dk_opt_row = opt_cnt - 1;
     if (s_dk_opt_row < 0) s_dk_opt_row = 0;
+
     if (input_cancel_pressed()) { gback(0); return; }
     if (input_pressed(SCE_CTRL_TRIANGLE)) {
         audio_play_deck_tab();
-        s_dk_tab = nt - 1;
+        s_dk_tab = nt - 1; /* Jump straight to OPTIONS tab */
         s_dk_zone = 2;
         s_dk_opt_row = 0;
         return;
@@ -957,6 +1104,7 @@ static void dk_det_update(GameEntry *g) {
             if (alt < opt_cnt) { s_dk_opt_row = alt; audio_play_click(); }
         }
     }
+
     if (input_accept_pressed()) {
         if (s_dk_zone == 0) {
             if (s_dk_act_col == 0) {
@@ -985,7 +1133,7 @@ static void dk_det_update(GameEntry *g) {
                 if (s_dk_art_row == 0) open_dl_art_dd(1, 0);
                 else if (s_dk_art_row >= 1 && s_dk_art_row < 6) open_art_src_dd(1, s_dk_art_row, g, dk_kinds[s_dk_art_row]);
             } else if (strcmp(tabname, "CATEGORY") == 0) {
-                if (s_dk_art_row == 1) add_to_new_category(g);
+                if (s_dk_art_row == 1) open_cat_col_dd(g);
                 else open_ovr_cat_dd(1, 0, g);
             } else if (strcmp(tabname, "OPTIONS") == 0 && s_dk_opt_row < opt_cnt) {
                 exec_m20_action(g, opt_rows[s_dk_opt_row].act, true);
@@ -993,6 +1141,8 @@ static void dk_det_update(GameEntry *g) {
             }
         }
     }
+
+    /* Touch handling */
     const InputState *in = input_get();
     if (in->touch_just_released && fabsf((float)(in->touch_x - in->touch_start_x)) < 16.0f &&
         fabsf((float)(in->touch_y - in->touch_start_y)) < 16.0f) {
@@ -1038,7 +1188,7 @@ static void dk_det_update(GameEntry *g) {
                 dk_cat_rect(i, &cx_, &cy_, &cw_, &ch_);
                 if (tx >= cx_ && tx <= cx_ + cw_ && ty >= cy_ && ty <= cy_ + ch_) {
                     s_dk_zone = 2; s_dk_art_row = i; audio_play_click();
-                    if (i == 1) add_to_new_category(g);
+                    if (i == 1) open_cat_col_dd(g);
                     else open_ovr_cat_dd(1, 0, g);
                     break;
                 }
@@ -1056,6 +1206,7 @@ static void dk_det_update(GameEntry *g) {
         }
     }
 }
+
 static void dk_det_draw(GameEntry *g, bool inactive) {
     if (!g) return;
     refresh_game_meta_cache(g);
@@ -1063,7 +1214,9 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
     int nt = det_build_tabs(g, tabs);
     if (s_dk_tab >= nt) s_dk_tab = 0;
     const char *tabname = tabs[s_dk_tab];
+
     int zone = inactive ? -1 : s_dk_zone;
+    /* Draw frame */
     ui_draw_background(g, 0.20f);
     for (int i = 0; i < 12; i++) {
         uint8_t a = (uint8_t)((238 * (i + 1)) / 12);
@@ -1072,6 +1225,8 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
     gfx_fill_rect(0.0f, 186.0f, 960.0f, 310.0f, gfx_rgba(13, 18, 25, 240));
     gfx_fill_rect(0.0f, 496.0f, 960.0f, 48.0f, gfx_rgba(0, 0, 0, 255));
     ui_draw_dk_top_status(-10.0f);
+
+    /* Cover + title (compact top header so the tabbed panel is spacious) */
     float tx = 60.0f;
     const char *dk_cov_p = ui_game_cover_path(g, 0);
     const vita2d_texture *cov = dk_cov_p[0] ? async_tex_request(dk_cov_p) : NULL;
@@ -1096,6 +1251,8 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
     const char *kind = cat_get_label(apptype_to_showcat(g->app_type));
     gfx_draw_text(tx + 1.0f, 154.0f, 18, gfx_rgba(0, 0, 0, 255), kind);
     gfx_draw_text(tx, 153.0f, 18, gfx_rgba(236, 240, 246, 255), kind);
+
+    /* Action row */
     float ry0 = 192.0f, ry1 = 236.0f;
     if (zone == 0 && s_dk_act_col == 0) ui_ps5_round_rect(58.0f, ry0 - 2.0f, 252.0f, ry1 + 2.0f, 11, ui_steam_hl(255));
     ui_ps5_round_rect(60.0f, ry0, 250.0f, ry1, 9, gfx_rgba(98, 200, 38, 255));
@@ -1106,9 +1263,10 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
         gfx_fill_rect(px + (float)k, 205.0f + (float)k, 1.0f, 18.0f - 2.0f * (float)k, gfx_rgba(255, 255, 255, 255));
     }
     gfx_draw_text(px + 21.0f, 200.0f, 22, gfx_rgba(255, 255, 255, 255), ptxt);
+
     struct { const char *h; const char *v; float x; } cols[2] = {
-        { lang_get(LK_PLAY_TIME), s_cached_pt[0] ? s_cached_pt : "-", 282.0f },
-        { "SIZE", (g->app_type != 42 && s_cached_size[0]) ? s_cached_size : "-", 452.0f }
+        { lang_get(LK_PLAY_TIME),   s_cached_pt[0] ? s_cached_pt : "-", 282.0f },
+        { "SIZE",        (g->app_type != 42 && s_cached_size[0]) ? s_cached_size : "-", 452.0f }
     };
     for (int i = 0; i < 2; i++) {
         gfx_draw_text(cols[i].x, 194.0f, 14, gfx_rgba(150, 160, 174, 255), cols[i].h);
@@ -1116,6 +1274,7 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
         gfx_fit_text(vfit, sizeof(vfit), cols[i].v, 20, 150.0f);
         gfx_draw_text(cols[i].x, 212.0f, 20, gfx_rgba(255, 255, 255, 255), vfit);
     }
+
     if (zone == 0 && s_dk_act_col == 1) ui_ps5_round_rect(802.0f, ry0 - 2.0f, 850.0f, ry1 + 2.0f, 11, ui_steam_hl(255));
     ui_ps5_round_rect(804.0f, ry0, 848.0f, ry1, 9, gfx_rgba(40, 48, 60, 240));
     if (zone == 0 && s_dk_act_col == 2) ui_ps5_round_rect(854.0f, ry0 - 2.0f, 902.0f, ry1 + 2.0f, 11, ui_steam_hl(255));
@@ -1131,6 +1290,8 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
         int tw_ = (int)vita2d_texture_get_width(g_ui_assets.btn_triangle), th_ = (int)vita2d_texture_get_height(g_ui_assets.btn_triangle);
         gfx_draw_image(g_ui_assets.btn_triangle, 856.0f + floorf((44.0f - (float)tw_) * 0.5f), ry0 + floorf((44.0f - (float)th_) * 0.5f));
     }
+
+    /* Centered equal-width balanced pill tabs (INFO / ARTWORK / CATEGORY / OPTIONS) */
     float pill_w = 136.0f, gap = 12.0f;
     float total = (float)nt * pill_w + (float)(nt - 1) * gap;
     float tabx = 480.0f - floorf(total * 0.5f);
@@ -1151,11 +1312,15 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
         gfx_draw_text_center(tabx + pill_w * 0.5f, 255.0f, 18, tcol, tabs[i]);
         tabx += pill_w + gap;
     }
+
+    /* Bigger Content panel (y = 294..488 = 194px tall!) */
     ui_ps5_round_rect(60.0f, 294.0f, 900.0f, 488.0f, 11, gfx_rgba(52, 60, 72, 255));
     ui_ps5_round_rect(61.0f, 295.0f, 899.0f, 487.0f, 10, gfx_rgba(22, 29, 39, 250));
     if (strcmp(tabname, "INFO") == 0) {
         char desc[768] = "";
         GameDescState dst = gamedesc_get(g, desc, sizeof(desc));
+
+        /* Left column: Full cached game description (up to 8 lines); Right column: compact metadata */
         float dx = 80.0f, dy = 306.0f, dw_desc = 528.0f;
         if (dst == GDESC_READY && desc[0]) {
             gfx_draw_text_wrapped(dx, dy, dw_desc, 22.0f, 16, gfx_rgba(226, 232, 242, 255), desc, 8);
@@ -1164,7 +1329,9 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
         } else {
             gfx_draw_text(dx, dy + 6.0f, 16, gfx_rgba(130, 140, 156, 220), lang_get(LK_No_description));
         }
+
         gfx_fill_rect(622.0f, 308.0f, 1.0f, 166.0f, gfx_rgba(255, 255, 255, 26));
+
         struct { const char *k; const char *v; } rows[5];
         int nr = 0;
         rows[nr].k = "System"; rows[nr].v = kind; nr++;
@@ -1192,10 +1359,11 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
                            : ((s_det_imgcat == 2) ? "Background" : "Logo"));
         snprintf(pills[0], sizeof(pills[0]), "Download: %s", base_a);
         snprintf(pills[1], sizeof(pills[1]), "Portrait: %s", config_art_source_name(config_get_art_source(g->name, 0)));
-        snprintf(pills[2], sizeof(pills[2]), "Square: %s", config_art_source_name(config_get_art_source(g->name, 4)));
+        snprintf(pills[2], sizeof(pills[2]), "Square: %s",   config_art_source_name(config_get_art_source(g->name, 4)));
         snprintf(pills[3], sizeof(pills[3]), "Enlarged: %s", config_art_source_name(config_get_art_source(g->name, 3)));
-        snprintf(pills[4], sizeof(pills[4]), "BG: %s", config_art_source_name(config_get_art_source(g->name, 1)));
-        snprintf(pills[5], sizeof(pills[5]), "Logo: %s", art_picker_src_label(2, config_get_art_source(g->name, 2)));
+        snprintf(pills[4], sizeof(pills[4]), "BG: %s",       config_art_source_name(config_get_art_source(g->name, 1)));
+        snprintf(pills[5], sizeof(pills[5]), "Logo: %s",     art_picker_src_label(2, config_get_art_source(g->name, 2)));
+
         static const float px0[6] = { 84.0f, 488.0f, 84.0f, 488.0f, 84.0f, 488.0f };
         static const float py0[6] = { 322.0f, 322.0f, 372.0f, 372.0f, 422.0f, 422.0f };
         float pw = 388.0f, ph = 38.0f;
@@ -1228,7 +1396,7 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
             dk_cat_rect(1, &ax, &ay, &aw, &ah);
             if (sel2) ui_ps5_round_rect(ax - 2.0f, ay - 2.0f, ax + aw + 2.0f, ay + ah + 2.0f, 12, gfx_rgba(255, 255, 255, 255));
             ui_ps5_round_rect(ax, ay, ax + aw, ay + ah, 10, sel2 ? gfx_rgba(228, 232, 240, 255) : gfx_rgba(61, 68, 80, 255));
-            gfx_draw_text(ax + 22.0f, ay + 17.0f, 20, sel2 ? gfx_rgba(16, 22, 30, 255) : gfx_rgba(255, 255, 255, 255), "Add to New Category");
+            gfx_draw_text(ax + 22.0f, ay + 17.0f, 20, sel2 ? gfx_rgba(16, 22, 30, 255) : gfx_rgba(255, 255, 255, 255), lang_get(LK_Add_to_collection));
         }
     } else if (strcmp(tabname, "OPTIONS") == 0) {
         M20Row opt_rows[12];
@@ -1248,6 +1416,7 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
                             ? (sel ? gfx_rgba(255, 255, 255, 255) : gfx_rgba(255, 118, 130, 255))
                             : (sel ? gfx_rgba(16, 22, 30, 255) : gfx_rgba(240, 244, 250, 255));
             draw_ps5_opt_icon(opt_rows[i].act, ox + 10.0f, oy + floorf((oh - 24.0f) * 0.5f), fg, g);
+
             char rlabel[160];
             bool is_dd = (opt_rows[i].act == M20_COMPAT);
             if (opt_rows[i].act == M20_COMPAT) {
@@ -1265,6 +1434,7 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
             if (is_dd) mskin_draw_dropdown_caret(ox + ow - 20.0f, oy + floorf(oh * 0.5f) - 2.0f, fg);
         }
     }
+
     if (!inactive) {
         MskinFooterItem fitems[2] = {
             { g_ui_assets.btn_o, mskin_o_label() },
@@ -1273,6 +1443,9 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
         mskin_draw_footer_hints(fitems, 2, true);
     }
 }
+
+/* ---------- PSish Details Page (PS5 smoked-glass matching PSish Home & Settings) ---------- */
+
 static void draw_ps5_opt_icon(M20Action act, float x, float y, unsigned int col, const GameEntry *g) {
     float sz = 24.0f;
     vita2d_texture *ic = NULL;
@@ -1312,19 +1485,23 @@ static void draw_ps5_opt_icon(M20Action act, float x, float y, unsigned int col,
     }
     gfx_draw_circle(x + sz * 0.5f, y + sz * 0.5f, 6.0f, col);
 }
+
 static void draw_ps5_row_pill(float x0, float y0, float x1, float y1) {
     ui_ps5_round_rect(x0, y0, x1, y1, det_r(8), gfx_rgba(255, 255, 255, 215));
     ui_ps5_round_rect(x0 + 2.0f, y0 + 2.0f, x1 - 2.0f, y1 - 2.0f, det_r(6), gfx_rgba(28, 30, 38, 252));
     ui_ps5_round_rect(x0 + 2.0f, y0 + 2.0f, x1 - 2.0f, y1 - 2.0f, det_r(6), gfx_rgba(255, 255, 255, 20));
 }
+
+/* Draws wrapped PS5 title (up to 2 lines) and returns heart X/Y right beside the title + bottom Y */
 static float draw_ps5_wrapped_title_with_heart(float x, float y, float max_w, const GameEntry *g,
                                                float *out_hx, float *out_hy) {
     const unsigned int sz = 24;
     unsigned int white = gfx_rgba(255, 255, 255, 255);
-    unsigned int shad = gfx_rgba(0, 0, 0, 175);
+    unsigned int shad  = gfx_rgba(0, 0, 0, 175);
     const char *title = (g && g->apptitle[0]) ? g->apptitle : "";
-    float text_max = max_w - 40.0f;
+    float text_max = max_w - 40.0f; /* leave clean room for the Heart right beside the title */
     float hx = x, hy = y + 2.0f, bot_y = y + 30.0f;
+
     if ((float)gfx_text_width(title, sz) <= text_max) {
         gfx_draw_text(x + 1.0f, y + 1.0f, sz, shad, title);
         gfx_draw_text(x, y, sz, white, title);
@@ -1348,9 +1525,11 @@ static float draw_ps5_wrapped_title_with_heart(float x, float y, float max_w, co
         memcpy(line1, title, split);
         line1[split] = '\0';
         while (split > 0 && line1[split - 1] == ' ') line1[--split] = '\0';
+
         const char *rest = title + split;
         while (*rest == ' ') rest++;
         gfx_fit_text(line2, sizeof(line2), rest, sz, text_max);
+
         gfx_draw_text(x + 1.0f, y + 1.0f, sz, shad, line1);
         gfx_draw_text(x, y, sz, white, line1);
         if (line2[0]) {
@@ -1365,6 +1544,7 @@ static float draw_ps5_wrapped_title_with_heart(float x, float y, float max_w, co
             bot_y = y + 30.0f;
         }
     }
+
     if (hx > x + max_w - 28.0f) hx = x + max_w - 28.0f;
     vita2d_texture *heart = (g && g->is_favourite)
         ? (g_ui_assets.opt_heart_on ? g_ui_assets.opt_heart_on : g_ui_assets.fav_large_on)
@@ -1377,18 +1557,23 @@ static float draw_ps5_wrapped_title_with_heart(float x, float y, float max_w, co
     if (out_hy) *out_hy = hy;
     return bot_y;
 }
+
 static float s_ps_heart_x = 0.0f, s_ps_heart_y = 0.0f;
+
 static void ps5_det_update(GameEntry *g) {
     if (!g) return;
     refresh_game_meta_cache(g);
+
     const char *tabs[4];
     int nt = det_build_tabs(g, tabs);
     if (s_ps_tab >= nt) s_ps_tab = 0;
     const char *tabname = tabs[s_ps_tab];
+
     M20Row opt_rows[12];
     int opt_cnt = 0;
     build_m20_rows(g, opt_rows, &opt_cnt);
     const int opt_vis = 6;
+
     int tab_row_cnt = (strcmp(tabname, "ARTWORK") == 0) ? 6
                     : ((strcmp(tabname, "CATEGORY") == 0) ? 2
                     : ((strcmp(tabname, "OPTIONS") == 0) ? opt_cnt : 0));
@@ -1402,6 +1587,8 @@ static void ps5_det_update(GameEntry *g) {
         if (opt_cnt > opt_vis && s_ps_opt_scroll > opt_cnt - opt_vis) s_ps_opt_scroll = opt_cnt - opt_vis;
         if (opt_cnt <= opt_vis) s_ps_opt_scroll = 0;
     }
+
+    /* NSWish and XISH use their own wider layouts: one full-width tab row, taller panel */
     bool xs = (det_skin() == 1);
     bool nsw = (det_skin() == 2);
     bool wide_tabs = nsw || xs;
@@ -1419,7 +1606,10 @@ static void ps5_det_update(GameEntry *g) {
     const float tab_row_y0 = xs ? 190.0f : (nsw ? 154.0f : 180.0f);
     const float tab_row_h = xs ? 46.0f : (nsw ? 42.0f : 46.0f);
     const float art_rh = xs ? 46.0f : (nsw ? 42.0f : 36.0f);
+
     if (input_cancel_pressed()) { gback(0); return; }
+
+    /* Controller shortcuts: Square=Favorite, Triangle=Jump to OPTIONS tab, L1/R1=Switch Tabs */
     if (input_pressed(SCE_CTRL_SQUARE)) {
         audio_play_click();
         config_set_favorite(g->name, !g->is_favourite);
@@ -1430,7 +1620,7 @@ static void ps5_det_update(GameEntry *g) {
     }
     if (input_pressed(SCE_CTRL_TRIANGLE)) {
         audio_play_click();
-        s_ps_tab = nt - 1;
+        s_ps_tab = nt - 1; /* OPTIONS tab */
         s_ps_zone = 2;
         s_ps_tab_row = 0;
         s_ps_opt_scroll = 0;
@@ -1449,9 +1639,12 @@ static void ps5_det_update(GameEntry *g) {
         audio_play_click();
         return;
     }
+
+    /* Full D-pad / Left-Stick navigation across ALL zones:
+       0 = Left Play Game pill, 1 = Centered Tab Pills, 2 = Tab Content Rows, 3 = Favorite Heart */
     if (input_repeated(SCE_CTRL_UP)) {
         if (s_ps_zone == 1) {
-            s_ps_zone = 3;
+            s_ps_zone = 3; /* up to Favorite Heart next to title */
             audio_play_click();
         } else if (s_ps_zone == 2) {
             if (s_ps_tab_row > 0) s_ps_tab_row--;
@@ -1460,7 +1653,7 @@ static void ps5_det_update(GameEntry *g) {
         }
     } else if (input_repeated(SCE_CTRL_DOWN)) {
         if (s_ps_zone == 3) {
-            s_ps_zone = 1;
+            s_ps_zone = 1; /* down from Favorite Heart to Tab Pills */
             audio_play_click();
         } else if (s_ps_zone == 1) {
             if (tab_row_cnt > 0) {
@@ -1476,6 +1669,7 @@ static void ps5_det_update(GameEntry *g) {
             }
         }
     }
+
     if (input_repeated(SCE_CTRL_RIGHT)) {
         if (s_ps_zone == 0) {
             s_ps_zone = 1;
@@ -1499,10 +1693,13 @@ static void ps5_det_update(GameEntry *g) {
             audio_play_click();
         }
     }
+
+    /* Keep OPTIONS scroll clamped right after navigation */
     if (strcmp(tabname, "OPTIONS") == 0) {
         if (s_ps_tab_row < s_ps_opt_scroll) s_ps_opt_scroll = s_ps_tab_row;
         if (s_ps_tab_row >= s_ps_opt_scroll + opt_vis) s_ps_opt_scroll = s_ps_tab_row - opt_vis + 1;
     }
+
     if (input_accept_pressed()) {
         if (s_ps_zone == 0) {
             audio_play_ps_click();
@@ -1522,7 +1719,7 @@ static void ps5_det_update(GameEntry *g) {
                 if (s_ps_tab_row == 0) open_dl_art_dd(1, 0);
                 else if (s_ps_tab_row >= 1 && s_ps_tab_row < 6) open_art_src_dd(1, s_ps_tab_row, g, ps_kinds[s_ps_tab_row]);
             } else if (strcmp(tabname, "CATEGORY") == 0) {
-                if (s_ps_tab_row == 1) add_to_new_category(g);
+                if (s_ps_tab_row == 1) open_cat_col_dd(g);
                 else open_ovr_cat_dd(1, 0, g);
             } else if (strcmp(tabname, "OPTIONS") == 0 && s_ps_tab_row < opt_cnt) {
                 exec_m20_action(g, opt_rows[s_ps_tab_row].act, true);
@@ -1536,6 +1733,8 @@ static void ps5_det_update(GameEntry *g) {
             cache_rebuild_active_list();
         }
     }
+
+    /* Touch support */
     const InputState *in = input_get();
     if (in->touch_just_released && fabsf((float)(in->touch_x - in->touch_start_x)) < 16.0f &&
         fabsf((float)(in->touch_y - in->touch_start_y)) < 16.0f) {
@@ -1578,7 +1777,7 @@ static void ps5_det_update(GameEntry *g) {
         } else if (strcmp(tabname, "CATEGORY") == 0 && tx >= main_x && tx <= main_x + main_w &&
                    ty >= tab_row_y0 && ty <= tab_row_y0 + 2.0f * tab_row_h) {
             s_ps_zone = 2; s_ps_tab_row = (ty >= tab_row_y0 + tab_row_h) ? 1 : 0; audio_play_click();
-            if (s_ps_tab_row == 1) add_to_new_category(g);
+            if (s_ps_tab_row == 1) open_cat_col_dd(g);
             else open_ovr_cat_dd(1, 0, g);
         } else if (strcmp(tabname, "OPTIONS") == 0 && tx >= main_x && tx <= main_x + main_w &&
                    ty >= tab_row_y0 && ty <= tab_row_y0 + (float)opt_vis * tab_row_h) {
@@ -1591,6 +1790,8 @@ static void ps5_det_update(GameEntry *g) {
         }
     }
 }
+
+/* NSWish info row icons: 0=System, 1=App ID, 2=Compatibility, 3=Version, 4=Path */
 static vita2d_texture *nsw_info_icon(int id, const GameEntry *g) {
     switch (id) {
         case 0: return g_ui_assets.nsw_grid_controller;
@@ -1604,17 +1805,27 @@ static vita2d_texture *nsw_info_icon(int id, const GameEntry *g) {
         default: return g_ui_assets.fb_folder_closed ? g_ui_assets.fb_folder_closed : g_ui_assets.opt_folder;
     }
 }
+
+/* Flat light selection for NSWish rows: light fill plus a cyan outline highlight */
 static void nsw_row_sel(float x0, float y0, float x1, float y1, unsigned int hl) {
     ui_ps5_round_rect(x0, y0, x1, y1, 4, gfx_rgba(255, 255, 255, 26));
     ui_mf_outline(x0, y0, x1 - x0, y1 - y0, 4, hl, 2, 0);
 }
+
+/* NSWish details page: Switch style layout.
+   Header: game icon + title + heart, status on the right.
+   Left: wide cover and a white Play pill. Right: one full-width tab row over a
+   panel. The INFO tab keeps the top rows for metadata and gives the lower half
+   of the panel to the game description. */
 static void nsw_det_draw(GameEntry *g, bool inactive) {
     if (!g) return;
     refresh_game_meta_cache(g);
+
     const char *tabs[4];
     int nt = det_build_tabs(g, tabs);
     if (s_ps_tab >= nt) s_ps_tab = 0;
     const char *tabname = tabs[s_ps_tab];
+
     const float cov_x = 34.0f, cov_y = 94.0f, cov_w = 249.0f, cov_h = 318.0f;
     const float btn_x = 34.0f, btn_w = 249.0f, btn_h = 48.0f, play_y = 424.0f;
     const float main_x = 303.0f, main_w = 621.0f;
@@ -1622,20 +1833,27 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
     const float tab_y = 94.0f, tab_h = 35.0f, tab_gap = 10.0f;
     const float panel_y0 = 142.0f, panel_y1 = 472.0f;
     const float row_y0 = 148.0f, row_h = 42.0f, art_rh = 42.0f;
+
     int zone = inactive ? -1 : s_ps_zone;
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     unsigned int muted = gfx_rgba(200, 204, 208, 240);
-    unsigned int dim = gfx_rgba(152, 156, 160, 225);
-    unsigned int hl = gfx_rgba(38, 184, 226, 255);
+    unsigned int dim   = gfx_rgba(152, 156, 160, 225);
+    unsigned int hl    = gfx_rgba(38, 184, 226, 255);
     unsigned int panel_bg = gfx_rgba(30, 33, 37, 225);
+
     ui_draw_background(g, 0.0f);
     gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, gfx_rgba(14, 16, 20, 150));
+    /* NSWish margin lines */
     gfx_fill_rect(34.0f, 78.0f, 890.0f, 1.0f, gfx_rgba(150, 154, 160, 170));
     gfx_fill_rect(34.0f, 488.0f, 890.0f, 1.0f, gfx_rgba(150, 154, 160, 170));
+
+    /* 2. Header: title and heart, as in the reference layout */
     draw_ps5_wrapped_title_with_heart(36.0f, 29.0f, 470.0f, g, &s_ps_heart_x, &s_ps_heart_y);
     if (zone == 3) {
         ui_mf_outline(s_ps_heart_x - 6.0f, s_ps_heart_y - 6.0f, 36.0f, 36.0f, 18, hl, 2, 2);
     }
+
+    /* 3. Header status: everything centred on y=50, same slots as the mockup */
     {
         const float cy = 44.0f;
         if (sys_get_model() != 2) {
@@ -1670,6 +1888,8 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
                            floorf(cy - vita2d_texture_get_height(g_ui_assets.wifi) * 0.5f));
         }
     }
+
+    /* 4. Wide cover art */
     ui_ps5_round_rect(cov_x + 2.0f, cov_y + 3.0f, cov_x + cov_w + 2.0f, cov_y + cov_h + 5.0f, 12, gfx_rgba(0, 0, 0, 110));
     {
         const char *ps_cov_p = ui_game_cover_path(g, 1);
@@ -1682,6 +1902,8 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
         }
     }
     ui_mf_outline(cov_x, cov_y, cov_w, cov_h, 12, gfx_rgba(255, 255, 255, 60), 1, 0);
+
+    /* 5. White Play pill with an A badge */
     {
         bool play_sel = (zone == 0);
         if (play_sel) {
@@ -1689,6 +1911,7 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
             ui_ps5_round_rect(btn_x - 0.0f, play_y + 1.0f, btn_x + btn_w, play_y + btn_h + 1.0f, 24, gfx_rgba(27, 29, 33, 255));
         }
         ui_ps5_round_rect(btn_x + 1.0f, play_y + 2.0f, btn_x + btn_w - 1.0f, play_y + btn_h, 23, play_sel ? white : gfx_rgba(48, 51, 56, 255));
+
         const char *pl = lang_get(LK_Play_Game);
         int lw = gfx_text_width(pl, 18);
         float gx = btn_x + floorf((btn_w - (20.0f + 10.0f + (float)lw)) * 0.5f);
@@ -1697,6 +1920,8 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
             gfx_draw_image_scaled(g_ui_assets.btn_x, gx, cy - 10.0f, 20.0f, 20.0f, play_sel ? gfx_rgba(20, 22, 26, 255) : white);
         gfx_draw_text(gx + 30.0f, cy - 12.0f, 18, play_sel ? gfx_rgba(20, 22, 26, 255) : white, pl);
     }
+
+    /* Small status badges in the footer margin */
     {
         float sx = btn_x + 4.0f, sy = 502.0f;
         if (g->is_cartridge && g_ui_assets.cart_on) {
@@ -1709,9 +1934,12 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
             gfx_draw_image_scaled(g_ui_assets.hidden_large, sx, sy, 22.0f, 22.0f, white);
         }
     }
+
+    /* 6. Tab row: four pills between the L and R shoulder hints */
     {
         float tpw = ((tab_w - (float)(nt - 1) * tab_gap) / (float)nt);
         float bx = tab_x0;
+
         for (int i = 0; i < nt; i++) {
             bool on = (i == s_ps_tab);
             bool foc = (on && zone == 1);
@@ -1728,11 +1956,15 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
             bx += tpw + tab_gap;
         }
     }
+
+    /* 7. Panel */
     ui_ps5_round_rect(main_x, panel_y0, main_x + main_w, panel_y1, 12, panel_bg);
     ui_mf_outline(main_x, panel_y0, main_w, panel_y1 - panel_y0, 12, gfx_rgba(160, 164, 168, 110), 1, 0);
+
     if (strcmp(tabname, "INFO") == 0) {
         const char *sys_lbl = cat_get_label(apptype_to_showcat(g->app_type));
         if (!sys_lbl || !sys_lbl[0]) sys_lbl = "PS Vita";
+
         const char *k[5] = { "System", "App ID", "Compat", "Version", "Path" };
         const char *v[5] = { sys_lbl, g->name, ui_compat_label(g->compat_status),
                              s_cached_ver[0] ? s_cached_ver : "--",
@@ -1755,6 +1987,7 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
             gfx_draw_text_clipped(vx, ty, main_x + main_w - 24.0f - vx, 16, white, v[i]);
             if (i == 2 && st > 0) gfx_draw_circle(vx + gfx_text_width(v[i], 16) + 11.0f, ty + 10.0f, 4.0f, dot);
         }
+
         char desc[768] = "";
         GameDescState dst = gamedesc_get(g, desc, sizeof(desc));
         const float dx = main_x + 26.0f, dw = main_w - 52.0f, dy0 = 328.0f;
@@ -1806,7 +2039,7 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
             float ay = ry + row_h;
             bool sel2 = (zone == 2 && s_ps_tab_row == 1);
             if (sel2) nsw_row_sel(main_x + 14.0f, ay, main_x + main_w - 14.0f, ay + row_h - 4.0f, hl);
-            gfx_draw_text(main_x + 30.0f, ay + 10.0f, 17, sel2 ? white : muted, "Add to New Category");
+            gfx_draw_text(main_x + 30.0f, ay + 10.0f, 17, sel2 ? white : muted, lang_get(LK_Add_to_collection));
         }
     } else if (strcmp(tabname, "OPTIONS") == 0) {
         M20Row opt_rows[12];
@@ -1815,6 +2048,7 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
         const int opt_vis = 6;
         int end_opt = s_ps_opt_scroll + opt_vis;
         if (end_opt > opt_cnt) end_opt = opt_cnt;
+
         for (int i = s_ps_opt_scroll; i < end_opt; i++) {
             int vr = i - s_ps_opt_scroll;
             float ry = row_y0 + 6.0f + (float)vr * row_h;
@@ -1828,6 +2062,7 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
                               ? (sel ? gfx_rgba(255, 118, 130, 255) : gfx_rgba(245, 96, 112, 235))
                               : (sel ? white : muted);
             draw_ps5_opt_icon(opt_rows[i].act, main_x + 26.0f, ry + 10.0f, rcol, g);
+
             if (opt_rows[i].act == M20_COMPAT) {
                 const char *cv = ui_compat_label(g->compat_status);
                 gfx_draw_text(main_x + 62.0f, ry + 11.0f, 17, rcol, "Compatibility");
@@ -1857,6 +2092,8 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
             ui_ps5_round_rect(main_x + main_w - 10.0f, thumb_y, main_x + main_w - 6.0f, thumb_y + thumb_h, 2, gfx_rgba(255, 255, 255, 130));
         }
     }
+
+    /* 8. Footer hints */
     if (!inactive) {
         const char *xlbl = (zone == 0) ? lang_get(LK_Launch)
                          : ((zone == 3) ? lang_get(LK_Favorites) : lang_get(LK_Select));
@@ -1871,13 +2108,21 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
         }
     }
 }
+
+
+/* XISH details page: Xbox style layout (see the user mockup).
+   Left: tall cover + Play button. Right: title + heart, one tab row between LB / RB
+   badges, and a dark panel. Same logic as the NSWish page (one highlight at a time,
+   INFO / ARTWORK / CATEGORY / OPTIONS tabs, same touch zones in ps5_det_update). */
 static void xish_det_draw(GameEntry *g, bool inactive) {
     if (!g) return;
     refresh_game_meta_cache(g);
+
     const char *tabs[4];
     int nt = det_build_tabs(g, tabs);
     if (s_ps_tab >= nt) s_ps_tab = 0;
     const char *tabname = tabs[s_ps_tab];
+
     const float cov_x = 40.0f, cov_y = 80.0f, cov_w = 238.0f, cov_h = 336.0f;
     const float btn_x = 40.0f, btn_w = 238.0f, btn_h = 48.0f, play_y = 432.0f;
     const float main_x = 304.0f, main_w = 615.0f;
@@ -1885,17 +2130,22 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
     const float tab_y = 132.0f, tab_h = 31.0f, tab_gap = 10.0f;
     const float panel_y0 = 178.0f, panel_y1 = 479.0f;
     const float row_y0 = 190.0f, row_h = 46.0f, art_rh = 46.0f;
+
     int zone = inactive ? -1 : s_ps_zone;
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     unsigned int muted = gfx_rgba(196, 202, 198, 240);
-    unsigned int dim = gfx_rgba(150, 158, 154, 230);
-    unsigned int hl = ui_xbox_hl(255);
+    unsigned int dim   = gfx_rgba(150, 158, 154, 230);
+    unsigned int hl    = ui_xbox_hl(255);
     unsigned int panel_bg = gfx_rgba(20, 24, 22, 226);
-    unsigned int line = gfx_rgba(255, 255, 255, 30);
+    unsigned int line  = gfx_rgba(255, 255, 255, 30);
+
+    /* Dark backdrop over the game background, fading darker at top and bottom */
     ui_draw_background(g, 0.0f);
     gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, gfx_rgba(5, 9, 7, 168));
     gfx_draw_gradient_v(0.0f, 0.0f, SCREEN_W, 90.0f, gfx_rgba(2, 5, 3, 170), gfx_rgba(2, 5, 3, 0));
     gfx_draw_gradient_v(0.0f, SCREEN_H - 90.0f, SCREEN_W, 90.0f, gfx_rgba(2, 5, 3, 0), gfx_rgba(2, 5, 3, 190));
+
+    /* Header: avatar left, status right (same slots as the XISH main screen) */
     {
         const float cy = 40.0f;
         vita2d_texture *av = g_ui_assets.xish_avatar ? g_ui_assets.xish_avatar : g_ui_assets.user_circle;
@@ -1934,6 +2184,8 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
                            floorf(cy - vita2d_texture_get_height(g_ui_assets.wifi) * 0.5f));
         }
     }
+
+    /* Left: tall cover */
     ui_ps5_round_rect(cov_x + 2.0f, cov_y + 3.0f, cov_x + cov_w + 2.0f, cov_y + cov_h + 5.0f, 10, gfx_rgba(0, 0, 0, 110));
     {
         const char *cp = ui_game_cover_path(g, 1);
@@ -1943,6 +2195,8 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
         else ui_ps5_round_rect(cov_x, cov_y, cov_x + cov_w, cov_y + cov_h, 10, gfx_rgba(34, 38, 52, 235));
     }
     ui_mf_outline(cov_x, cov_y, cov_w, cov_h, 10, gfx_rgba(255, 255, 255, 50), 1, 0);
+
+    /* Play button: dark, green ring when focused */
     {
         bool sel = (zone == 0);
         ui_ps5_round_rect(btn_x, play_y, btn_x + btn_w, play_y + btn_h, 8, gfx_rgba(30, 34, 38, 240));
@@ -1955,6 +2209,8 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
             gfx_draw_image_scaled(g_ui_assets.btn_x, gx, cy - 11.0f, 22.0f, 22.0f, sel ? hl : muted);
         gfx_draw_text(gx + 32.0f, cy - 12.0f, 18, white, pl);
     }
+
+    /* Status badges (cartridge / hidden) under the cover area, left of the footer hints */
     {
         float sx = btn_x + 4.0f, sy = 500.0f;
         if (g->is_cartridge && g_ui_assets.cart_on) {
@@ -1966,6 +2222,8 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
         else if (g->is_hidden && g_ui_assets.hidden_large)
             gfx_draw_image_scaled(g_ui_assets.hidden_large, sx, sy, 22.0f, 22.0f, white);
     }
+
+    /* Title + heart (one line, so the tabs below never collide) */
     {
         char tt[160];
         const char *title = g->apptitle[0] ? g->apptitle : g->name;
@@ -1985,6 +2243,8 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
         s_ps_heart_y = hy;
         if (zone == 3) ui_mf_outline(hx - 6.0f, hy - 6.0f, 36.0f, 36.0f, 18, hl, 2, 2);
     }
+
+    /* Tab row: rounded squares like the Play button */
     {
         float tpw = (tab_w - (float)(nt - 1) * tab_gap) / (float)nt;
         float bx = tab_x0;
@@ -1999,8 +2259,11 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
             bx += tpw + tab_gap;
         }
     }
+
+    /* Panel */
     ui_ps5_round_rect(main_x, panel_y0, main_x + main_w, panel_y1, 10, panel_bg);
     ui_mf_outline(main_x, panel_y0, main_w, panel_y1 - panel_y0, 10, gfx_rgba(255, 255, 255, 46), 1, 0);
+
     if (strcmp(tabname, "INFO") == 0) {
         const char *sys_lbl = cat_get_label(apptype_to_showcat(g->app_type));
         if (!sys_lbl || !sys_lbl[0]) sys_lbl = "PS Vita";
@@ -2031,6 +2294,7 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
             gfx_draw_text_clipped(vx, ty, main_x + main_w - 24.0f - vx, 17, white, v[i]);
             gfx_fill_rect(main_x + 18.0f, ry + rh - 1.0f, main_w - 36.0f, 1.0f, line);
         }
+        /* Description row: label on the left, up to 3 lines on the right */
         char desc[768] = "";
         GameDescState dst = gamedesc_get(g, desc, sizeof(desc));
         float dy = top + rh * 5.0f + 12.0f;
@@ -2076,7 +2340,7 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
             float ay = ry + row_h;
             bool sel2 = (zone == 2 && s_ps_tab_row == 1);
             if (sel2) nsw_row_sel(main_x + 12.0f, ay + 1.0f, main_x + main_w - 12.0f, ay + row_h - 2.0f, hl);
-            gfx_draw_text(main_x + 28.0f, ay + 13.0f, 17, sel2 ? white : muted, "Add to New Category");
+            gfx_draw_text(main_x + 28.0f, ay + 13.0f, 17, sel2 ? white : muted, lang_get(LK_Add_to_collection));
         }
     } else if (strcmp(tabname, "OPTIONS") == 0) {
         M20Row opt_rows[12];
@@ -2124,6 +2388,8 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
             ui_ps5_round_rect(main_x + main_w - 10.0f, thumb_y, main_x + main_w - 6.0f, thumb_y + thumb_h, 2, gfx_rgba(255, 255, 255, 130));
         }
     }
+
+    /* Footer hints: Select, Back (right aligned) */
     if (!inactive) {
         const char *xlbl = (zone == 0) ? lang_get(LK_Launch)
                          : ((zone == 3) ? lang_get(LK_Favorites) : lang_get(LK_Select));
@@ -2138,15 +2404,19 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
         }
     }
 }
+
 static void ps5_det_draw(GameEntry *g, bool inactive) {
     if (det_skin() == 1) { xish_det_draw(g, inactive); return; }
     if (det_skin() == 2) { nsw_det_draw(g, inactive); return; }
     if (!g) return;
     refresh_game_meta_cache(g);
+
     const char *tabs[4];
     int nt = det_build_tabs(g, tabs);
     if (s_ps_tab >= nt) s_ps_tab = 0;
     const char *tabname = tabs[s_ps_tab];
+
+    /* Roomier outer margins (56px sides), smaller cover, and the panel pulled up under the title block */
     const float cov_x = 56.0f, cov_y = 48.0f, cov_w = 236.0f, cov_h = 366.0f;
     const float btn_x = 56.0f, btn_w = 236.0f, btn_h = 48.0f;
     const float play_y = 432.0f;
@@ -2154,15 +2424,18 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
     const float panel_y0 = 114.0f, panel_y1 = 480.0f;
     const float tab_pill_y = 126.0f, tab_pill_h = 32.0f, tab_pill_w = 134.0f, tab_pill_gap = 12.0f;
     const float tab_div_y = 168.0f, tab_row_y0 = 180.0f, tab_row_h = 46.0f;
+
     int zone = inactive ? -1 : s_ps_zone;
     bool sw = (det_skin() == 2);
-    unsigned int white = gfx_rgba(255, 255, 255, 255);
-    unsigned int muted = sw ? gfx_rgba(198, 202, 206, 240) : gfx_rgba(182, 188, 200, 235);
+    unsigned int white   = gfx_rgba(255, 255, 255, 255);
+    unsigned int muted   = sw ? gfx_rgba(198, 202, 206, 240) : gfx_rgba(182, 188, 200, 235);
     unsigned int dim_txt = sw ? gfx_rgba(152, 156, 160, 225) : gfx_rgba(148, 154, 168, 215);
-    unsigned int hl_col = sw ? gfx_rgba(38, 184, 226, 255) : ui_ps5_hl(255);
+    unsigned int hl_col  = sw ? gfx_rgba(38, 184, 226, 255) : ui_ps5_hl(255);
     unsigned int pill_bg = sw ? gfx_rgba(74, 78, 82, 240) : gfx_rgba(182, 188, 198, 132);
-    unsigned int panel_bg = sw ? gfx_rgba(44, 46, 48, 246) : gfx_rgba(14, 15, 22, 218);
+    unsigned int panel_bg   = sw ? gfx_rgba(44, 46, 48, 246) : gfx_rgba(14, 15, 22, 218);
     unsigned int panel_edge = sw ? gfx_rgba(150, 154, 158, 150) : gfx_rgba(255, 255, 255, 50);
+
+    /* 1. Smoked-Glass Backdrop over Live Game Background (NSWish uses flat grey) */
     ui_draw_background(g, 0.0f);
     if (sw) {
         gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, gfx_rgba(26, 28, 30, 208));
@@ -2170,6 +2443,8 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
         gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, gfx_rgba(8, 10, 16, 146));
         ui_draw_corner_vignette();
     }
+
+    /* 2. Left Column: Large Sleek Cover + Single Play Game Capsule Pill */
     ui_ps5_round_rect(cov_x + 2.0f, cov_y + 4.0f, cov_x + cov_w + 4.0f, cov_y + cov_h + 6.0f, det_r(12), gfx_rgba(0, 0, 0, 115));
     const char *ps_cov_p = ui_game_cover_path(g, 1);
     const vita2d_texture *cov = ps_cov_p[0] ? async_tex_request(ps_cov_p) : NULL;
@@ -2180,6 +2455,8 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
         ui_ps5_round_rect(cov_x, cov_y, cov_x + cov_w, cov_y + cov_h, det_r(10), gfx_rgba(24, 26, 36, 230));
     }
     ui_mf_outline(cov_x, cov_y, cov_w, cov_h, det_r(10), gfx_rgba(255, 255, 255, 65), 1, 0);
+
+    /* Play Game capsule pill: same look as the PSish main view */
     bool play_sel = (zone == 0);
     if (play_sel) ui_mf_outline(btn_x, play_y, btn_w, btn_h, (int)(btn_h * 0.5f), hl_col, 2, 3);
     ui_ps5_round_rect(btn_x, play_y, btn_x + btn_w, play_y + btn_h, (int)(btn_h * 0.5f),
@@ -2201,6 +2478,8 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
         gfx_draw_text(cx_ + 1.0f, ty_ + 1.0f, pf_, gfx_rgba(0, 0, 0, 95), ptxt_);
         gfx_draw_text(cx_, ty_, pf_, gfx_rgba(255, 255, 255, 255), ptxt_);
     }
+
+    /* Compact Cartridge / Hidden badges tucked cleanly in bottom-left footer margin if applicable */
     {
         float sx = cov_x + 8.0f, sy = cov_y + 8.0f;
         if (g->is_cartridge && g_ui_assets.cart_on) {
@@ -2213,11 +2492,16 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
             gfx_draw_image_scaled(g_ui_assets.hidden_large, sx, sy, 22.0f, 22.0f, white);
         }
     }
+
+    /* 3. Right/Main Area: Title + Focusable Favorite Heart + Compact Metadata Row */
+    /* One-line titles start at the top margin; a wrapped title starts higher so the badge row still clears the panel */
     float title_y = ((float)gfx_text_width(g->apptitle, 24) > main_w - 40.0f) ? 28.0f : 48.0f;
     float after_title_y = draw_ps5_wrapped_title_with_heart(main_x, title_y, main_w, g, &s_ps_heart_x, &s_ps_heart_y);
     if (zone == 3) {
         ui_mf_outline(s_ps_heart_x - 6.0f, s_ps_heart_y - 6.0f, 36.0f, 36.0f, 18, hl_col, 2, 2);
     }
+
+    /* PS5 white rounded system badge + single clean metadata line */
     {
         const char *sys_lbl = cat_get_label(apptype_to_showcat(g->app_type));
         if (!sys_lbl || !sys_lbl[0]) sys_lbl = "PS Vita";
@@ -2229,12 +2513,14 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
             sys_up[si] = ch;
         }
         sys_up[si] = '\0';
+
         float by = after_title_y + 4.0f;
         float bh = 22.0f;
         int sw = gfx_text_width(sys_up, 13);
         float bw = (float)sw + 16.0f;
         ui_ps5_round_rect(main_x, by, main_x + bw, by + bh, det_r(4), gfx_rgba(242, 246, 252, 238));
         gfx_draw_text(main_x + 8.0f, by + 3.0f, 13, gfx_rgba(32, 36, 46, 255), sys_up);
+
         char mline[256] = "";
         if (s_cached_ver[0]) snprintf(mline, sizeof(mline), "v%s", s_cached_ver);
         if (s_cached_size[0] && g->app_type != 42) {
@@ -2253,9 +2539,12 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
             gfx_draw_text_clipped(main_x + bw + 14.0f, by + 1.0f, main_w - bw - 14.0f, 16, muted, mline);
         }
     }
+
+    /* 4. Bigger PS5 Smoked-Glass Tabbed Panel (INFO / ARTWORK / CATEGORY / OPTIONS) */
     ui_ps5_round_rect(main_x, panel_y0, main_x + main_w, panel_y1, det_r(14), panel_bg);
     ui_mf_outline(main_x, panel_y0, main_w, panel_y1 - panel_y0, det_r(14), panel_edge, 1, 0);
     gfx_fill_rect(main_x + 18.0f, tab_div_y, main_w - 36.0f, 1.0f, gfx_rgba(255, 255, 255, 30));
+
     {
         float total_tw = (float)nt * tab_pill_w + (float)(nt - 1) * tab_pill_gap;
         float bx = main_x + floorf((main_w - total_tw) * 0.5f);
@@ -2282,7 +2571,10 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
             bx += tab_pill_w + tab_pill_gap;
         }
     }
+
+    /* Tab Content */
     if (strcmp(tabname, "INFO") == 0) {
+        /* 1. Full cached / auto-fetched game description at top of INFO tab (up to 10 lines) */
         char desc[768] = "";
         GameDescState dst = gamedesc_get(g, desc, sizeof(desc));
         float meta_y0 = tab_row_y0;
@@ -2306,6 +2598,8 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
             gfx_fill_rect(main_x + 22.0f, tab_row_y0 + 28.0f, main_w - 44.0f, 1.0f, gfx_rgba(255, 255, 255, 22));
             meta_y0 = tab_row_y0 + 38.0f;
         }
+
+        /* 2. Clean compact 2-column metadata grid below description */
         struct { const char *k; char v[256]; } irows[6];
         int nr = 0;
         if ((g->app_type <= 3 || g->app_type == 39 || g->app_type == 40 || g->app_type == 42) && g->name[0]) {
@@ -2344,9 +2638,11 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
             snprintf(irows[nr].v, sizeof(irows[nr].v), "%s", g->game_path);
             nr++;
         }
+
         int grid_cnt = nr;
         bool has_loc_full = (nr > 0 && strcmp(irows[nr - 1].k, "Location") == 0);
         if (has_loc_full) grid_cnt = nr - 1;
+
         float col_w = (main_w - 56.0f) * 0.5f;
         int pairs = (grid_cnt + 1) / 2;
         for (int i = 0; i < grid_cnt; i++) {
@@ -2410,7 +2706,7 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
             float ay = ry + tab_row_h;
             bool sel2 = (zone == 2 && s_ps_tab_row == 1);
             if (sel2) draw_ps5_row_pill(main_x + 16.0f, ay, main_x + main_w - 16.0f, ay + tab_row_h - 4.0f);
-            gfx_draw_text(main_x + 30.0f, ay + 10.0f, 18, sel2 ? white : muted, "Add to New Category");
+            gfx_draw_text(main_x + 30.0f, ay + 10.0f, 18, sel2 ? white : muted, lang_get(LK_Add_to_collection));
         }
     } else if (strcmp(tabname, "OPTIONS") == 0) {
         M20Row opt_rows[12];
@@ -2419,6 +2715,7 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
         const int opt_vis = 6;
         int end_opt = s_ps_opt_scroll + opt_vis;
         if (end_opt > opt_cnt) end_opt = opt_cnt;
+
         for (int i = s_ps_opt_scroll; i < end_opt; i++) {
             int vr = i - s_ps_opt_scroll;
             float ry = tab_row_y0 + (float)vr * tab_row_h;
@@ -2432,6 +2729,7 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
                               ? (sel ? gfx_rgba(255, 118, 130, 255) : gfx_rgba(245, 96, 112, 235))
                               : (sel ? white : muted);
             draw_ps5_opt_icon(opt_rows[i].act, main_x + 28.0f, ry + 9.0f, rcol, g);
+
             if (opt_rows[i].act == M20_COMPAT) {
                 const char *cv = ui_compat_label(g->compat_status);
                 gfx_draw_text(main_x + 64.0f, ry + 10.0f, 18, rcol, "Compatibility");
@@ -2451,6 +2749,8 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
                 gfx_draw_text_clipped(main_x + 64.0f, ry + 10.0f, main_w - 94.0f, 18, rcol, opt_rows[i].label);
             }
         }
+
+        /* Subtle vertical scrollbar when options exceed 6 rows */
         if (opt_cnt > opt_vis) {
             float track_y = tab_row_y0 + 4.0f;
             float track_h = (float)opt_vis * tab_row_h - 12.0f;
@@ -2461,6 +2761,8 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
             ui_ps5_round_rect(main_x + main_w - 10.0f, thumb_y, main_x + main_w - 6.0f, thumb_y + thumb_h, 2, gfx_rgba(255, 255, 255, 130));
         }
     }
+
+    /* 5. Clean Minimal PSish Footer Hints */
     if (!inactive) {
         const char *xlbl = (zone == 0) ? lang_get(LK_Launch)
                          : ((zone == 3) ? lang_get(LK_Favorites) : lang_get(LK_Select));
@@ -2471,18 +2773,24 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
         mskin_draw_footer_hints(fitems, 2, false);
     }
 }
+
+/* Bigger floating PS5 smoked-glass Options popup with crisp 64x64 vector icons (shown only when m==20) */
 static void ps5_draw_options_popup(const GameEntry *g, const M20Row *rows, int cnt) {
     const float card_x = 474.0f, card_y = 32.0f, card_w = 446.0f, card_h = 456.0f;
     const float opt_y0 = 100.0f, opt_rh = 46.0f;
-    const int opt_vis = 8;
+    const int   opt_vis = 8;
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     unsigned int muted = gfx_rgba(196, 202, 214, 240);
+
     gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, gfx_rgba(0, 0, 0, 118));
+
     ui_ps5_round_rect(card_x + 5.0f, card_y + 7.0f, card_x + card_w + 7.0f, card_y + card_h + 9.0f, 18, gfx_rgba(0, 0, 0, 155));
     ui_ps5_round_rect(card_x, card_y, card_x + card_w, card_y + card_h, 16, gfx_rgba(16, 17, 24, 248));
     ui_mf_outline(card_x, card_y, card_w, card_h, 16, gfx_rgba(255, 255, 255, 68), 1, 0);
+
     gfx_draw_text_center(card_x + card_w * 0.5f, card_y + 18.0f, 23, white, lang_get(LK_Options));
     gfx_fill_rect(card_x + 22.0f, card_y + 56.0f, card_w - 44.0f, 1.0f, gfx_rgba(255, 255, 255, 38));
+
     int end_opt = s_gscroll + opt_vis;
     if (end_opt > cnt) end_opt = cnt;
     for (int i = s_gscroll; i < end_opt; i++) {
@@ -2492,8 +2800,10 @@ static void ps5_draw_options_popup(const GameEntry *g, const M20Row *rows, int c
         if (sel) {
             draw_ps5_row_pill(card_x + 14.0f, ry, card_x + card_w - 14.0f, ry + opt_rh - 4.0f);
         }
+
         unsigned int rcol = sel ? white : muted;
         draw_ps5_opt_icon(rows[i].act, card_x + 28.0f, ry + 9.0f, rcol, g);
+
         char rlabel[160];
         bool is_dd = (rows[i].act == M20_COMPAT);
         if (rows[i].act == M20_COMPAT) {
@@ -2512,27 +2822,35 @@ static void ps5_draw_options_popup(const GameEntry *g, const M20Row *rows, int c
             mskin_draw_dropdown_caret(card_x + card_w - 34.0f, ry + 19.0f, rcol);
         }
     }
+
     MskinFooterItem fitems[2] = {
         { g_ui_assets.btn_x, lang_get(LK_Select) },
         { g_ui_assets.btn_o, mskin_o_label() }
     };
     mskin_draw_footer_hints(fitems, 2, false);
 }
+
+/* ---------- Update ---------- */
+
 void menus_game_update(void) {
     if (mskin_dd_update()) return;
     if (art_picker_update(focused_game_mut())) return;
+
     int m = g_app.show_menu;
     GameEntry *g = focused_game_mut();
     if (!g && m != 24 && m != 25 && m != 26) { gback(0); return; }
+
     const InputState *in = input_get();
     int touched_row = -1;
     if (in->touch_just_released && fabsf((float)(in->touch_x - in->touch_start_x)) < 16.0f &&
         fabsf((float)(in->touch_y - in->touch_start_y)) < 16.0f) {
         touched_row = mskin_check_row_hit(in->touch_x, in->touch_y);
     }
+
     if (m == 1) {
         if (g_app.cfg.ps5ViewStyle == VIEW_DECKISH) { dk_det_update(g); return; }
         if (det_ps5_style()) { ps5_det_update(g); return; }
+
         if (input_cancel_pressed()) {
             gback(0);
             return;
@@ -2551,12 +2869,15 @@ void menus_game_update(void) {
             cache_rebuild_active_list();
             return;
         }
+
         bool has_ovr = can_override_category(g);
         bool has_art = (g->app_type != 39 && g->app_type != 41 && g->app_type != 42);
-        bool has_un = can_uninstall_game(g);
+        bool has_un  = can_uninstall_game(g);
+        /* Row 0 = Play Game; if has_art: 1..6; if has_ovr: Override; if has_un: Uninstall */
         int row_cnt = 1 + (has_art ? 6 : 0) + (has_ovr ? 1 : 0) + (has_un ? 1 : 0);
         int ovr_row = 1 + (has_art ? 6 : 0);
-        int un_row = ovr_row + (has_ovr ? 1 : 0);
+        int un_row  = ovr_row + (has_ovr ? 1 : 0);
+
         if (s_gsel >= row_cnt) s_gsel = row_cnt - 1;
         if (s_gsel < 0) s_gsel = 0;
         if (input_repeated(SCE_CTRL_UP)) {
@@ -2566,6 +2887,8 @@ void menus_game_update(void) {
             s_gsel = (s_gsel + 1) % row_cnt;
             audio_play_click();
         }
+
+        /* Touch hit on rows or favorite heart beside title */
         bool accept_touch = false;
         if (in->touch_just_released && fabsf((float)(in->touch_x - in->touch_start_x)) < 16.0f &&
             fabsf((float)(in->touch_y - in->touch_start_y)) < 16.0f) {
@@ -2588,6 +2911,7 @@ void menus_game_update(void) {
                 }
             }
         }
+
         if (input_accept_pressed() || accept_touch) {
             audio_play_click();
             if (s_gsel == 0) {
@@ -2628,6 +2952,7 @@ void menus_game_update(void) {
             gback((s_dk_behind || s_ps_behind) ? 1 : s_m20_parent);
             return;
         }
+
         if (input_accept_pressed() || touched_row >= 0) {
             audio_play_click();
             exec_m20_action(g, rows[s_gsel].act, false);
@@ -2654,7 +2979,7 @@ void menus_game_update(void) {
         gnav(3, 3);
         if (touched_row >= 0 && touched_row < 3) s_gsel = touched_row;
         if (input_cancel_pressed()) { gback(opt_ret); return; }
-        int total_opts = 1 + g_app.collection_count;
+        int total_opts = 1 + g_app.collection_count; /* 0=New, 1..count=existing */
         if (input_accept_pressed() || touched_row >= 0) {
             audio_play_click();
             if (s_gsel == 0) { gback(opt_ret); return; }
@@ -2765,7 +3090,7 @@ void menus_game_update(void) {
                     return;
                 case 2: ui_select_category(47); gback(0); return;
                 case 3: ui_select_category(48); gback(0); return;
-                case 4: ui_select_category(2); gback(0); return;
+                case 4: ui_select_category(2);  gback(0); return;
                 case 5:
                     if (g) { g_app.show_menu = 22; menus_game_reset(22); }
                     else gback(0);
@@ -2845,16 +3170,23 @@ void menus_game_update(void) {
         }
     }
 }
+
+/* ---------- Draw ---------- */
+
 void menus_game_draw(void) {
     int m = g_app.show_menu;
     GameEntry *g = focused_game_mut();
     char val[256];
+
+    /* DECKish Details behind Menus 20..23 & 27 when entered from Menu 1 */
     if (s_dk_behind && ((m >= 20 && m <= 23) || m == 27) && g_app.cfg.ps5ViewStyle == VIEW_DECKISH && g) {
         dk_det_draw(g, true);
     }
+    /* PSish-style Details behind Options popup (m==20) & its submenus (21..23, 27) */
     if (s_ps_behind && ((m >= 20 && m <= 23) || m == 27) && det_ps5_style() && g) {
         ps5_det_draw(g, true);
     }
+
     if (m == 1 && g) {
         if (g_app.cfg.ps5ViewStyle == VIEW_DECKISH) {
             dk_det_draw(g, false);
@@ -2866,6 +3198,7 @@ void menus_game_draw(void) {
             int st = g_app.cfg.ps5ViewStyle;
             bool wide = lang_is_wide_info_screen(g_app.cfg.setLanguage);
             float px1 = wide ? 494.0f : 470.0f;
+
             if (st == VIEW_NSWISH) {
                 gfx_fill_rect(0.0f, 0.0f, 960.0f, 544.0f, gfx_rgba(45, 45, 45, 220));
                 gfx_fill_rect(23.0f, 33.0f, (px1 - 24.0f) + 2.0f, 434.0f, gfx_rgba(84, 84, 84, 255));
@@ -2877,6 +3210,8 @@ void menus_game_draw(void) {
                 ui_ps5_round_rect(23.0f, 33.0f, px1 + 1.0f, 467.0f, 12, ui_theme_color(160));
                 ui_ps5_round_rect(24.0f, 34.0f, px1, 466.0f, 11, ui_panel_color(230));
             }
+
+            /* Centered cover */
             const char *std_cov_p = ui_game_cover_path(g, 0);
             const vita2d_texture *cov = std_cov_p[0] ? async_tex_request(std_cov_p) : NULL;
             if (!cov) cov = g_ui_assets.noimg;
@@ -2889,12 +3224,16 @@ void menus_game_draw(void) {
                                           46.0f + floorf((116.0f - dh) * 0.5f), dw, dh, 0xFFFFFFFFU);
                 }
             }
+
+            /* Top-right badges (cart / hidden) */
             float ix = wide ? 444.0f : 420.0f;
             if (g->is_cartridge && g_ui_assets.cart_on) {
                 gfx_draw_image(g_ui_assets.cart_on, ix, 46.0f);
                 ix -= 37.0f;
             }
             if (g->is_hidden && g_ui_assets.hidden_large) { gfx_draw_image(g_ui_assets.hidden_large, ix, 46.0f); }
+
+            /* Title + Favorite Heart right next to the title */
             char tfit[128];
             gfx_fit_text(tfit, sizeof(tfit), g->apptitle, 22, px1 - 108.0f);
             gfx_draw_text(46.0f, 170.0f, 22, gfx_rgba(255, 255, 255, 255), tfit);
@@ -2905,6 +3244,8 @@ void menus_game_draw(void) {
                 unsigned int hcol = g->is_favourite ? gfx_rgba(255, 92, 118, 255) : gfx_rgba(255, 255, 255, 130);
                 gfx_draw_image_scaled(fimg, hx, 170.0f, 24.0f, 24.0f, hcol);
             }
+
+            /* Compact metadata lines */
             float my = 200.0f;
             const char *sys_lbl = cat_get_label(apptype_to_showcat(g->app_type));
             char meta1[192];
@@ -2915,6 +3256,7 @@ void menus_game_draw(void) {
             }
             gfx_draw_text_clipped(46.0f, my, px1 - 64.0f, 17, gfx_rgba(220, 225, 232, 255), meta1);
             my += 21.0f;
+
             char meta2[192] = "";
             if (s_cached_ver[0]) snprintf(meta2, sizeof(meta2), "v%s", s_cached_ver);
             if (s_cached_size[0] && g->app_type != 42) {
@@ -2928,14 +3270,17 @@ void menus_game_draw(void) {
             if (meta2[0]) {
                 gfx_draw_text_clipped(46.0f, my, px1 - 64.0f, 16, gfx_rgba(190, 198, 212, 255), meta2);
             }
+
+            /* Row 0 = Play Game; followed by Artwork dropdowns, Override Category, & Uninstall */
             bool has_art = (g->app_type != 39 && g->app_type != 41 && g->app_type != 42);
             bool has_ovr = can_override_category(g);
-            bool has_un = can_uninstall_game(g);
+            bool has_un  = can_uninstall_game(g);
             int row_cnt = 1 + (has_art ? 6 : 0) + (has_ovr ? 1 : 0) + (has_un ? 1 : 0);
             int ovr_row = 1 + (has_art ? 6 : 0);
-            int un_row = ovr_row + (has_ovr ? 1 : 0);
+            int un_row  = ovr_row + (has_ovr ? 1 : 0);
             float row_y0 = 244.0f;
-            float row_h = 26.0f;
+            float row_h  = 26.0f;
+
             for (int r = 0; r < row_cnt; r++) {
                 float ry = row_y0 + (float)r * row_h;
                 bool sel = (s_gsel == r);
@@ -2953,6 +3298,7 @@ void menus_game_draw(void) {
                     if (st == VIEW_NSWISH) gfx_fill_rect(24.0f, ry, px1 - 24.0f, 24.0f, gfx_rgba(52, 54, 60, 230));
                     else ui_ps5_round_rect(28.0f, ry, px1 - 4.0f, ry + 24.0f, 7, gfx_rgba(255, 255, 255, 26));
                 }
+
                 unsigned int fg = is_un
                     ? (sel ? gfx_rgba(255, 255, 255, 255) : gfx_rgba(255, 110, 122, 255))
                     : ((sel && st == VIEW_NSWISH) ? gfx_rgba(16, 20, 24, 255) : gfx_rgba(255, 255, 255, 255));
@@ -2981,6 +3327,8 @@ void menus_game_draw(void) {
                     gfx_draw_text_clipped(46.0f, ry + 2.0f, px1 - 68.0f, 16, fg, "Uninstall");
                 }
             }
+
+            /* Right-hand themed Game Description card for Xish, NSWish, & Cartridge */
             {
                 float dx0 = px1 + 18.0f, dx1 = 936.0f, dw_c = dx1 - dx0;
                 if (st == VIEW_NSWISH) {
@@ -2992,6 +3340,7 @@ void menus_game_draw(void) {
                 }
                 gfx_draw_text(dx0 + 22.0f, 52.0f, 20, gfx_rgba(255, 255, 255, 255), "About");
                 gfx_fill_rect(dx0 + 22.0f, 82.0f, dw_c - 44.0f, 1.0f, gfx_rgba(255, 255, 255, 42));
+
                 char desc[768] = "";
                 GameDescState dst = gamedesc_get(g, desc, sizeof(desc));
                 if (dst == GDESC_READY && desc[0]) {
@@ -3003,6 +3352,7 @@ void menus_game_draw(void) {
                     gfx_draw_text(dx0 + 22.0f, 98.0f, 17, gfx_rgba(160, 168, 182, 215), lang_get(LK_No_description));
                 }
             }
+
             MskinFooterItem fitems[4] = {
                 { g_ui_assets.btn_o, mskin_o_label() },
                 { g_ui_assets.btn_triangle, lang_get(LK_Options) },
@@ -3036,21 +3386,29 @@ void menus_game_draw(void) {
         const char *togs[3] = { lang_get(LK_Default), lang_get(LK_Enable), lang_get(LK_Disable) };
         mskin_begin_mini(21, lang_get(LK_Adrenaline_options), 8, s_gsel, 0.0f);
         mskin_draw_mini_row(0, lang_get(LK_Back_Chevron), NULL, s_gsel == 0, NULL, -1);
+
         mskin_mark_dropdown();
         mskin_draw_mini_row(1, lang_get(LK_Driver_colon), drvs[s_adr_edit.driver % 4], s_gsel == 1, NULL, -1);
+
         mskin_mark_dropdown();
         mskin_draw_mini_row(2, lang_get(LK_Execute_colon), bins[s_adr_edit.bin % 4], s_gsel == 2, NULL, -1);
+
         mskin_mark_dropdown();
         mskin_draw_mini_row(3, lang_get(LK_Plugins_colon), togs[s_adr_edit.plugins % 3], s_gsel == 3, NULL, -1);
+
         const char *sp = (s_adr_edit.speed == 0) ? lang_get(LK_Default) : speeds[s_adr_edit.speed % 15];
         mskin_mark_dropdown();
         mskin_draw_mini_row(4, lang_get(LK_CPU_speed_colon), sp ? sp : lang_get(LK_Default), s_gsel == 4, NULL, -1);
+
         mskin_mark_dropdown();
         mskin_draw_mini_row(5, lang_get(LK_High_memory_colon), togs[s_adr_edit.hm % 3], s_gsel == 5, NULL, -1);
+
         mskin_mark_dropdown();
         mskin_draw_mini_row(6, lang_get(LK_NoDRM_engine_colon), togs[s_adr_edit.nonpdrm % 3], s_gsel == 6, NULL, -1);
+
         mskin_mark_dropdown();
         mskin_draw_mini_row(7, lang_get(LK_Suspend_threads_colon), s_adr_edit.suspend ? lang_get(LK_Yes) : lang_get(LK_No), s_gsel == 7, NULL, -1);
+
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_add_footer(g_ui_assets.btn_x, (s_gsel == 0) ? lang_get(LK_Save) : lang_get(LK_Select));
         mskin_end_mini();
@@ -3153,6 +3511,8 @@ void menus_game_draw(void) {
         mskin_add_footer(g_ui_assets.btn_x, (s_gsel == 3) ? lang_get(LK_Save) : lang_get(LK_Select));
         mskin_end_mini();
     }
+
+    /* Always draw themed dropdown popup & artwork asset picker on top of ALL game menus & details pages */
     art_picker_draw(g);
     mskin_dd_draw();
 }
