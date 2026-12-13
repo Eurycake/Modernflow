@@ -3,14 +3,11 @@
 #include "core/systems.h"
 #include "core/lang.h"
 #include "platform/vita_sys.h"
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-
 static const CoreDef s_core_defs[] = {
-    /* RetroArch cores */
     { "atari800_libretro",          "atari800",              EMU_RETROARCH, "atari800_libretro",          {"ATARI_5200", NULL} },
     { "bluemsx_libretro",           "blueMSX",               EMU_RETROARCH, "bluemsx_libretro",           {"COLECOVISION", "MSX1", "MSX2", NULL} },
     { "dosbox_pure_libretro",       "DOSBox-Pure",           EMU_RETROARCH, "dosbox_pure_libretro",       {"DOS", NULL} },
@@ -55,8 +52,6 @@ static const CoreDef s_core_defs[] = {
     { "vba_next_libretro",          "VBA Next",              EMU_RETROARCH, "vba_next_libretro",          {"GBA", NULL} },
     { "vecx_libretro",              "vecx",                  EMU_RETROARCH, "vecx_libretro",              {"VECTREX", NULL} },
     { "vice_x64_libretro",          "VICE x64, fast",        EMU_RETROARCH, "vice_x64_libretro",          {"C64", NULL} },
-
-    /* Emu4Vita++ cores */
     { "atari800",                   "Atari800",              EMU_EMU4VITA,  "eboot_atari800",             {"ATARI_5200", NULL} },
     { "bluemsx",                    "blueMSX",               EMU_EMU4VITA,  "eboot_bluemsx",              {"COLECOVISION", "MSX1", "MSX2", NULL} },
     { "chimerasnes",                "Chimera SNES",          EMU_EMU4VITA,  "eboot_chimerasnes",          {"SNES", NULL} },
@@ -97,16 +92,13 @@ static const CoreDef s_core_defs[] = {
     { "vecx",                       "vecx",                  EMU_EMU4VITA,  "eboot_vecx",                 {"VECTREX", NULL} },
     { "vice",                       "VICE",                  EMU_EMU4VITA,  "eboot_vice",                 {"C64", NULL} },
 };
-
 #define NUM_CORE_DEFS (int)(sizeof(s_core_defs) / sizeof(s_core_defs[0]))
-
 typedef struct {
     int app_type;
     const char *system_id;
     const char *rec_ra;
     const char *rec_e4;
 } SysCoreMap;
-
 static const SysCoreMap s_sys_core_map[] = {
     {  3, "PS1",            "pcsx_rearmed_libretro",      "pcsx_rearmed" },
     {  6, "SNES",           "snes9x2005_libretro",        "snes9x2005_plus" },
@@ -144,22 +136,17 @@ static const SysCoreMap s_sys_core_map[] = {
     { 44, "ATARI_ST",       "hatari_libretro",            NULL },
     { 45, "DOS",            "dosbox_pure_libretro",       "dosbox_pure" },
 };
-
 #define NUM_SYS_CORE_MAP (int)(sizeof(s_sys_core_map) / sizeof(s_sys_core_map[0]))
-
 typedef struct {
     char key[512];
     char val[128];
 } KvPair;
-
 static KvPair s_global_overrides[NUM_SYS_CORE_MAP];
 static KvPair *s_game_overrides = NULL;
 static int s_game_ov_count = 0;
 static int s_game_ov_cap = 0;
-
 static const char *GLOBAL_CORE_FILE = MF_DATA_DIR "/Emulator cores global.lua";
 static const char *GAME_CORE_FILE   = MF_DATA_DIR "/Emulator cores override.lua";
-
 static void load_kv_lua(const char *path, void (*on_kv)(const char *k, const char *v)) {
     size_t sz = 0;
     char *txt = (char *)sys_read_file_all(path, &sz);
@@ -193,7 +180,6 @@ static void load_kv_lua(const char *path, void (*on_kv)(const char *k, const cha
     }
     free(txt);
 }
-
 static void save_global_cb(void) {
     FILE *fp = fopen(GLOBAL_CORE_FILE, "w");
     if (!fp) return;
@@ -204,7 +190,6 @@ static void save_global_cb(void) {
     fprintf(fp, "}\n");
     fclose(fp);
 }
-
 static void save_game_cb(void) {
     FILE *fp = fopen(GAME_CORE_FILE, "w");
     if (!fp) return;
@@ -215,15 +200,12 @@ static void save_game_cb(void) {
     fprintf(fp, "}\n");
     fclose(fp);
 }
-
 static void on_global_kv(const char *k, const char *v) {
     if (core_find_by_id(v)) cores_set_global_core(k, v);
 }
-
 static void on_game_kv(const char *k, const char *v) {
     if (core_find_by_id(v)) cores_set_game_override(k, v);
 }
-
 void cores_init(void) {
     for (int i = 0; i < NUM_SYS_CORE_MAP; i++) {
         snprintf(s_global_overrides[i].key, sizeof(s_global_overrides[i].key), "%s", s_sys_core_map[i].system_id);
@@ -240,7 +222,6 @@ void cores_init(void) {
         save_game_cb();
     }
 }
-
 const CoreDef *core_find_by_id(const char *core_id) {
     if (!core_id) return NULL;
     for (int i = 0; i < NUM_CORE_DEFS; i++) {
@@ -248,7 +229,6 @@ const CoreDef *core_find_by_id(const char *core_id) {
     }
     return NULL;
 }
-
 const CoreDef *core_find_by_path(const char *core_path) {
     if (!core_path) return NULL;
     char buf[192];
@@ -258,7 +238,6 @@ const CoreDef *core_find_by_path(const char *core_path) {
     }
     return NULL;
 }
-
 void core_id_to_path(const char *core_id, char *out, int max_len) {
     if (!out || max_len <= 0) return;
     out[0] = '\0';
@@ -266,14 +245,12 @@ void core_id_to_path(const char *core_id, char *out, int max_len) {
     if (!c) return;
     snprintf(out, (size_t)max_len, "app0:/%s.self", c->core_file);
 }
-
 const char *cores_get_system_id_for_apptype(int app_type) {
     for (int i = 0; i < NUM_SYS_CORE_MAP; i++) {
         if (s_sys_core_map[i].app_type == app_type) return s_sys_core_map[i].system_id;
     }
     return NULL;
 }
-
 const char *cores_get_recommended(const char *system_id, bool emu4vita) {
     if (!system_id) return NULL;
     for (int i = 0; i < NUM_SYS_CORE_MAP; i++) {
@@ -283,7 +260,6 @@ const char *cores_get_recommended(const char *system_id, bool emu4vita) {
     }
     return NULL;
 }
-
 const char *cores_get_global_core(const char *system_id) {
     if (!system_id) return NULL;
     for (int i = 0; i < NUM_SYS_CORE_MAP; i++) {
@@ -291,7 +267,6 @@ const char *cores_get_global_core(const char *system_id) {
     }
     return NULL;
 }
-
 void cores_set_global_core(const char *system_id, const char *core_id) {
     if (!system_id || !core_id) return;
     for (int i = 0; i < NUM_SYS_CORE_MAP; i++) {
@@ -302,14 +277,12 @@ void cores_set_global_core(const char *system_id, const char *core_id) {
         }
     }
 }
-
 void cores_reset_global_cores(void) {
     for (int i = 0; i < NUM_SYS_CORE_MAP; i++) {
         snprintf(s_global_overrides[i].val, sizeof(s_global_overrides[i].val), "%s", s_sys_core_map[i].rec_ra);
     }
     save_global_cb();
 }
-
 const char *cores_get_game_override(const char *rom_path) {
     if (!rom_path) return NULL;
     for (int i = 0; i < s_game_ov_count; i++) {
@@ -317,11 +290,9 @@ const char *cores_get_game_override(const char *rom_path) {
     }
     return NULL;
 }
-
 void cores_set_game_override(const char *rom_path, const char *core_id) {
     if (!rom_path || !rom_path[0]) return;
     if (!core_id || !core_id[0]) {
-        /* Remove override -> Use Global */
         for (int i = 0; i < s_game_ov_count; i++) {
             if (strcmp(s_game_overrides[i].key, rom_path) == 0) {
                 memmove(&s_game_overrides[i], &s_game_overrides[i + 1],
@@ -349,12 +320,10 @@ void cores_set_game_override(const char *rom_path, const char *core_id) {
     s_game_ov_count++;
     save_game_cb();
 }
-
 void cores_reset_game_overrides(void) {
     s_game_ov_count = 0;
     save_game_cb();
 }
-
 static int get_core_sort_rank(const char *sys_id, const char *core_id) {
     const CoreDef *c = core_find_by_id(core_id);
     const char *ra = cores_get_recommended(sys_id, false);
@@ -365,7 +334,6 @@ static int get_core_sort_rank(const char *sys_id, const char *core_id) {
     if (c && c->emulator == EMU_EMU4VITA) return 4;
     return 5;
 }
-
 static const char *s_sort_sys = NULL;
 static int cmp_core_ids(const void *a, const void *b) {
     const char *ca = *(const char *const *)a;
@@ -377,7 +345,6 @@ static int cmp_core_ids(const void *a, const void *b) {
     const CoreDef *db = core_find_by_id(cb);
     return strcasecmp(da ? da->display_name : ca, db ? db->display_name : cb);
 }
-
 int cores_get_available(const char *system_id, const char **out_ids, int max_out) {
     if (!system_id || !out_ids || max_out <= 0) return 0;
     int n = 0;
@@ -393,7 +360,6 @@ int cores_get_available(const char *system_id, const char **out_ids, int max_out
     qsort(out_ids, (size_t)n, sizeof(const char *), cmp_core_ids);
     return n;
 }
-
 const char *cores_resolve_launch_core_id(int app_type, const char *rom_path) {
     const char *gov = cores_get_game_override(rom_path);
     if (gov && core_find_by_id(gov)) return gov;
@@ -402,7 +368,6 @@ const char *cores_resolve_launch_core_id(int app_type, const char *rom_path) {
     if (glob && core_find_by_id(glob)) return glob;
     return cores_get_recommended(sys_id, false);
 }
-
 void cores_format_display_name(const char *system_id, const char *core_id, char *out, int max_len) {
     const CoreDef *c = core_find_by_id(core_id);
     if (!c) { snprintf(out, (size_t)max_len, "Unknown"); return; }
@@ -413,7 +378,6 @@ void cores_format_display_name(const char *system_id, const char *core_id, char 
     bool is_rec = (ra && strcmp(core_id, ra) == 0) || (e4 && strcmp(core_id, e4) == 0);
     snprintf(out, (size_t)max_len, "%s%s%s", is_rec ? "* " : "", c->display_name, src);
 }
-
 static int cmp_platform_apptypes(const void *a, const void *b) {
     int ta = *(const int *)a;
     int tb = *(const int *)b;
@@ -421,7 +385,6 @@ static int cmp_platform_apptypes(const void *a, const void *b) {
     const char *lb = cat_get_label(apptype_to_showcat(tb));
     return strcasecmp(la, lb);
 }
-
 int cores_get_platform_list(int *out_app_types, int max_out) {
     int n = 0;
     for (int i = 0; i < NUM_SYS_CORE_MAP && n < max_out; i++) {

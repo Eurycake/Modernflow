@@ -1,7 +1,6 @@
 # ModernFlow
 
-ModernFlow is a native launcher for the PlayStation Vita. It scans your games,
-shows them as a cover grid with four view styles, and launches them.
+ModernFlow is a native launcher for the PlayStation Vita, written in C and inspired by **RetroFlow Launcher** and **HexFlow Launcher**. It scans your games, shows them as a cover grid with four view styles, and launches them directly.
 
 - Version: v0.5.2
 - Title ID: `MODFLWC01`
@@ -42,6 +41,32 @@ See `CHANGELOG.md` for all releases.
 2. Open the file in VitaShell to install.
 
 The Vita must run HENkaku / h-encore. The app needs no other files.
+
+## How Launching Works
+
+- **PS Vita games & apps:** launched directly by Title ID.
+- **Emulators:** launched directly via `psgm:play` URI arguments (RetroArch, Emu4Vita++, DaedalusX64, Flycast, DSVita, Azahar, FAKE-08, ScummVM, and EasyRPG).
+- **PSP & PS1 games (Adrenaline):** ModernFlow bundles `RetroFlow Adrenaline Launcher.vpk` (Title ID `RETROLNCR`, from [jimbob4000/RetroFlow-Launcher](https://github.com/jimbob4000/RetroFlow-Launcher), MIT) so you can launch PSP and PS1 games without creating separate LiveArea bubbles for every game. ModernFlow writes the game path and Adrenaline settings to `boot.bin` and hands off to `RETROLNCR` → **Adrenaline** (`PSPEMUCFW`). You can install it from **Settings > Scanning & Emulators**, or when prompted on first PSP/PS1 launch.
+
+## How the Bundled Plugins work
+
+ModernFlow bundles optional plugins that you can toggle from **Settings > Plugins**. Nothing is installed unless you turn it on and select **Apply and restart**.
+
+1. **Return-to-launcher plugins (choose one):**
+   - **Modernflow Return** — included with ModernFlow.
+   - **Return to Launcher** — by [jimbob4000](https://github.com/jimbob4000/Vita-Return-to-Launcher) (MIT).
+   - **Vita Auto Launcher** — by [Fanatiikon](https://github.com/Fanatiikon/vita-auto-launcher).
+
+   All three reopen ModernFlow (`MODFLWC01`) when you close a game, so only one can be active at a time. Enabling one pauses (comments out) the others in `config.txt` and restores them if you turn it back off.
+2. **Companion & utility plugins:**
+   - **Launch on boot** — [AutoBoot](https://github.com/Rinnegatamante/AutoBoot) by Rinnegatamante. Sets `ux0:/data/AutoBoot/boot.cfg` to launch `MODFLWC01` on startup (backs up any existing `boot.cfg`).
+   - **Black cover** — [ValCover](https://github.com/Fanatiikon/vita-auto-launcher) by Fanatiikon. Optional black transition cover used with Vita Auto Launcher.
+   - **BetterTrackPlug** — by [FMudanyali](https://github.com/FMudanyali/BetterTrackPlug) (GPL-3.0). Tracks playtime across games.
+
+## Safety & Recovery
+
+- **taiHEN `config.txt` backup:** Before toggling plugins in `ux0:tai/config.txt` or `ur0:tai/config.txt`, ModernFlow writes a backup to `config.txt.bak_modernflow_al` and comments out conflicting auto-launch plugins rather than deleting them.
+- **Recovery Tools:** ModernFlow also includes a Recovery Tools menu (from LiveArea) to delete its own cache/database or reset `config.dat` if needed.
 
 ## Build
 
@@ -100,16 +125,22 @@ short, plain summary you can use on the release page.
   build input; the build script falls back to the SDK's own sysroot.
 - ModernFlow is homebrew. Use it at your own risk.
 
-## Credits
+## Credits & Licenses
 
-- **RetroFlow Launcher** — [jimbob4000](https://github.com/jimbob4000) | [Source](https://github.com/jimbob4000/RetroFlow-Launcher)
-- **HexFlow Launcher** — [VitaHEX-Games](https://github.com/VitaHEX-Games) | [Source](https://github.com/VitaHEX-Games/HexFlow-Launcher)
-- **Return to Launcher** — [jimbob4000](https://github.com/jimbob4000) | [Source](https://github.com/jimbob4000/Vita-Return-to-Launcher) | MIT
-- **Vita Auto Launcher** — [Fanatiikon](https://github.com/Fanatiik0n) | [Source](https://github.com/Fanatiik0n/VitaAutoLauncher)
-- **ValCover** — [Fanatiikon](https://github.com/Fanatiik0n) | [Source](https://github.com/Fanatiik0n/ValCover)
-- **BetterTrackPlug** — [FMudanyali](https://github.com/FMudanyali) | [Source](https://github.com/FMudanyali/BetterTrackPlug)
-- **AutoBoot** — [Rinnegatamante](https://github.com/Rinnegatamante) | [Source](https://github.com/Rinnegatamante/AutoBoot)
-- **VitaSDK** — [VitaSDK project and contributors](https://github.com/vitasdk) | [Source](https://github.com/vitasdk/vita-headers)
-- **vita2d** — [xerpi](https://github.com/xerpi) | [Source](https://github.com/xerpi/vita2dlib)
-- **BearSSL** — [Thomas Pornin](https://bearssl.org/) | [Source](https://github.com/BearSSL/BearSSL)
-- **stb** — [Sean Barrett](https://github.com/nothings) | [Source](https://github.com/nothings/stb)
+ModernFlow is licensed under the **MIT License** ([LICENSE](LICENSE)).
+
+- **RetroFlow Launcher** — [jimbob4000](https://github.com/jimbob4000/RetroFlow-Launcher) | MIT
+- **HexFlow Launcher** — [VitaHEX-Games](https://github.com/VitaHEX-Games/HexFlow-Launcher) | MIT
+- **VitaShell** — [TheOfficialFloW](https://github.com/TheOfficialFloW/VitaShell) | GPL-3.0
+- **Adrenaline** — [TheOfficialFloW](https://github.com/TheOfficialFloW/Adrenaline) | GPL-3.0
+- **Adrenaline Bubble Manager** — [ONElua](https://github.com/ONElua/AdrenalineBubbleManager) | GPL-3.0
+- **Return to Launcher** — [jimbob4000](https://github.com/jimbob4000/Vita-Return-to-Launcher) | MIT
+- **Vita Auto Launcher & ValCover** — [Fanatiikon](https://github.com/Fanatiikon/vita-auto-launcher) | Author rights
+- **BetterTrackPlug** — [FMudanyali](https://github.com/FMudanyali/BetterTrackPlug) | GPL-3.0
+- **AutoBoot** — [Rinnegatamante](https://github.com/Rinnegatamante/AutoBoot)
+- **Libretro Database** — [Libretro](https://github.com/libretro/libretro-database) | MIT
+- **VitaSDK** — [VitaSDK](https://github.com/vitasdk/vita-headers) | MIT
+- **vita2d** — [xerpi](https://github.com/xerpi/vita2dlib) | MIT
+- **BearSSL** — [Thomas Pornin](https://github.com/BearSSL/BearSSL) | MIT
+- **stb** — [Sean Barrett](https://github.com/nothings/stb) | Public Domain / MIT
+- **Noto Sans & Sawarabi Gothic** — Google / Sawarabi | SIL OFL 1.1
