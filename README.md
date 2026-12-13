@@ -63,10 +63,9 @@ ModernFlow bundles optional plugins that you can toggle from **Settings > Plugin
    - **Black cover** — [ValCover](https://github.com/Fanatiikon/vita-auto-launcher) by Fanatiikon. Optional black transition cover used with Vita Auto Launcher.
    - **BetterTrackPlug** — by [FMudanyali](https://github.com/FMudanyali/BetterTrackPlug) (GPL-3.0). Tracks playtime across games.
 
-## Safety & Recovery
+## Plugin Config Safety
 
-- **taiHEN `config.txt` backup:** Before toggling plugins in `ux0:tai/config.txt` or `ur0:tai/config.txt`, ModernFlow writes a backup to `config.txt.bak_modernflow_al` and comments out conflicting auto-launch plugins rather than deleting them.
-- **Recovery Tools:** ModernFlow also includes a Recovery Tools menu (from LiveArea) to delete its own cache/database or reset `config.dat` if needed.
+Before toggling plugins in `ux0:tai/config.txt` or `ur0:tai/config.txt`, ModernFlow writes a backup (`config.txt.bak_modernflow` / `config.txt.bak_modernflow_al`) and comments out conflicting auto-launch plugins.
 
 ## Build
 
