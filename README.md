@@ -8,6 +8,14 @@ shows them as a cover grid with four view styles, and launches them.
 - App version in the VPK: `00.52`
 - Language: C, built with VitaSDK
 
+## Screenshots
+
+| PSish | Deckish |
+|---|---|
+| ![PSish](screenshots/psish.jpg) | ![Deckish](screenshots/deckish.jpg) |
+| **Xish** | **NSWish** |
+| ![Xish](screenshots/xish.jpg) | ![NSWish](screenshots/nswish.jpg) |
+
 ## Views
 
 - **PSish** - PS5 style row with big covers.
