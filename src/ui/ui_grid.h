@@ -29,6 +29,8 @@ bool ui_grid_change_category(int dir);
 void ui_grid_goto_category(int showcat);
 void ui_draw_ps5_lib_tile(float x, float y, float w, float h, int cr, float alpha);
 void ui_draw_ps5_lib_peek(const GameList *def, float t);
+void ui_ps5_peek_handoff(int sel);
+int ui_ps5_peek_hit(float px, float py);
 void ui_draw_dk_sliced_lr(float x, float y, float w, float h);
 void ui_grid_draw(const GameList *def);
 bool ui_grid_update_input(void);

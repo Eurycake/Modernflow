@@ -2,9 +2,9 @@
 
 ModernFlow is a native launcher for the PlayStation Vita, written in C and inspired by **RetroFlow Launcher** and **HexFlow Launcher**. It scans your games, shows them as a cover grid with four view styles, and launches them directly.
 
-- Version: v0.5.2
+- Version: v0.5.3
 - Title ID: `MODFLWC01`
-- App version in the VPK: `00.52`
+- App version in the VPK: `00.53`
 - Language: C, built with VitaSDK
 
 ## Screenshots
@@ -25,19 +25,22 @@ ModernFlow is a native launcher for the PlayStation Vita, written in C and inspi
 You can change the view, the theme, the cover shape, the background and the
 plugins in the settings menu.
 
-## Fixes in v0.5.2
+## Changes in v0.5.3
 
-- **Details > Category tab:** now has "Override Category" and "Add to Collection", with a "+ Add New" option.
-- **Details > Artwork tab:** "Download All Artwork" now shows real download progress.
-- **Settings > Scanning & Emulators:** installing the RetroFlow Adrenaline Launcher VPK no longer hangs or crashes the Vita. It shows an install screen and tells you when it is done.
-- **Backup Themes & Settings:** now also backs up the artwork you set.
-- **Swap X and O buttons:** now works everywhere in the app.
+- **Highlights & Animations:** Added orbiting shimmer and outer halo on cover focus outlines, diagonal cover shine sweep, `0.97×` press-scale pulse, smooth highlight glide in menus/lists, and `180ms` ease-out menu/dropdown transitions.
+- **Themed In-App Keyboards:** Custom full-width, blurred-backdrop keyboards for PSish, DECKish, NSWish, and Xish with Vita button icons, click sounds, symbol/accent pages, and row-based D-pad/stick navigation.
+- **Per-Theme Updates:**
+  - **PSish:** Game logos rise and fade in when switching games; Game Library peek and grid share cover motion and selection; Theme/Panel Color hidden in Theme & Appearance.
+  - **NSWish:** Added navigable **Software** and **Groups** header tabs (`L`/`R`), category picker, **Filter** on `Square`, **Search** on `Select`, cover-collage group cards (`Rename` / `Pin` / `Delete` via `Triangle`), new `nsw_card.png` icon, and dark-only mode.
+  - **DECKish:** Top search icon reachable with `Up` from the hero view; smooth glide on category/store tabs; cached playtime, file size, and favorite counts for smoother scrolling.
+  - **Xish & Cartridge:** Smooth glide on Xish category strip; Theme & Appearance hides inapplicable options per theme.
+- **Core & Artwork:** Renamed games preserve original titles (`original_titles.dat`) so artwork stays linked across rescans; added deferred texture freeing and 85 MB VRAM cap with outward category cover preloading.
 
 See `CHANGELOG.md` for all releases.
 
 ## Install
 
-1. Copy `ModernFlow v0.5.2.vpk` to the Vita (for example to `ux0:`).
+1. Copy `ModernFlow.v0.5.3.vpk` to the Vita (for example to `ux0:`).
 2. Open the file in VitaShell to install.
 
 The Vita must run HENkaku / h-encore. The app needs no other files.

@@ -62,6 +62,24 @@ static int      s_wide_l = 0;
 static float    s_wide_W = 0.0f;
 static const GameEntry *s_dk_size_file = NULL;
 static char s_dk_size_str[32] = "-";
+static const GameEntry *s_dk_pt_file = NULL;
+static bool s_dk_pt_ok = false;
+static char s_dk_pt_str[48] = "";
+static bool dk_cached_playtime(const GameEntry *g, char *out, size_t max_len) {
+    if (!g || !out || max_len == 0) return false;
+    out[0] = '\0';
+    if (s_dk_pt_file == g) {
+        if (!s_dk_pt_ok) return false;
+        snprintf(out, max_len, "%s", s_dk_pt_str);
+        return true;
+    }
+    if (g_ui.settle < 10) return false;
+    s_dk_pt_file = g;
+    s_dk_pt_ok = plugin_get_playtime(g->name, s_dk_pt_str, sizeof(s_dk_pt_str)) && s_dk_pt_str[0];
+    if (!s_dk_pt_ok) return false;
+    snprintf(out, max_len, "%s", s_dk_pt_str);
+    return true;
+}
 static int      s_dk_hold_dir = 0;
 static uint64_t s_dk_hold_t0 = 0;
 static uint64_t s_dk_hold_next = 0;
@@ -315,6 +333,8 @@ static void draw_store_overlay_and_footer(void) {
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     unsigned int black = gfx_rgba(0, 0, 0, 255);
     unsigned int grey  = gfx_rgba(176, 184, 196, 255);
+    static float s_store_hl_y = -1.0f;
+    if (!g_ui.store_open && !panel_vis) s_store_hl_y = -1.0f;
     if (panel_vis) {
         float px = floorf(g_ui.store_px);
         float t_open = fmaxf(0.0f, fminf(1.0f, (g_ui.store_px + STORE_PANEL_W) / STORE_PANEL_W));
@@ -322,14 +342,23 @@ static void draw_store_overlay_and_footer(void) {
         ui_draw_dk_top_status(g_ui.grid_mode ? -26.0f : -10.0f);
         gfx_fill_rect(px, 0, STORE_PANEL_W, BAR_Y, gfx_rgba(23, 27, 34, 252));
         gfx_fill_rect(px + STORE_PANEL_W, 0, 3, BAR_Y, ui_fade_color(gfx_rgba(0, 0, 0, 110), t_open));
+        if (g_ui.store_item >= 0 && g_ui.store_item < 8) {
+            float tgt = 46.0f + (float)g_ui.store_item * 50.0f;
+            if (s_store_hl_y < 0.0f) s_store_hl_y = tgt;
+            else {
+                float d = tgt - s_store_hl_y;
+                if (fabsf(d) < 0.8f) s_store_hl_y = tgt;
+                else s_store_hl_y += d * 0.42f;
+            }
+            float hy = floorf(s_store_hl_y + 0.5f);
+            float pin = input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS) ? 6.0f : 0.0f;
+            gfx_fill_rect(px + pin, hy + pin * 0.12f, STORE_PANEL_W - 2.0f * pin, 46.0f - pin * 0.24f, gfx_rgba(61, 68, 82, 255));
+            gfx_fill_rect(px + pin, hy + pin * 0.12f, 5.0f, 46.0f - pin * 0.24f, ui_steam_accent(255));
+        }
         for (int i = 0; i < 8; i++) {
             float y1 = 46.0f + (float)i * 50.0f;
             bool sel = (g_ui.store_item == i);
             unsigned int col = sel ? white : grey;
-            if (sel) {
-                gfx_fill_rect(px, y1, STORE_PANEL_W, 46.0f, gfx_rgba(61, 68, 82, 255));
-                gfx_fill_rect(px, y1, 5.0f, 46.0f, ui_steam_accent(255));
-            }
             draw_store_menu_icon(i, px + 24.0f, y1 + 3.0f, col);
             gfx_draw_text(px + 76.0f, y1 + 9.0f, 22, col, store_menu_lbl(i));
             s_store_items[i] = (UiHitRect){(int)px, (int)y1, (int)(px + STORE_PANEL_W), (int)(y1 + 46), i};
@@ -396,6 +425,11 @@ static void draw_store_overlay_and_footer(void) {
     }
 }
 static void draw_steam_recent(void) {
+    float yoff = steam_yoff();
+    if (DK_RECENT_Y + yoff >= 544.0f) {
+        g_ui.recent_hit_count = 0;
+        return;
+    }
     GameList scratch_fav;
     gamelist_init(&scratch_fav);
     const GameList *full = get_secondary_list(g_ui.steam_tab, &scratch_fav);
@@ -404,7 +438,6 @@ static void draw_steam_recent(void) {
     int n = scroller ? DK_RECENT_N : (total > DK_RECENT_N ? DK_RECENT_N : total);
     if (g_ui.steam_rsel > n) g_ui.steam_rsel = n > 0 ? n : 1;
     if (g_ui.steam_focus == 1 && s_sec == 0 && n == 0) s_sec = 1;
-    float yoff = steam_yoff();
     g_ui.recent_hit_count = 0;
     if (n == 0) {
         const char *empty_lbl = lang_get(LK_No_recent_games);
@@ -455,7 +488,6 @@ static void draw_steam_recent(void) {
             }
             const char *rcp = ui_game_cover_path(rg, recent_shape);
             vita2d_texture *cov = rcp[0] ? async_tex_request(rcp) : NULL;
-            if (!cov && !rg->has_cover) cov = g_ui_assets.noimg;
             float t = focused ? fmaxf(0.0f, 1.0f - fabsf(pos - s_ca)) : 0.0f;
             if (cov) {
                 float ix, iy, dw, dh;
@@ -467,7 +499,12 @@ static void draw_steam_recent(void) {
                 if (t > 0.05f) {
                     int qa = (int)floorf(t * 8.0f + 0.5f) * 32;
                     if (qa > 255) qa = 255;
-                    ui_mf_outline(ix, iy, dw, dh, cr, ui_steam_hl((uint8_t)qa), 3, 3);
+                    float oix = ix, oiy = iy, odw = dw, odh = dh;
+                if (input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) {
+                    float dx = odw * 0.015f, dy = odh * 0.015f;
+                    oix += dx; oiy += dy; odw -= 2.0f * dx; odh -= 2.0f * dy;
+                }
+                ui_mf_cover_outline(oix, oiy, odw, odh, cr, ui_steam_hl((uint8_t)qa), 3, 3);
                 } else {
                     ui_ps5_round_rect(ix - 1, iy - 1, ix + dw + 1, iy + dh + 1, cr + 1, gfx_rgba(0, 0, 0, 90));
                 }
@@ -477,7 +514,7 @@ static void draw_steam_recent(void) {
                     ui_draw_compat_pill(ix, iy, dw, dh, rg, (t >= 0.99f) ? 255 : (uint8_t)(255.0f * t));
                 }
             } else {
-                ui_ps5_round_rect(cx, slot_y, cx + DK_RCW, slot_y + DK_RCH, ui_cover_radius(DK_RCW, DK_RCH), gfx_rgba(30, 30, 34, 235));
+                ui_draw_skeleton_cover(cx, slot_y, DK_RCW, DK_RCH, ui_cover_radius(DK_RCW, DK_RCH), 1.0f);
             }
             float name_y = slot_y + DK_RCH + 7.0f;
             if (name_y + 16.0f < 502.0f) {
@@ -744,12 +781,14 @@ void view_deckish_draw(void) {
             int l = dk_finite ? idx : (((idx - 1) % total + total) % total + 1);
             const GameEntry *g = &def->items[l - 1];
             float t = fmaxf(0.0f, 1.0f - fabsf(dh_f));
-            float slot_w = DK_CW;
-            float slot_h = DK_CH;
+            bool is_wide = (wide_idx != -999 && idx == wide_idx && s_wide_W > 0.02f);
+            float zoom_w = (!is_wide && g_ui.steam_focus == 0) ? (10.0f * t) : 0.0f;
+            float zoom_h = (!is_wide && g_ui.steam_focus == 0) ? (14.0f * t) : 0.0f;
+            float slot_w = DK_CW + zoom_w;
+            float slot_h = DK_CH + zoom_h;
             float lead = (!dk_finite && d < 0.0f) ? 30.0f : 0.0f;
             float clamped_dh = dk_finite ? 0.0f : fmaxf(-1.0f, fminf(1.0f, dh_f));
-            float slot_x = DK_COVER_LEFT + hxs + d * (DK_CW + DK_GAP + lead) + (DK_SW - DK_CW) * 0.5f * clamped_dh;
-            bool is_wide = (wide_idx != -999 && idx == wide_idx && s_wide_W > 0.02f);
+            float slot_x = DK_COVER_LEFT + hxs + d * (DK_CW + DK_GAP + lead) + (DK_SW - DK_CW) * 0.5f * clamped_dh - zoom_w * 0.5f;
             if (wide_idx != -999 && idx > wide_idx) slot_x += wide_rsh;
             if (wide_idx != -999 && idx < wide_idx) slot_x -= wide_lsh;
             if (is_wide) {
@@ -760,7 +799,6 @@ void view_deckish_draw(void) {
             }
             const char *cp = ui_game_cover_path(g, shape);
             vita2d_texture *cov = cp[0] ? async_tex_request(cp) : NULL;
-            if (!cov && !g->has_cover) cov = g_ui_assets.noimg;
             float dw = floorf(slot_w + 0.5f), dh = floorf(slot_h + 0.5f);
             float ix = floorf(slot_x + 0.5f), iy = floorf(cy - dh * 0.5f + 0.5f);
             if (!is_wide && cov) {
@@ -782,6 +820,9 @@ void view_deckish_draw(void) {
         }
     }
     bool row_active = (g_ui.steam_focus == 0);
+    bool has_sel_ol = false;
+    float sel_ox = 0, sel_oy = 0, sel_ow = 0, sel_oh = 0;
+    int sel_cr = 0, sel_bw = 0;
     g_ui.tile_hit_count = 0;
     for (int i = 0; i < icnt; i++) {
         DkTileItem *it = &items[i];
@@ -791,7 +832,18 @@ void view_deckish_draw(void) {
         float tile_alpha = it->is_wide ? 1.0f : (1.0f - 0.78f * s_wide_W * s_hz);
         uint8_t ta255 = (uint8_t)floorf(tile_alpha * 255.0f + 0.5f);
         if (bw > 0) {
-            ui_mf_outline(it->ix, it->iy, it->dw, it->dh, cr, ui_steam_hl(row_active ? 255 : 120), bw, bw);
+            if (row_active) {
+                float csc = ui_press_scale(true);
+                if (csc < 1.0f) {
+                    float dx = it->dw * (1.0f - csc) * 0.5f, dy = it->dh * (1.0f - csc) * 0.5f;
+                    it->ix += dx; it->iy += dy; it->dw -= 2.0f * dx; it->dh -= 2.0f * dy;
+                }
+            }
+            if (it->l == g_app.selected_index + 1) {
+                has_sel_ol = true;
+                sel_ox = it->ix; sel_oy = it->iy; sel_ow = it->dw; sel_oh = it->dh;
+                sel_cr = cr; sel_bw = bw;
+            }
         } else if (tile_alpha >= 0.30f) {
             ui_ps5_round_rect(it->ix - 1, it->iy - 1, it->ix + it->dw + 1, it->iy + it->dh + 1, cr + 1,
                               gfx_rgba(0, 0, 0, (uint8_t)(90.0f * tile_alpha)));
@@ -801,7 +853,8 @@ void view_deckish_draw(void) {
         if (it->is_wide) {
             const char *wcp_use = ui_get_deckish_enlarged_path(g);
             if (wcp_use && wcp_use[0]) {
-                vita2d_texture *wc_t = async_tex_request(wcp_use);
+                bool settled = (s_wide_W > 0.70f && fabsf(g_ui.target - g_ui.scroll) < 0.05f && !g_ui.fling.active);
+                vita2d_texture *wc_t = settled ? async_tex_request(wcp_use) : async_tex_get_cached(wcp_use);
                 if (wc_t) {
                     using_wide_bg = true;
                     if (s_wide_W > 0.5f) {
@@ -811,17 +864,17 @@ void view_deckish_draw(void) {
             }
         }
         if (draw_tex) {
-            bool coarse_tile = !(it->t > 0.85f && !g_ui.fling.active);
+            bool coarse_tile = !(it->t > 0.98f && fabsf(g_ui.target - g_ui.scroll) < 0.02f && !g_ui.fling.active);
             ui_draw_cover_rounded(draw_tex, it->ix, it->iy, it->dw, it->dh, it->is_wide ? 1 : shape, cr, coarse_tile,
                                   gfx_rgba(255, 255, 255, ta255));
         } else {
-            ui_ps5_round_rect(it->ix, it->iy, it->ix + it->dw, it->iy + it->dh, cr,
-                              gfx_rgba(30, 30, 34, (uint8_t)(235.0f * tile_alpha)));
+            ui_draw_skeleton_cover(it->ix, it->iy, it->dw, it->dh, cr, tile_alpha);
         }
         if (it->is_wide && s_wide_W > 0.55f) {
             (void)using_wide_bg;
             const char *lp = ui_get_cached_logo_path(g);
-            vita2d_texture *ltex = lp[0] ? async_tex_request(lp) : NULL;
+            bool settled_logo = (s_wide_W > 0.70f && fabsf(g_ui.target - g_ui.scroll) < 0.05f && !g_ui.fling.active);
+            vita2d_texture *ltex = (lp[0]) ? (settled_logo ? async_tex_request(lp) : async_tex_get_cached(lp)) : NULL;
             if (ltex) {
                 int rw = (int)vita2d_texture_get_width(ltex);
                 int rh = (int)vita2d_texture_get_height(ltex);
@@ -853,6 +906,10 @@ void view_deckish_draw(void) {
             g_ui.tile_hits[g_ui.tile_hit_count++] = (UiHitRect){(int)it->ix, (int)it->iy, (int)(it->ix + it->dw), (int)(it->iy + it->dh), it->idx};
         }
     }
+    if (has_sel_ol) {
+        if (row_active) ui_draw_cover_shine(sel_ox, sel_oy, sel_ow, sel_oh, sel_cr, 1.0f);
+        ui_mf_cover_outline(sel_ox, sel_oy, sel_ow, sel_oh, sel_cr, ui_steam_hl(row_active ? 255 : 120), sel_bw, sel_bw);
+    }
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     unsigned int c_label = gfx_rgba(190, 190, 200, 255);
     const GameEntry *shown = focused ? focused : &def->items[p - 1];
@@ -860,7 +917,7 @@ void view_deckish_draw(void) {
     const SystemDef *sdef = sys_def_by_apptype(shown->app_type);
     const char *sysname = sdef ? cat_get_label(apptype_to_showcat(shown->app_type)) : "";
     char pt[48] = "";
-    bool has_pt = plugin_get_playtime(shown->name, pt, sizeof(pt)) && pt[0];
+    bool has_pt = dk_cached_playtime(shown, pt, sizeof(pt));
     if (g_ui.steam_focus == 1) {
         snprintf(info_str, sizeof(info_str), "%s  |  %s%s%s  |  %s",
                  sysname[0] ? sysname : "-",
@@ -918,13 +975,23 @@ void view_deckish_draw(void) {
     gfx_draw_text(play_x + play_pad + play_iw, block_y + 9.0f, 25, white, play_label);
     int tab_ids[5];
     int nt = steam_get_tabs(tab_ids);
-    int fav_cnt = 0;
-    for (int i = 0; i < g_app.all_games.count; i++) {
-        if (g_app.all_games.items[i].is_favourite &&
-            (!g_app.all_games.items[i].is_hidden || g_app.cfg.showHidden)) {
-            fav_cnt++;
+    static int s_cached_fav_cnt = 0;
+    static int s_cached_fav_total = -1;
+    static int s_cached_fav_hid = -1;
+    if (s_cached_fav_total != g_app.all_games.count || s_cached_fav_hid != g_app.cfg.showHidden ||
+        g_ui.settle <= 1 || g_ui.steam_focus == 1) {
+        int fc = 0;
+        for (int i = 0; i < g_app.all_games.count; i++) {
+            if (g_app.all_games.items[i].is_favourite &&
+                (!g_app.all_games.items[i].is_hidden || g_app.cfg.showHidden)) {
+                fc++;
+            }
         }
+        s_cached_fav_cnt = fc;
+        s_cached_fav_total = g_app.all_games.count;
+        s_cached_fav_hid = g_app.cfg.showHidden;
     }
+    int fav_cnt = s_cached_fav_cnt;
     int wn_cnt = 0;
     if (nt == 5) {
         GameList wn_tmp; gamelist_init(&wn_tmp);
@@ -951,15 +1018,46 @@ void view_deckish_draw(void) {
     int total_w = sum + pad_x * 2 * nt + gap * (nt - 1);
     float bx = floorf((SCREEN_W - (float)total_w) * 0.5f);
     float py = DK_PILL_Y + yoff;
+    static float s_dk_tab_x = -1.0f, s_dk_tab_w = 0.0f;
+    float bx_scan = bx;
+    for (int ti = 0; ti < nt; ti++) {
+        int tid = tab_ids[ti];
+        float pw = (float)(tab_tw[ti] + pad_x * 2);
+        if (g_ui.steam_tab == tid) {
+            if (s_dk_tab_x < 0.0f) { s_dk_tab_x = bx_scan; s_dk_tab_w = pw; }
+            else {
+                float dx = bx_scan - s_dk_tab_x, dw = pw - s_dk_tab_w;
+                s_dk_tab_x = (fabsf(dx) < 0.8f) ? bx_scan : (s_dk_tab_x + dx * 0.42f);
+                s_dk_tab_w = (fabsf(dw) < 0.8f) ? pw : (s_dk_tab_w + dw * 0.42f);
+            }
+            break;
+        }
+        bx_scan += pw + (float)gap;
+    }
     for (int ti = 0; ti < 5; ti++) g_ui.pill_hits[6 + ti] = (UiHitRect){0, 0, 0, 0, -1};
     for (int ti = 0; ti < nt; ti++) {
         int tid = tab_ids[ti];
         float tx2 = bx + (float)(tab_tw[ti] + pad_x * 2);
-        ui_ps5_round_rect(bx, py, tx2, py + DK_PILL_H, 17,
-                          (g_ui.steam_tab == tid) ? ui_steam_accent(235) : gfx_rgba(255, 255, 255, 38));
-        if (g_ui.steam_focus == 1 && s_sec == 1 && g_ui.steam_tab == tid) {
-            steam_outline_pill(bx - 3, py - 3, tx2 + 3, py + DK_PILL_H + 3, 2.0f, white);
+        ui_ps5_round_rect(bx, py, tx2, py + DK_PILL_H, 17, gfx_rgba(255, 255, 255, 38));
+        g_ui.pill_hits[6 + ti] = (UiHitRect){(int)bx, (int)py, (int)tx2, (int)(py + DK_PILL_H), tid};
+        bx = tx2 + (float)gap;
+    }
+    if (s_dk_tab_x >= 0.0f && s_dk_tab_w > 0.0f) {
+        float px0 = floorf(s_dk_tab_x + 0.5f), pw = floorf(s_dk_tab_w + 0.5f), py0 = py;
+        float ph = DK_PILL_H;
+        if (g_ui.steam_focus == 1 && s_sec == 1 && input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) {
+            float dx = pw * 0.015f, dy = ph * 0.015f;
+            px0 += dx; py0 += dy; pw -= 2.0f * dx; ph -= 2.0f * dy;
         }
+        ui_ps5_round_rect(px0, py0, px0 + pw, py0 + ph, 17, ui_steam_accent(235));
+        if (g_ui.steam_focus == 1 && s_sec == 1) {
+            ui_mf_outline(px0, py0, pw, ph, 17, white, 2, 1);
+        }
+    }
+    bx = floorf((SCREEN_W - (float)total_w) * 0.5f);
+    for (int ti = 0; ti < nt; ti++) {
+        int tid = tab_ids[ti];
+        float tx2 = bx + (float)(tab_tw[ti] + pad_x * 2);
         gfx_draw_text(bx + (float)pad_x, py + 5.0f, 20, white, steam_tab_label(tid));
         if (tid == 0 && wn_bw > 0) {
             float bgx = bx + (float)pad_x + (float)gfx_text_width(steam_tab_label(0), 20) + 8.0f;
@@ -970,7 +1068,6 @@ void view_deckish_draw(void) {
             ui_ps5_round_rect(bgx, py + 7.0f, bgx + (float)fav_bw, py + DK_PILL_H - 7.0f, 10, gfx_rgba(46, 178, 96, 255));
             gfx_draw_text_center(bgx + (float)fav_bw * 0.5f, py + 8.0f, 14, white, fav_num);
         }
-        g_ui.pill_hits[6 + ti] = (UiHitRect){(int)bx, (int)py, (int)tx2, (int)(py + DK_PILL_H), tid};
         bx = tx2 + (float)gap;
     }
     draw_steam_recent();
@@ -1006,11 +1103,11 @@ void view_deckish_update(void) {
             audio_play_deck_modal(false);
             return;
         }
-        if (input_pressed(SCE_CTRL_UP)) {
+        if (input_repeated(SCE_CTRL_UP)) {
             g_ui.store_item--;
             if (g_ui.store_item < 0) g_ui.store_item = 7;
             audio_play_click();
-        } else if (input_pressed(SCE_CTRL_DOWN)) {
+        } else if (input_repeated(SCE_CTRL_DOWN)) {
             g_ui.store_item++;
             if (g_ui.store_item >= 8) g_ui.store_item = 0;
             audio_play_click();
@@ -1029,8 +1126,18 @@ void view_deckish_update(void) {
         return;
     }
     if (g_ui.grid_mode) {
+        g_dk_search_focus = false;
         ui_grid_update_input();
         return;
+    }
+    if (g_dk_search_focus) {
+        if (input_get()->touch_just_pressed || input_pressed(SCE_CTRL_START) || input_pressed(SCE_CTRL_SELECT)) {
+            g_dk_search_focus = false;
+        } else {
+            if (input_accept_pressed()) { g_dk_search_focus = false; ui_open_search(); }
+            else if (input_pressed(SCE_CTRL_DOWN) || input_cancel_pressed()) { g_dk_search_focus = false; audio_play_click(); }
+            return;
+        }
     }
     if (input_pressed(SCE_CTRL_START)) {
         g_ui.store_open = true;
@@ -1042,6 +1149,7 @@ void view_deckish_update(void) {
         ui_open_search();
         return;
     }
+    if (input_cancel_pressed() && ui_clear_search()) return;
     if (input_cancel_pressed()) {
         audio_play_deck_tab();
         ui_grid_toggle_layout(false);
@@ -1189,6 +1297,12 @@ void view_deckish_update(void) {
         }
         if (input_pressed(SCE_CTRL_UP) && !s_hero) {
             s_hero = true;
+            audio_play_click();
+            gamelist_free(&scratch_fav);
+            return;
+        }
+        if (input_pressed(SCE_CTRL_UP) && s_hero && !s_stick_lock) {
+            g_dk_search_focus = true;
             audio_play_click();
             gamelist_free(&scratch_fav);
             return;

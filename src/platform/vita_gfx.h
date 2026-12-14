@@ -37,6 +37,8 @@ void gfx_fill_rect(float x, float y, float w, float h, unsigned int color);
 void gfx_draw_rect_outline(float x, float y, float w, float h, float thickness, unsigned int color);
 void gfx_draw_rounded_rect(float x, float y, float w, float h, float r, unsigned int color);
 void gfx_draw_rounded_rect_outline(float x, float y, float w, float h, float r, float thickness, unsigned int color);
+void gfx_draw_rounded_rect_outline_shimmer(float x, float y, float w, float h, float r, float thickness,
+                                           unsigned int base_color, unsigned int hi_color, float phase, bool halo, bool wide_bright);
 void gfx_draw_circle(float cx, float cy, float r, unsigned int color);
 void gfx_draw_ring(float cx, float cy, float r_outer, float r_inner, float start_deg, float end_deg, unsigned int color);
 void gfx_draw_gradient_v(float x, float y, float w, float h, unsigned int top_col, unsigned int bot_col);

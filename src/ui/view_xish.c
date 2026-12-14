@@ -136,20 +136,9 @@ static void xg_smooth_disc(float cx, float cy, int R, uint8_t alpha) {
     }
 }
 static void xg_smooth_ring(float cx, float cy, int R, unsigned int col) {
-    if (g_ui_assets.nsw_cat_ring_hl) {
-        int iw = (int)vita2d_texture_get_width(g_ui_assets.nsw_cat_ring_hl);
-        if (iw > 0) {
-            float base = (2.0f * (float)R) / ((float)iw * 70.0f / 76.0f);
-            float ks[2] = {1.0f, 0.955f};
-            for (int k = 0; k < 2; k++) {
-                float sc = base * ks[k];
-                float off = floorf((float)iw * sc * 0.5f + 0.5f);
-                vita2d_draw_texture_tint_scale(g_ui_assets.nsw_cat_ring_hl, cx - off, cy - off, sc, sc, col);
-            }
-            return;
-        }
-    }
-    gfx_draw_ring(cx, cy, (float)R, (float)(R - 2), 0.0f, 360.0f, col);
+    float r_in = (float)(R - 2);
+    if (r_in < 2.0f) r_in = 2.0f;
+    ui_mf_outline(cx - r_in, cy - r_in, r_in * 2.0f, r_in * 2.0f, (int)r_in, col, 2, 0);
 }
 static void draw_xg_row_header_and_clock(void) {
     unsigned int white = gfx_rgba(255, 255, 255, 255);
@@ -189,14 +178,23 @@ static void draw_xg_row_header_and_clock(void) {
         g_ui_assets.xish_gear
     };
     int on_i = g_ui.xg_strip_focus ? g_ui.xg_strip_sel : 0;
+    static float s_xg_strip_cx = -1000.0f;
+    if (on_i >= 1 && on_i <= 5) {
+        float tgt_cx = 480.0f + (float)(on_i - 3) * 60.0f;
+        if (s_xg_strip_cx < 0.0f) s_xg_strip_cx = tgt_cx;
+        else {
+            float d = tgt_cx - s_xg_strip_cx;
+            s_xg_strip_cx = (fabsf(d) < 0.5f) ? tgt_cx : (s_xg_strip_cx + d * 0.42f);
+        }
+        xg_smooth_disc(s_xg_strip_cx, cy, 25, 110);
+        xg_smooth_ring(s_xg_strip_cx, cy, 27, acc);
+    } else {
+        s_xg_strip_cx = -1000.0f;
+    }
     for (int i = 1; i <= 5; i++) {
         float cx = 480.0f + (float)(i - 3) * 60.0f;
         bool on = (i == on_i);
         float sz = on ? 32.0f : 28.0f;
-        if (on) {
-            xg_smooth_disc(cx, cy, 25, 110);
-            xg_smooth_ring(cx, cy, 27, acc);
-        }
         if (icons[i - 1]) {
             gfx_draw_image_scaled(icons[i - 1], cx - floorf(sz * 0.5f), cy - floorf(sz * 0.5f), sz, sz, on ? white : c_tab);
         }
@@ -274,15 +272,19 @@ static void draw_xbox_recent(void) {
             bool sel = (g_ui.xbox_focus == 1 && g_ui.xbox_rsel == i + 1);
             int cr = ui_cover_radius(XB_RWW, XB_RWH);
             if (sel) {
-                ui_mf_outline(cx, XB_RY, XB_RWW, XB_RWH, cr, ui_xbox_hl(255), 3, 3);
+                float ox = cx, oy = XB_RY, ow = XB_RWW, oh = XB_RWH;
+                if (input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) {
+                    float dx = ow * 0.015f, dy = oh * 0.015f;
+                    ox += dx; oy += dy; ow -= 2.0f * dx; oh -= 2.0f * dy;
+                }
+                ui_mf_cover_outline(ox, oy, ow, oh, cr, ui_xbox_hl(255), 3, 3);
             } else {
                 ui_ps5_round_rect(cx - 1, XB_RY - 1, cx + XB_RWW + 1, XB_RY + XB_RWH + 1, cr + 1, gfx_rgba(0, 0, 0, 90));
             }
             const char *rcp = ui_game_cover_path(rg, 2);
             vita2d_texture *cov = rcp[0] ? async_tex_request(rcp) : NULL;
-            if (!cov && !rg->has_cover) cov = g_ui_assets.noimg;
             if (cov) ui_draw_cover_rounded(cov, cx, XB_RY, XB_RWW, XB_RWH, 1, cr, true, white);
-            else gfx_fill_rect(cx, XB_RY, XB_RWW, XB_RWH, gfx_rgba(0, 0, 0, 90));
+            else ui_draw_skeleton_cover(cx, XB_RY, XB_RWW, XB_RWH, cr, 1.0f);
             if (sel) ui_draw_fav_pill(cx, XB_RY, XB_RWW, XB_RWH, rg, 255, "tr");
             ui_draw_new_badge(cx, XB_RY, XB_RWW, XB_RWH, rg, 1.0f);
             draw_xbox_wide_gradient(cx, XB_RY + XB_RWH - 40.0f, XB_RWW);
@@ -351,8 +353,15 @@ static void draw_xbox_hints(bool row_active) {
     float cy = XB_INFO_CY;
     unsigned int col = row_active ? gfx_rgba(255, 255, 255, 255) : gfx_rgba(190, 190, 200, 255);
     for (int i = 0; i < 3; i++) {
-        if (acts[i].ic) gfx_draw_image_scaled(acts[i].ic, bx, cy - 10.0f, 20, 20, gfx_rgba(255, 255, 255, 255));
-        gfx_draw_text(bx + 26.0f, cy - 9.0f, 14, col, acts[i].lbl);
+        bool hp = ui_hint_is_pressed(acts[i].ic);
+        float hsc = hp ? 0.97f : 1.0f;
+        float hdy = hp ? 1.0f : 0.0f;
+        if (acts[i].ic) {
+            float isz = 20.0f * hsc;
+            float ioff = (20.0f - isz) * 0.5f;
+            gfx_draw_image_scaled(acts[i].ic, bx + ioff, cy - 10.0f + ioff + hdy, isz, isz, gfx_rgba(255, 255, 255, 255));
+        }
+        gfx_draw_text(bx + 26.0f, cy - 9.0f + hdy, 14, col, acts[i].lbl);
         g_ui.pill_hits[acts[i].slot] = (UiHitRect){(int)(bx - 4), (int)(cy - 16), (int)(bx + w[i] + 4), (int)(cy + 16), acts[i].slot};
         bx += (float)w[i] + 18.0f;
     }
@@ -497,7 +506,6 @@ void view_xish_draw(void) {
             float h = XB_SM + (XB_LS - XB_SM) * t;
             const char *cp = ui_game_cover_path(g, shape);
             vita2d_texture *cov = cp[0] ? async_tex_request(cp) : NULL;
-            if (!cov && !g->has_cover) cov = g_ui_assets.noimg;
             float ratio = 1.0f;
             if (shape == 1) ratio = 0.875f;
             else if (shape == 0 && cov) {
@@ -533,6 +541,9 @@ void view_xish_draw(void) {
         }
     }
     bool row_active = (g_ui.xbox_focus == 0 && !g_ui.xg_strip_focus);
+    bool has_sel_ol = false;
+    float sel_ox = 0, sel_oy = 0, sel_ow = 0, sel_oh = 0;
+    int sel_cr = 0, sel_bw = 0;
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     g_ui.tile_hit_count = 0;
     for (int i = 0; i < nvis; i++) {
@@ -546,16 +557,27 @@ void view_xish_draw(void) {
                                   shape, &ix, &iy, &dw, &dh);
         }
         int bw = (int)floorf(3.0f * it->t + 0.5f);
+        if (bw > 0 && row_active) {
+            float csc = ui_press_scale(true);
+            if (csc < 1.0f) {
+                float dx = dw * (1.0f - csc) * 0.5f, dy = dh * (1.0f - csc) * 0.5f;
+                ix += dx; iy += dy; dw -= 2.0f * dx; dh -= 2.0f * dy;
+            }
+        }
         int cr = ui_cover_radius(dw, dh);
         if (bw > 0) {
-            ui_mf_outline(ix, iy, dw, dh, cr, ui_xbox_hl(row_active ? 255 : 120), bw, bw);
+            if (it->l == g_app.selected_index + 1) {
+                has_sel_ol = true;
+                sel_ox = ix; sel_oy = iy; sel_ow = dw; sel_oh = dh;
+                sel_cr = cr; sel_bw = bw;
+            }
         } else {
             ui_ps5_round_rect(ix - 1, iy - 1, ix + dw + 1, iy + dh + 1, cr + 1, gfx_rgba(0, 0, 0, 90));
         }
         if (it->icon) {
             ui_draw_cover_rounded(it->icon, it->x, it->y, it->w, it->h, shape, cr, !(it->t > 0.85f && !g_ui.fling.active), white);
         } else {
-            ui_ps5_round_rect(ix, iy, ix + dw, iy + dh, cr, gfx_rgba(0, 0, 0, 90));
+            ui_draw_skeleton_cover(ix, iy, dw, dh, cr, 1.0f);
         }
         if (row_active && it->t >= 0.5f) {
             ui_draw_fav_pill(ix, iy, dw, dh, g, (it->t >= 0.99f) ? 255 : (uint8_t)(255.0f * it->t), "tr");
@@ -576,6 +598,10 @@ void view_xish_draw(void) {
         if (g_ui.tile_hit_count < 32) {
             g_ui.tile_hits[g_ui.tile_hit_count++] = (UiHitRect){(int)ix, (int)iy, (int)(ix + dw), (int)(iy + dh), it->idx};
         }
+    }
+    if (has_sel_ol) {
+        if (row_active) ui_draw_cover_shine(sel_ox, sel_oy, sel_ow, sel_oh, sel_cr, 1.0f);
+        ui_mf_cover_outline(sel_ox, sel_oy, sel_ow, sel_oh, sel_cr, ui_xbox_hl(row_active ? 255 : 120), sel_bw, sel_bw);
     }
     draw_xbox_hints(row_active);
     const GameEntry *shown = focused ? focused : &def->items[p - 1];
@@ -647,6 +673,7 @@ void view_xish_update(void) {
     if (input_pressed(SCE_CTRL_START))  { audio_play_click(); g_app.show_menu = 2; return; }
     if (input_pressed(SCE_CTRL_SELECT)) { ui_open_search(); return; }
     if (input_pressed(SCE_CTRL_SQUARE)) { ui_step_category(input_held(SCE_CTRL_DOWN) ? -1 : 1); return; }
+    if (input_cancel_pressed() && ui_clear_search()) return;
     if (input_cancel_pressed()) { ui_grid_toggle_layout(false); return; }
     const GameList *def = &g_app.active_view_list;
     int total = def->count;

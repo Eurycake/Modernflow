@@ -183,8 +183,8 @@ int main(int argc, char *argv[]) {
             ui_category_preloader_tick();
         } else if (async_tex_set_burst(false), !ui_boot_anim_done()) {
             async_tex_tick_ex(1, 128 * 1024);
-        } else if (g_ui.fling.active) {
-            async_tex_tick_ex(1, 512 * 1024);
+        } else if (ui_is_fast_scrolling()) {
+            async_tex_tick_ex(0, 0);
         } else {
             async_tex_tick(1);
             ui_category_preloader_tick();

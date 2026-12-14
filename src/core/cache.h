@@ -26,6 +26,7 @@ void cache_load_collections(void);
 void cache_save_collections_manifest(void);
 void cache_save_collection(int col_idx);
 int  cache_create_collection(const char *display_name);
+const char *cache_original_title(const GameEntry *g);
 void cache_rename_collection(int col_idx, const char *new_name);
 void cache_delete_collection(int col_idx);
 void cache_add_to_collection(int col_idx, const GameEntry *g);

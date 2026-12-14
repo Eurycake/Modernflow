@@ -1,61 +1,24 @@
-# Change log
+# Changelog
 
-## v0.5.2
+## v0.5.3 - 2026-12-14
+- **Highlights & Animations:** Orbiting shimmer and outer halo on cover focus outlines, diagonal cover shine sweep, `0.97×` press-scale pulse, smooth highlight glide in menus/tabs, and `180ms` ease-out menu/dropdown transitions.
+- **Themed In-App Keyboards:** Custom keyboards for PSish, DECKish, NSWish, and Xish with Vita button icons, click sounds, symbol/accent pages, and row-based D-pad/stick navigation.
+- **PSish:** Game logo rise/fade-in on selection change; shared cover motion and selection between Game Library peek and grid.
+- **NSWish:** Navigable Software and Groups header tabs (`L`/`R`), category picker, Filter (`Square`), Search (`Select`), cover-collage group cards (`Rename` / `Pin` / `Delete`), `nsw_card.png` icon, and dark-only styling.
+- **DECKish & Xish:** Top search icon reachable with `Up` from DECKish hero view; cached playtime/size/favorite counts; smooth glide on DECKish tabs and Xish category strip.
+- **Settings & Core:** Theme & Appearance hides inapplicable options per theme; Back/Cancel clears search results; renamed games preserve original titles (`original_titles.dat`) so artwork stays linked across rescans; deferred texture freeing and 85 MB VRAM cap with outward cover preloading.
 
-### Fixes
-- **Details > Category tab:** now has "Override Category" and "Add to Collection", with a "+ Add New" option.
-- **Details > Artwork tab:** "Download All Artwork" now shows real download progress, not just a moving bar.
-- **Settings > Scanning & Emulators:** installing the RetroFlow Adrenaline Launcher VPK no longer hangs or crashes the Vita. It shows an install screen and tells you when it is done.
-- **Backup Themes & Settings:** now also backs up the artwork you set (covers, backgrounds, logos, custom art, icons).
-- **Swap X and O buttons:** now works everywhere: menus, system dialogs, keyboard, button icons and on-screen hints.
+## v0.5.2 - 2026-12-12
+- Details > Category tab: added "Override Category" and "Add to Collection" with "+ Add New".
+- Details > Artwork tab: live download progress for single and batch artwork downloads.
+- Settings > Scanning & Emulators: fixed RetroFlow Adrenaline Launcher VPK install stability and progress screen.
+- Backup/Restore: now includes artwork folders (`COVERS`, `BACKGROUNDS`, `LOGOS`, `CUSTOM`, `ICONS`) and `art_sources.dat`.
+- Swap X/O: applied app-wide across menus, system dialogs, keyboard, button icons, hints, and Recovery Tools.
 
-### Install
-Copy `ModernFlow v0.5.2.vpk` to your Vita, then open it in VitaShell to install.
+## v0.5.1 - 2026-12-11
+- Added Vita Auto Launcher (`VitaAutoLauncher.suprx`) and Black cover (`ValCover.skprx`) plugin support with per-job conflict handling.
+- Added Background Transition modes, per-theme Cover Size, and Highlight Zoom options.
+- Faster boot preload and 4x MSAA / smoother rounded edges.
 
-## v0.5.1
-### Cover Size
-The game covers can be bigger or smaller. You can pick Small, Default,
-Large or X-Large. This is set for each theme alone. So a big cover on one
-theme does not change the other themes. The layout moves to keep big
-covers inside the screen.
-
-### Highlight
-There is a new "Highlight Zoom" setting. It sets how much the selected
-cover grows when you point at it. You can turn it Off, or pick Small,
-Default, Large or X-Large. This is also saved for each theme.
-
-### Background Transition
-Before, the background picture changed in one fixed way. Now you can pick
-from 7 ways it changes. For example: a soft crossfade, a slide, a fade to
-black, a zoom, a wipe, or a blur. Crossfade is the new default. You find
-it under Theme and Appearance.
-
-### Clearer UI
-- Edges and curves are smoother. The rounded covers now use true curves.
-- "Rectangle" cover shape is now called "Portrait". It is easier to
-  understand.
-- The Plugins page is new. It has three cards with check marks and one
-  "Apply and restart" button.
-- "PS Vita Settings" and some other apps opened with an error. They now
-  open as they should.
-- The start-up animation is faster. The covers load before it starts.
-
-### 3 usable plugins
-The Plugins page now shows three groups:
-
-1. **Modernflow Return** and **Launch on boot**
-2. **Return to Launcher**
-3. **Vita Auto Launcher** and **Black cover**
-
-Modernflow Return, Return to Launcher and Vita Auto Launcher all do the
-same job: they open ModernFlow again after a game closes. So only one of
-the three can be on. If you turn one on, the app turns the other two off.
-"Launch on boot" and "Black cover" work next to them. A fourth plugin,
-BetterTrackPlug, is separate and always free to use.
-
-### Install
-Copy the VPK to your PS Vita. Open it with VitaShell.
-
-## v0.5.0
-ModernFlow C v0.5.0 for PS Vita. Install with VitaShell.
-
+## v0.5.0 - 2026-12-10
+- Initial ModernFlow C native release.

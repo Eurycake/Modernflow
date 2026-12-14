@@ -182,6 +182,65 @@ bool cache_exists(void) {
 bool cache_native_exists(void) {
     return sys_does_file_exist(MF_NATIVE_CACHE_PATH);
 }
+typedef struct { int app_type; char name[256]; char title[256]; } OrigTitle;
+static OrigTitle *s_orig = NULL;
+static int s_orig_n = 0, s_orig_cap = 0;
+#define ORIG_FILE MF_DATA_DIR "/original_titles.dat"
+const char *cache_original_title(const GameEntry *g) {
+    for (int i = 0; i < s_orig_n; i++) {
+        if (s_orig[i].app_type == g->app_type && strcmp(s_orig[i].name, g->name) == 0) return s_orig[i].title;
+    }
+    return NULL;
+}
+static bool orig_add(int app_type, const char *name, const char *title) {
+    if (s_orig_n >= s_orig_cap) {
+        int cap = s_orig_cap ? s_orig_cap * 2 : 32;
+        OrigTitle *p = realloc(s_orig, (size_t)cap * sizeof(OrigTitle));
+        if (!p) return false;
+        s_orig = p;
+        s_orig_cap = cap;
+    }
+    s_orig[s_orig_n].app_type = app_type;
+    snprintf(s_orig[s_orig_n].name, 256, "%s", name);
+    snprintf(s_orig[s_orig_n].title, 256, "%s", title);
+    s_orig_n++;
+    return true;
+}
+static void orig_remember(const GameEntry *g) {
+    if (!g->apptitle[0] || cache_original_title(g)) return;
+    if (!orig_add(g->app_type, g->name, g->apptitle)) return;
+    FILE *fp = fopen(ORIG_FILE, "a");
+    if (!fp) return;
+    fprintf(fp, "%d\t%s\t%s\n", g->app_type, g->name, g->apptitle);
+    fclose(fp);
+}
+static void orig_load(void) {
+    s_orig_n = 0;
+    FILE *fp = fopen(ORIG_FILE, "r");
+    if (!fp) return;
+    char line[600];
+    while (fgets(line, sizeof(line), fp)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        char *a = strchr(line, '\t');
+        char *b = a ? strchr(a + 1, '\t') : NULL;
+        if (!b) continue;
+        *a = '\0';
+        *b = '\0';
+        orig_add(atoi(line), a + 1, b + 1);
+    }
+    fclose(fp);
+}
+static void resolve_renamed_art(GameEntry *g) {
+    static GameEntry t;
+    t = *g;
+    t.icon_path[0] = '\0';
+    scanner_resolve_artwork_paths(&t);
+    if (t.has_cover && t.icon_path[0] && sys_does_file_exist(t.icon_path)) {
+        snprintf(g->icon_path, sizeof(g->icon_path), "%s", t.icon_path);
+        g->has_cover = true;
+    }
+    if (t.icon2_path[0]) snprintf(g->icon2_path, sizeof(g->icon2_path), "%s", t.icon2_path);
+}
 static void apply_user_metadata_to_entry(GameEntry *g) {
     g->is_favourite = config_is_favorite(g->name);
     g->compat_status = config_compat_get(g);
@@ -194,7 +253,9 @@ static void apply_user_metadata_to_entry(GameEntry *g) {
     }
     for (int r = 0; r < s_rename_n; r++) {
         if (s_renames[r].app_type == g->app_type && strcmp(s_renames[r].name, g->name) == 0) {
+            if (strcmp(g->apptitle, s_renames[r].new_title) != 0) orig_remember(g);
             snprintf(g->apptitle, sizeof(g->apptitle), "%s", s_renames[r].new_title);
+            resolve_renamed_art(g);
             break;
         }
     }
@@ -342,6 +403,7 @@ void cache_remove_from_recently_played(const GameEntry *g) {
     }
 }
 void cache_load_renamed_games(void) {
+    orig_load();
     s_rename_n = 0;
     GameList tmp;
     gamelist_init(&tmp);
@@ -371,6 +433,7 @@ void cache_set_renamed_game(const GameEntry *g, const char *new_title) {
         }
     }
     if (!found) {
+        orig_remember(g);
         if (s_rename_n >= s_rename_cap) {
             s_rename_cap = s_rename_cap == 0 ? 32 : s_rename_cap * 2;
             s_renames = realloc(s_renames, (size_t)s_rename_cap * sizeof(RenameRec));

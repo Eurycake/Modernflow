@@ -290,7 +290,7 @@ bool cam_scan_sgdb_api_key(char *out_key, size_t max_len) {
         gfx_fill_rect(0, gy + gh, SCREEN_W, SCREEN_H - (gy + gh), scrim);
         gfx_fill_rect(0, gy, gx, gh, scrim);
         gfx_fill_rect(gx + gw, gy, SCREEN_W - (gx + gw), gh, scrim);
-        gfx_draw_rect_outline(gx, gy, gw, gh, 2.5f, gfx_rgba(74, 178, 255, 240));
+        ui_mf_outline(gx, gy, gw, gh, 0, gfx_rgba(74, 178, 255, 240), 3, 0);
         gfx_draw_text_center(SCREEN_W * 0.5f, 34.0f, 22, gfx_rgba(255, 255, 255, 255),
                              lang_get(LK_Scan_SGDB_key_title));
         gfx_draw_text_clipped(40.0f, 68.0f, 880.0f, 16, gfx_rgba(210, 224, 244, 255), status_msg);

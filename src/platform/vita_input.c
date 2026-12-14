@@ -11,6 +11,8 @@
 #include <psp2/system_param.h>
 #include <psp2/common_dialog.h>
 #include "core/lang.h"
+#include "ui/keyboard.h"
+#include "ui/ui_common.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -184,6 +186,11 @@ static void apply_dialog_buttons(void) {
 }
 bool input_ime_run(const char *title, const char *initial_text, char *out_utf8, size_t max_len) {
     if (!out_utf8 || max_len == 0) return false;
+    if (g_app.cfg.ps5ViewStyle != VIEW_CARTRIDGE) {
+        bool ok = keyboard_run(g_app.cfg.ps5ViewStyle, title, initial_text, out_utf8, max_len);
+        drain_input_after_dialog();
+        return ok;
+    }
     uint16_t u16_title[128];
     uint16_t u16_init[512];
     uint16_t u16_res[512];

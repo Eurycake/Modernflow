@@ -24,6 +24,11 @@ static int   s_dk_prev_menu = -1;
 static float s_dk_fade = 0.0f;
 static float s_smooth_scroll = 0.0f;
 static int   s_prev_menu = -1;
+static float s_row_hl_y = -1.0f;
+static float s_xs_hl_y = -1.0f;
+static float s_ns_hl_y = -1.0f;
+static float s_mini_hl_y = -1.0f;
+static int   s_mini_prev_menu = -1;
 static float s_mini_box_h = 0.0f;
 static float s_mini_top_m = 0.0f;
 static float s_mini_sel_y0 = 0.0f;
@@ -57,10 +62,13 @@ static struct {
     MskinDdToggleFn on_toggle;
     void *user;
     char header[96];
+    uint64_t open_ms;
+    float hl_y;
 } s_dd;
 static struct {
     bool active;
     char msg[160];
+    uint64_t open_ms;
     uint64_t until_ms;
 } s_toast;
 static struct {
@@ -233,15 +241,23 @@ static void draw_xs_sidebar(int sidx, bool main_focused) {
     const char *labels[MSKIN_SIDE_COUNT];
     get_side_labels(labels);
     unsigned int acc = ui_xbox_hl(255);
+    if (sidx >= 0 && sidx < MSKIN_SIDE_COUNT) {
+        float tgt = xs_side_y(sidx);
+        if (s_xs_hl_y < 0.0f) s_xs_hl_y = tgt;
+        else {
+            float d = tgt - s_xs_hl_y;
+            if (fabsf(d) < 0.8f) s_xs_hl_y = tgt;
+            else s_xs_hl_y += d * 0.42f;
+        }
+        float hy = floorf(s_xs_hl_y + 0.5f);
+        gfx_fill_rect(0, hy, XS_SW - 1.0f, 36.0f, main_focused ? gfx_rgba(54, 54, 54, 255) : gfx_rgba(40, 40, 40, 255));
+        gfx_fill_rect(XS_SW - 4.0f, hy, 4.0f, 36.0f, acc);
+    }
     for (int i = 0; i < MSKIN_SIDE_COUNT; i++) {
         float ry = xs_side_y(i);
         bool sel = (sidx == i);
         char fitted[128];
         gfx_fit_text(fitted, sizeof(fitted), labels[i], 20, XS_SW - 48.0f);
-        if (sel) {
-            gfx_fill_rect(0, ry, XS_SW - 1.0f, 36.0f, main_focused ? gfx_rgba(54, 54, 54, 255) : gfx_rgba(40, 40, 40, 255));
-            gfx_fill_rect(XS_SW - 4.0f, ry, 4.0f, 36.0f, acc);
-        }
         gfx_draw_text(26.0f, ry + 6.0f, 20, sel ? gfx_rgba(255, 255, 255, 255) : gfx_rgba(206, 206, 206, 255), fitted);
         if (i == 3 || i == 5) {
             gfx_fill_rect(20.0f, ry + 41.0f, XS_SW - 40.0f, 1.0f, gfx_rgba(58, 58, 58, 255));
@@ -259,15 +275,26 @@ static void draw_xs_sidebar(int sidx, bool main_focused) {
 static void draw_ns_sidebar(int sidx, bool main_focused) {
     const char *labels[MSKIN_SIDE_COUNT];
     get_side_labels(labels);
+    if (sidx >= 0 && sidx < MSKIN_SIDE_COUNT) {
+        float tgt = ns_side_y(sidx);
+        if (s_ns_hl_y < 0.0f) s_ns_hl_y = tgt;
+        else {
+            float d = tgt - s_ns_hl_y;
+            if (fabsf(d) < 0.8f) s_ns_hl_y = tgt;
+            else s_ns_hl_y += d * 0.42f;
+        }
+        float hy = floorf(s_ns_hl_y + 0.5f);
+        if (main_focused) {
+            draw_ns_box(50.0f, 300.0f, hy, hy + 37.0f);
+        } else {
+            gfx_fill_rect(62.0f, hy + 3.0f, 3.0f, 30.0f, gfx_rgba(0, 222, 176, 255));
+        }
+    }
     for (int i = 0; i < MSKIN_SIDE_COUNT; i++) {
         float ry = ns_side_y(i);
         char fitted[128];
         gfx_fit_text(fitted, sizeof(fitted), labels[i], 20, 222.0f);
-        if (main_focused && i == sidx) {
-            draw_ns_box(50.0f, 300.0f, ry, ry + 37.0f);
-            gfx_draw_text(74.0f, ry + 7.0f, 20, gfx_rgba(255, 255, 255, 255), fitted);
-        } else if (!main_focused && i == sidx) {
-            gfx_fill_rect(62.0f, ry + 3.0f, 3.0f, 30.0f, gfx_rgba(0, 222, 176, 255));
+        if (!main_focused && i == sidx) {
             gfx_draw_text(74.0f, ry + 7.0f, 20, gfx_rgba(0, 222, 176, 255), fitted);
         } else {
             gfx_draw_text(74.0f, ry + 7.0f, 20, gfx_rgba(255, 255, 255, 255), fitted);
@@ -289,6 +316,7 @@ void mskin_begin_page(int menu_id, const char *title, int sel, int count, int me
     MskinKind kind = mskin_kind_for_menu(menu_id);
     if (!is_preview && menu_id != s_prev_menu) {
         s_smooth_scroll = 0.0f;
+        s_row_hl_y = -1.0f;
         s_prev_menu = menu_id;
         s_dk_fade = 0.0f;
     }
@@ -396,7 +424,7 @@ void mskin_begin_page(int menu_id, const char *title, int sel, int count, int me
     } else {
         ui_draw_background(NULL, 0.58f);
         gfx_draw_rounded_rect(54.0f, 30.0f, 852.0f, 448.0f, 10.0f, ui_panel_color(235));
-        gfx_draw_rounded_rect_outline(54.0f, 30.0f, 852.0f, 448.0f, 10.0f, 1.5f, ui_theme_color(180));
+        ui_mf_outline(54.0f, 30.0f, 852.0f, 448.0f, 10, ui_theme_color(180), 2, 0);
         gfx_draw_text(78.0f, 43.0f, 22, gfx_rgba(255, 255, 255, 255), title ? title : "");
         gfx_fill_rect(60.0f, 78.0f, 840.0f, 1.0f, gfx_rgba(255, 255, 255, 60));
     }
@@ -418,9 +446,22 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
     int st = g_app.cfg.ps5ViewStyle;
     MskinKind kind = g_mskin.is_preview ? MSK_SIDE : mskin_kind_for_menu(g_mskin.menu_id);
     float yy = abs_y - g_mskin.scroll;
+    float press_inset = (selected && !g_mskin.is_preview && input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) ? 10.0f : 0.0f;
     float sh = g_mskin.shift_x;
     float y_box0 = yy - 10.0f;
     float y_box1 = y_box0 + 47.0f;
+    float hy0 = y_box0, hy1 = y_box1;
+    if (selected && !g_mskin.is_preview) {
+        float tgt_abs = abs_y - 10.0f;
+        if (s_row_hl_y < 0.0f) s_row_hl_y = tgt_abs;
+        else {
+            float hd = tgt_abs - s_row_hl_y;
+            if (fabsf(hd) < 0.8f) s_row_hl_y = tgt_abs;
+            else s_row_hl_y += hd * 0.42f;
+        }
+        hy0 = floorf(s_row_hl_y - g_mskin.scroll + 0.5f);
+        hy1 = hy0 + 47.0f;
+    }
     float cy0 = (g_mskin.content_y0 > 0.0f) ? g_mskin.content_y0 : 78.0f;
     float cy1 = (g_mskin.content_y1 > cy0)  ? g_mskin.content_y1 : 484.0f;
     bool is_dd = s_next_row_dd;
@@ -457,7 +498,7 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
     gfx_set_clip(0, (int)cy0, 960, (int)(cy1 - cy0));
     if (st == VIEW_PSISH) {
         if (selected && !g_mskin.is_preview) {
-            draw_ps5_sel_pill(60.0f, 900.0f, y_box0, y_box1);
+            draw_ps5_sel_pill(60.0f + press_inset, 900.0f - press_inset, hy0 + press_inset * 0.12f, hy1 - press_inset * 0.12f);
         } else {
             gfx_fill_rect(116.0f, y_box1 - 1.0f, 766.0f, 1.0f, gfx_rgba(255, 255, 255, 34));
         }
@@ -481,7 +522,7 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
         float bx0 = (kind == MSK_SIDE) ? (DK_SIDE_W + 8.0f) : 60.0f;
         float bx1 = (kind == MSK_SIDE) ? 936.0f : 900.0f;
         if (selected && !g_mskin.is_preview) {
-            gfx_fill_rect(bx0, y_box0, bx1 - bx0, 47.0f, gfx_rgba(78, 84, 94, 255));
+            gfx_fill_rect(bx0 + press_inset, hy0 + press_inset * 0.12f, (bx1 - bx0) - 2.0f * press_inset, 47.0f - press_inset * 0.24f, gfx_rgba(78, 84, 94, 255));
         } else {
             gfx_fill_rect(60.0f + sh, y_box1 - 1.0f, 840.0f - sh, 1.0f, gfx_rgba(255, 255, 255, 28));
         }
@@ -505,9 +546,9 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
         float tx0 = (kind == MSK_SIDE) ? XS_TX0 : 48.0f;
         float tx1 = XS_TX1;
         if (selected && !g_mskin.is_preview) {
-            draw_xs_box(tx0, tx1, y_box0 + 3.0f, y_box1 - 3.0f);
+            draw_xs_box(tx0 + press_inset, tx1 - press_inset, hy0 + 3.0f + press_inset * 0.1f, hy1 - 3.0f - press_inset * 0.1f);
         } else {
-            gfx_fill_rect(tx0, yy - 7.0f, tx1 - tx0, 41.0f, gfx_rgba(46, 46, 46, 255));
+            gfx_fill_rect(tx0, yy - 7.0f, tx1 - tx0, 41.0f, gfx_rgba(46, 46, 46, 150));
         }
         float tx = 78.0f + sh;
         if (icon) {
@@ -531,7 +572,7 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
         float dl = (kind == MSK_SIDE) ? 350.0f : 60.0f;
         float dr = (kind == MSK_SIDE) ? 896.0f : 900.0f;
         if (selected && !g_mskin.is_preview) {
-            draw_ns_box(dl, dr, y_box0, y_box1);
+            draw_ns_box(dl + press_inset, dr - press_inset, hy0 + press_inset * 0.12f, hy1 - press_inset * 0.12f);
         } else {
             gfx_fill_rect(dl, yy + 36.0f, dr - dl, 1.0f, gfx_rgba(84, 84, 84, 255));
         }
@@ -560,7 +601,7 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
         unsigned int row_txt = (selected && !g_mskin.is_preview && bright_hl)
                              ? gfx_rgba(16, 20, 28, 255) : txt_col;
         if (selected && !g_mskin.is_preview) {
-            gfx_fill_rect(60.0f, y_box0, 832.0f, 47.0f, hl);
+            gfx_fill_rect(60.0f + press_inset, hy0 + press_inset * 0.12f, 832.0f - 2.0f * press_inset, 47.0f - press_inset * 0.24f, hl);
         } else {
             gfx_fill_rect(72.0f, y_box1 - 1.0f, 808.0f, 1.0f, gfx_rgba(255, 255, 255, 40));
         }
@@ -599,17 +640,21 @@ void mskin_draw_footer_hints(const MskinFooterItem *items, int count, bool dk_st
     unsigned int col = dk_style ? gfx_rgba(240, 244, 250, 255) : gfx_rgba(245, 248, 255, 255);
     for (int i = 0; i < count; i++) {
         if (!items[i].label || !items[i].label[0]) continue;
+        bool pressed = ui_hint_is_pressed(items[i].icon);
+        float sc = pressed ? 0.97f : 1.0f;
+        float dy = pressed ? 1.0f : 0.0f;
         float tw = (float)gfx_text_width(items[i].label, 20);
         float tx = xr - tw;
-        gfx_draw_text(tx, 508.0f, 20, col, items[i].label);
+        gfx_draw_text(tx, 508.0f + dy, 20, col, items[i].label);
         float iw = 22.0f;
         if (items[i].icon) {
             iw = (float)vita2d_texture_get_width(items[i].icon);
             float ih = (float)vita2d_texture_get_height(items[i].icon);
             if (iw <= 0.0f) iw = 22.0f;
             if (ih <= 0.0f) ih = 22.0f;
-            float iy = 508.0f + (20.0f - ih) * 0.5f + 1.0f;
-            gfx_draw_image(items[i].icon, tx - 8.0f - iw, iy);
+            float iy = 508.0f + (20.0f - ih) * 0.5f + 1.0f + dy;
+            float dw = iw * sc, dh = ih * sc;
+            gfx_draw_image_scaled(items[i].icon, tx - 8.0f - iw + (iw - dw) * 0.5f, iy + (ih - dh) * 0.5f, dw, dh, col);
         }
         xr = tx - 8.0f - iw - 32.0f;
     }
@@ -693,6 +738,10 @@ void mskin_end_page(int visible_rows_ps5, int scroll_idx_ps5, int total_rows_ps5
 }
 void mskin_begin_mini(int menu_id, const char *title, int num_items, int sel, float x_margin) {
     int st = g_app.cfg.ps5ViewStyle;
+    if (menu_id != s_mini_prev_menu) {
+        s_mini_hl_y = -1.0f;
+        s_mini_prev_menu = menu_id;
+    }
     g_mskin.menu_id = menu_id;
     g_mskin.sel = sel;
     g_mskin.count = num_items;
@@ -763,16 +812,27 @@ void mskin_draw_mini_row(int row_idx, const char *label, const char *value, bool
     float ry1 = ry0 + 47.0f;
     float ty = 92.0f + (float)row_idx * 47.0f + s_mini_text_off;
     if (selected) {
+        if (s_mini_hl_y < 0.0f) s_mini_hl_y = ry0;
+        else {
+            float hd = ry0 - s_mini_hl_y;
+            if (fabsf(hd) < 0.8f) s_mini_hl_y = ry0;
+            else s_mini_hl_y += hd * 0.42f;
+        }
+        float mhy0 = floorf(s_mini_hl_y + 0.5f);
+        float mhy1 = mhy0 + 47.0f;
+        float pin = input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS) ? 8.0f : 0.0f;
+        float mbx0 = bx0 + pin, mbx1 = bx1 - pin;
+        mhy0 += pin * 0.12f; mhy1 -= pin * 0.12f;
         if (st == VIEW_PSISH) {
-            draw_ps5_sel_pill(bx0, bx1, ry0, ry1);
+            draw_ps5_sel_pill(mbx0, mbx1, mhy0, mhy1);
         } else if (st == VIEW_DECKISH) {
-            ui_ps5_round_rect(bx0 + 10.0f, ry0 + 3.0f, bx1 - 10.0f, ry1 - 3.0f, 9, gfx_rgba(66, 70, 78, 255));
+            ui_ps5_round_rect(mbx0 + 10.0f, mhy0 + 3.0f, mbx1 - 10.0f, mhy1 - 3.0f, 9, gfx_rgba(66, 70, 78, 255));
         } else if (st == VIEW_XISH) {
-            draw_xs_box(bx0, bx1, ry0, ry1);
+            draw_xs_box(mbx0, mbx1, mhy0, mhy1);
         } else if (st == VIEW_NSWISH) {
-            draw_ns_box(bx0, bx1, ry0, ry1);
+            draw_ns_box(mbx0, mbx1, mhy0, mhy1);
         } else {
-            gfx_fill_rect(bx0, ry0, bx1 - bx0, 47.0f, ui_theme_color(240));
+            gfx_fill_rect(mbx0, mhy0, mbx1 - mbx0, mhy1 - mhy0, ui_theme_color(240));
         }
     }
     if (g_mskin.row_hit_count < 64) {
@@ -871,6 +931,8 @@ void mskin_dd_open(int menu_id, int row_idx, const MskinDdOpt *opts, int count, 
     s_dd.on_commit = on_commit;
     s_dd.on_toggle = on_toggle;
     s_dd.user = user;
+    s_dd.open_ms = sys_get_time_ms();
+    s_dd.hl_y = -1.0f;
 }
 void mskin_dd_open_at(float anchor_x0, float anchor_y0, float anchor_x1, float anchor_y1, bool right_flyout,
                       const MskinDdOpt *opts, int count, int cur_1based, MskinDdCommitFn on_commit, void *user) {
@@ -897,6 +959,8 @@ void mskin_dd_open_at(float anchor_x0, float anchor_y0, float anchor_x1, float a
     s_dd.on_commit = on_commit;
     s_dd.on_toggle = NULL;
     s_dd.user = user;
+    s_dd.open_ms = sys_get_time_ms();
+    s_dd.hl_y = -1.0f;
 }
 void mskin_dd_open_at_multi(float anchor_x0, float anchor_y0, float anchor_x1, float anchor_y1, bool right_flyout,
                             const MskinDdOpt *opts, int count, int cur_1based,
@@ -915,7 +979,8 @@ void mskin_dd_set_header(const char *header) {
 void mskin_toast_show(const char *msg, uint32_t duration_ms) {
     if (!msg || !msg[0]) { s_toast.active = false; return; }
     snprintf(s_toast.msg, sizeof(s_toast.msg), "%s", msg);
-    s_toast.until_ms = sys_get_time_ms() + (uint64_t)(duration_ms > 0 ? duration_ms : 3000);
+    s_toast.open_ms = sys_get_time_ms();
+    s_toast.until_ms = s_toast.open_ms + (uint64_t)(duration_ms > 0 ? duration_ms : 3000);
     s_toast.active = true;
 }
 static void dd_finish_multi_close(void) {
@@ -1184,19 +1249,25 @@ static void draw_themed_card(float x0, float top, float x1b, float bot,
 }
 static void mskin_toast_draw(void) {
     if (!s_toast.active) return;
-    if (sys_get_time_ms() >= s_toast.until_ms) {
+    uint64_t now = sys_get_time_ms();
+    if (now >= s_toast.until_ms) {
         s_toast.active = false;
         return;
     }
+    float t_in = ui_ease_out_cubic((float)(now - s_toast.open_ms) / 180.0f);
+    float rem = (float)(s_toast.until_ms - now);
+    float t_out = (rem < 144.0f) ? ui_ease_out_cubic(rem / 144.0f) : 1.0f;
+    float anim = fminf(t_in, t_out);
+    float sc = 0.95f + 0.05f * anim;
     unsigned int edge, box, txt_col, acc_col;
     dd_theme_colors(&edge, &box, &txt_col, &acc_col);
     float tw = (float)gfx_text_width(s_toast.msg, 18);
-    float w = fminf(820.0f, fmaxf(260.0f, tw + 44.0f));
-    float h = 42.0f;
+    float w = fminf(820.0f, fmaxf(260.0f, tw + 44.0f)) * sc;
+    float h = 42.0f * sc;
     float x0 = floorf((SCREEN_W - w) * 0.5f);
-    float top = 454.0f;
-    draw_themed_card(x0, top, x0 + w, top + h, 0.0f, SCREEN_H, edge, box);
-    gfx_draw_text_clipped(x0 + 22.0f, top + 11.0f, w - 44.0f, 18, txt_col, s_toast.msg);
+    float top = 454.0f + (1.0f - anim) * 8.0f;
+    draw_themed_card(x0, top, x0 + w, top + h, 0.0f, SCREEN_H, ui_alpha_mul(edge, anim), ui_alpha_mul(box, anim));
+    gfx_draw_text_clipped(x0 + 22.0f * sc, top + 11.0f * sc, w - 44.0f * sc, 18, ui_alpha_mul(txt_col, anim), s_toast.msg);
 }
 void mskin_dd_draw(void) {
     mskin_toast_draw();
@@ -1216,12 +1287,21 @@ void mskin_dd_draw(void) {
     float x0 = s_dd.gx0, x1b = s_dd.gx1;
     float top = s_dd.grows - 7.0f - hdrH;
     float bot = top + (float)V * rowH + 14.0f + hdrH;
+    float dd_elapsed = (float)(sys_get_time_ms() - s_dd.open_ms);
+    float dd_anim = ui_ease_out_cubic(dd_elapsed / 180.0f);
+    float dd_sc = 0.95f + 0.05f * dd_anim;
+    float orig_x = s_dd.center ? (x0 + x1b) * 0.5f : (s_dd.anchored ? (s_dd.right_flyout ? x0 : x1b) : x1b);
+    float orig_y = s_dd.center ? (top + bot) * 0.5f : top;
+    x0 = orig_x + (x0 - orig_x) * dd_sc;
+    x1b = orig_x + (x1b - orig_x) * dd_sc;
+    top = orig_y + (top - orig_y) * dd_sc;
+    bot = orig_y + (bot - orig_y) * dd_sc;
     if (s_dd.center) {
-        gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, gfx_rgba(0, 0, 0, 128));
+        gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, ui_alpha_mul(gfx_rgba(0, 0, 0, 128), dd_anim));
     }
     unsigned int edge, box, txt_col, acc_col;
     dd_theme_colors(&edge, &box, &txt_col, &acc_col);
-    draw_themed_card(x0, top, x1b, bot, clipTop, clipBot, edge, box);
+    draw_themed_card(x0, top, x1b, bot, clipTop, clipBot, ui_alpha_mul(edge, dd_anim), ui_alpha_mul(box, dd_anim));
     if (s_dd.header[0] && top + 4.0f >= clipTop) {
         gfx_draw_text_clipped(x0 + 14.0f, top + 8.0f, (x1b - x0) - 28.0f, 17, acc_col, s_dd.header);
         gfx_fill_rect(x0 + 10.0f, top + 31.0f, (x1b - x0) - 20.0f, 1.0f, gfx_rgba(255, 255, 255, 36));
@@ -1229,33 +1309,44 @@ void mskin_dd_draw(void) {
     for (int k = 0; k < V; k++) {
         int i = s_dd.top + k + 1;
         if (i > s_dd.count) break;
-        float y = s_dd.grows + (float)k * rowH;
+        float y = orig_y + ((s_dd.grows + (float)k * rowH) - orig_y) * dd_sc;
+        float row_stagger = ui_ease_out_cubic((dd_elapsed - (float)k * 30.0f) / 150.0f);
+        y += (1.0f - row_stagger) * 4.0f;
         bool whole = (y >= clipTop && y + rowH <= clipBot);
         bool selected = (i == s_dd.sel);
         if (selected) {
+            if (s_dd.hl_y < 0.0f) s_dd.hl_y = y;
+            else {
+                float hd = y - s_dd.hl_y;
+                if (fabsf(hd) < 0.8f) s_dd.hl_y = y;
+                else s_dd.hl_y += hd * 0.42f;
+            }
+            float dhy = floorf(s_dd.hl_y + 0.5f);
+            float dpin = input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS) ? 6.0f : 0.0f;
+            float dx0 = x0 + dpin, dx1 = x1b - dpin;
             if (nsw) {
-                float a0 = fmaxf(clipTop, y), a1 = fminf(clipBot, y + rowH);
-                if (a1 > a0) gfx_fill_rect(x0 + 4.0f, a0, (x1b - x0) - 8.0f, a1 - a0, gfx_rgba(38, 184, 226, 255));
-                a0 = fmaxf(clipTop, y + 3.0f); a1 = fminf(clipBot, y + rowH - 3.0f);
-                if (a1 > a0) gfx_fill_rect(x0 + 7.0f, a0, (x1b - x0) - 14.0f, a1 - a0, gfx_rgba(22, 26, 30, 255));
+                float a0 = fmaxf(clipTop, dhy), a1 = fminf(clipBot, dhy + rowH);
+                if (a1 > a0) gfx_fill_rect(dx0 + 4.0f, a0, (dx1 - dx0) - 8.0f, a1 - a0, gfx_rgba(38, 184, 226, 255));
+                a0 = fmaxf(clipTop, dhy + 3.0f); a1 = fminf(clipBot, dhy + rowH - 3.0f);
+                if (a1 > a0) gfx_fill_rect(dx0 + 7.0f, a0, (dx1 - dx0) - 14.0f, a1 - a0, gfx_rgba(22, 26, 30, 255));
             } else if (xsh) {
-                float a0 = fmaxf(clipTop, y), a1 = fminf(clipBot, y + rowH);
-                if (a1 > a0) draw_xs_box(x0 + 4.0f, x1b - 4.0f, a0, a1);
+                float a0 = fmaxf(clipTop, dhy), a1 = fminf(clipBot, dhy + rowH);
+                if (a1 > a0) draw_xs_box(dx0 + 4.0f, dx1 - 4.0f, a0, a1);
             } else if (ps) {
-                if (whole) draw_ps5_sel_pill(x0 + 6.0f, x1b - 6.0f, y, y + rowH);
+                if (whole) draw_ps5_sel_pill(dx0 + 6.0f, dx1 - 6.0f, dhy, dhy + rowH);
                 else {
-                    float a0 = fmaxf(clipTop, y), a1 = fminf(clipBot, y + rowH);
-                    if (a1 > a0) gfx_fill_rect(x0 + 6.0f, a0, (x1b - x0) - 12.0f, a1 - a0, gfx_rgba(30, 31, 40, 255));
+                    float a0 = fmaxf(clipTop, dhy), a1 = fminf(clipBot, dhy + rowH);
+                    if (a1 > a0) gfx_fill_rect(dx0 + 6.0f, a0, (dx1 - dx0) - 12.0f, a1 - a0, gfx_rgba(30, 31, 40, 255));
                 }
             } else if (dk) {
-                if (whole) ui_ps5_round_rect(x0 + 6.0f, y + 2.0f, x1b - 6.0f, y + rowH - 2.0f, 7, gfx_rgba(66, 74, 88, 255));
+                if (whole) ui_ps5_round_rect(dx0 + 6.0f, dhy + 2.0f, dx1 - 6.0f, dhy + rowH - 2.0f, 7, gfx_rgba(66, 74, 88, 255));
                 else {
-                    float a0 = fmaxf(clipTop, y), a1 = fminf(clipBot, y + rowH);
-                    if (a1 > a0) gfx_fill_rect(x0 + 4.0f, a0, (x1b - x0) - 8.0f, a1 - a0, gfx_rgba(66, 74, 88, 255));
+                    float a0 = fmaxf(clipTop, dhy), a1 = fminf(clipBot, dhy + rowH);
+                    if (a1 > a0) gfx_fill_rect(dx0 + 4.0f, a0, (dx1 - dx0) - 8.0f, a1 - a0, gfx_rgba(66, 74, 88, 255));
                 }
             } else {
-                float a0 = fmaxf(clipTop, y), a1 = fminf(clipBot, y + rowH);
-                if (a1 > a0) ui_ps5_round_rect(x0 + 5.0f, a0 + 1.0f, x1b - 5.0f, a1 - 1.0f, 6, ui_theme_color(235));
+                float a0 = fmaxf(clipTop, dhy), a1 = fminf(clipBot, dhy + rowH);
+                if (a1 > a0) ui_ps5_round_rect(dx0 + 5.0f, a0 + 1.0f, dx1 - 5.0f, a1 - 1.0f, 6, ui_theme_color(235));
             }
         }
         if (whole) {
@@ -1277,7 +1368,7 @@ void mskin_dd_draw(void) {
                     item_col = gfx_rgba(16, 20, 28, 255);
                 }
             }
-            gfx_draw_text(tx, y + 7.0f, 21, item_col, fitted);
+            gfx_draw_text(tx, y + 7.0f, 21, ui_alpha_mul(item_col, row_stagger), fitted);
             if (s_dd.multi) {
                 float bx = x1b - 40.0f;
                 float by = y + (rowH - 22.0f) * 0.5f;

@@ -42,6 +42,8 @@ typedef enum {
 } NswCatIconId;
 typedef struct {
     vita2d_texture *btn_x;
+    vita2d_texture *btn_select;
+    vita2d_texture *btn_start;
     vita2d_texture *btn_o;
     vita2d_texture *btn_square;
     vita2d_texture *btn_triangle;
@@ -249,6 +251,7 @@ const char *ui_get_effective_bg_path(const GameEntry *g);
 const char *ui_get_deckish_enlarged_path(const GameEntry *g);
 const char *ui_resolve_art_source_preview(const GameEntry *g, int kind, int src, int cover_shape, char *buf, size_t max_len);
 void ui_preload_nearby_art(const GameList *list, int sel_idx, int cover_shape, bool wrap);
+bool ui_is_fast_scrolling(void);
 float ui_intro_dt(void);
 void ui_boot_preload(void);
 void ui_boot_preload_async(void);
@@ -283,6 +286,7 @@ unsigned int ui_nsw_theme(uint8_t a);
 unsigned int ui_nsw_hl(uint8_t a);
 unsigned int ui_nsw_panel(void);
 bool         ui_nsw_is_light(void);
+void         ui_nsw_draw_card_icon(float x, float y);
 const char  *ui_hl_label(int idx);
 unsigned int ui_theme_color(uint8_t alpha);
 unsigned int ui_panel_color(uint8_t alpha);
@@ -291,6 +295,7 @@ unsigned int ui_text_primary(void);
 unsigned int ui_text_muted(void);
 void ui_ps5_round_rect(float x1, float y1, float x2, float y2, int r, unsigned int color);
 void ui_mf_outline(float ix, float iy, float dw, float dh, int cr, unsigned int color, int thick, int gap);
+void ui_mf_cover_outline(float ix, float iy, float dw, float dh, int cr, unsigned int color, int thick, int gap);
 void ui_cover_shape_bounds(float x, float y, float w, float h, int iw, int ih, int shape,
                            float *ox, float *oy, float *ow, float *oh);
 int  ui_cover_radius(float w, float h);
@@ -300,6 +305,8 @@ void ui_no_connection_popup(void);
 void ui_draw_cover_with_shape(const vita2d_texture *tex, float x, float y, float w, float h, int shape, unsigned int tint);
 void ui_draw_cover_rounded(const vita2d_texture *tex, float x, float y, float w, float h,
                            int shape, int r, bool coarse, unsigned int tint);
+void ui_draw_skeleton_cover(float x, float y, float w, float h, int cr, float alpha);
+void ui_draw_cover_shine(float x, float y, float w, float h, int cr, float alpha);
 void ui_draw_cover_tile(const GameEntry *g, float x, float y, float w, float h,
                         bool selected, bool draw_reflection, bool draw_badges, float alpha);
 void ui_draw_compat_pill(float ix, float iy, float dw, float dh, const GameEntry *g, uint8_t alpha);
@@ -319,7 +326,9 @@ void ui_draw_footer_hint(float x, float y, vita2d_texture *icon, const char *lab
 void ui_select_category(int showcat);
 void ui_step_category(int dir);
 void ui_jump_alpha(int dir);
-void ui_open_search(void);
+bool ui_open_search(void);
+bool ui_clear_search(void);
+extern bool g_dk_search_focus;
 void ui_open_random_game(void);
 bool ui_launch_default_app(const char *kind);
 bool ui_launch_default_app_at(const char *kind, float ax0, float ay0, float ax1, float ay1, bool right_flyout);
@@ -328,6 +337,13 @@ void ui_fling_release(int view, int focus);
 void ui_fling_tick(int seq_total);
 float ui_ps5_ie(float delay, float dur, bool full);
 float ui_ps5_tile_off(float x);
+float ui_ease_out_cubic(float t);
+float ui_ease_in_out_cubic(float t);
+float ui_rubber_band(float over, float limit);
+unsigned int ui_alpha_mul(unsigned int col, float alpha);
+bool ui_hint_is_pressed(const vita2d_texture *icon);
+float ui_press_scale(bool active);
+void ui_glide_rect(float *sx, float *sy, float *sw, float *sh, float tx, float ty, float tw, float th);
 void ui_music_scan_and_start(void);
 void ui_music_tick(void);
 const char *ui_game_cover_path(const GameEntry *g, int shape);

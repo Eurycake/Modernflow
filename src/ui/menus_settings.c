@@ -601,6 +601,15 @@ static void dd_set_view_style(int sel, void *u) {
         ui_boot_preload();
     }
 }
+static int theme_rows(int st, int reset_item, int *vis) {
+    int n = 0;
+    for (int i = 0; i <= reset_item; i++) {
+        if ((st == VIEW_PSISH || st == VIEW_XISH) && (i == 4 || i == 5)) continue;
+        if (st == VIEW_CARTRIDGE && (i == 3 || (i >= 7 && i < reset_item))) continue;
+        vis[n++] = i;
+    }
+    return n;
+}
 static void dd_set_theme_color(int sel, void *u) {
     (void)u;
     int v = sel - 1;
@@ -1036,15 +1045,18 @@ void menus_settings_update(void) {
         int o = page_has_back_row(4) ? 1 : 0;
         bool has_edges = (st != VIEW_PSISH);
         int reset_item = has_edges ? 11 : 10;
-        int cnt = o + reset_item + 1;
+        int vis[14];
+        int nvis = theme_rows(st, reset_item, vis);
+        int cnt = o + nvis;
         nav_list(cnt, 8);
         if (touched_row >= 0 && touched_row < cnt) s_sel = touched_row;
-        if (s_sel - o != reset_item) s_reset_armed = false;
+        if (s_sel >= cnt) s_sel = cnt - 1;
+        if (s_sel - o != nvis - 1) s_reset_armed = false;
         if (input_cancel_pressed()) { config_save(); back_to(2); return; }
         bool act = input_accept_pressed() || (touched_row >= 0);
         if (act) {
             if (o && s_sel == 0) { config_save(); back_to(2); return; }
-            int item = s_sel - o;
+            int item = vis[s_sel - o];
             switch (item) {
                 case 0: open_theme_style_dd(s_sel); break;
                 case 1:
@@ -1779,7 +1791,8 @@ static void draw_menu4(bool is_preview, int sel, int scroll) {
     bool has_edges = (st != VIEW_PSISH);
     int reset_item = has_edges ? 11 : 10;
     int cnt = o + reset_item + 1;
-    mskin_begin_page(4, lang_get(LK_Page_Theme_Appearance), sel, cnt, s_menu2_last, is_preview);
+    int tv[14];
+    mskin_begin_page(4, lang_get(LK_Page_Theme_Appearance), sel, o + theme_rows(st, reset_item, tv), s_menu2_last, is_preview);
     const char *lbls[14];
     char vals[14][128];
     bool is_dd[14];
@@ -1830,6 +1843,16 @@ static void draw_menu4(bool is_preview, int sel, int scroll) {
     lbls[r] = "Reset Theme: ";
     snprintf(vals[r], 128, "%s", s_reset_armed ? "Press Select again to confirm" : "Select to reset");
     r++;
+    int vis[14];
+    int nvis = theme_rows(st, reset_item, vis);
+    for (int i = 0; i < nvis; i++) {
+        int from = o + vis[i];
+        if (from == o + i) continue;
+        lbls[o + i] = lbls[from];
+        memcpy(vals[o + i], vals[from], sizeof(vals[0]));
+        is_dd[o + i] = is_dd[from];
+    }
+    cnt = o + nvis;
     for (int i = 0; i < cnt; i++) {
         if (is_dd[i]) mskin_mark_dropdown();
         mskin_draw_row(i, 92.0f + (float)i * 47.0f, lbls[i], vals[i], sel == i, NULL, false);
@@ -2101,7 +2124,7 @@ void menus_settings_draw(void) {
         mskin_draw_row(0, 92.0f, lang_get(LK_Back_Chevron), NULL, true, NULL, false);
         float ytxt = 139.0f;
         if (m == 18) {
-            snprintf(val, sizeof(val), "ModernFlow version v0.52 Native C  |  Sounds %s",
+            snprintf(val, sizeof(val), "ModernFlow version v0.53 Native C  |  Sounds %s",
                      g_app.cfg.setSounds ? "On" : "Off");
             mskin_draw_row_text(78.0f, 139.0f, 22, gfx_rgba(255, 255, 255, 255), val);
             ytxt = 186.0f;
@@ -2213,7 +2236,7 @@ void menus_settings_draw(void) {
             bool any = false;
             for (int i = 0; i < n; i++) any = any || s_want[first + i];
             gfx_draw_rounded_rect(cx, cy, cw, colh, 12.0f, gfx_rgba(255, 255, 255, 10));
-            gfx_draw_rounded_rect_outline(cx, cy, cw, colh, 12.0f, any ? 2.0f : 1.0f, any ? gfx_rgba(50, 150, 60, 220) : gfx_rgba(255, 255, 255, 45));
+            ui_mf_outline(cx, cy, cw, colh, 12, any ? gfx_rgba(50, 150, 60, 220) : gfx_rgba(255, 255, 255, 45), any ? 2 : 1, 0);
             gfx_draw_text_clipped(cx + 12.0f, cy + 8.0f, cw - 24.0f, 18, white, col_title[c]);
             gfx_draw_text_clipped(cx + 12.0f, cy + 30.0f, cw - 24.0f, 14, grey, col_sub[c]);
             for (int i = 0; i < n; i++) {
@@ -2222,10 +2245,9 @@ void menus_settings_draw(void) {
                 bool on = s_want[k], sel = (s_sel == k);
                 bool disabled = (k == PS_COVER && !s_want[PS_VAL]);
                 gfx_draw_rounded_rect(sx, sy, sw, subh, 8.0f, on ? gfx_rgba(40, 120, 50, 70) : gfx_rgba(255, 255, 255, sel ? 22 : 6));
-                gfx_draw_rounded_rect_outline(sx, sy, sw, subh, 8.0f, sel ? 2.0f : 1.0f,
-                                              sel ? gfx_rgba(255, 255, 255, 235) : on ? gfx_rgba(50, 150, 60, 200) : gfx_rgba(255, 255, 255, 60));
+                ui_mf_outline(sx, sy, sw, subh, 8, sel ? gfx_rgba(255, 255, 255, 235) : on ? gfx_rgba(50, 150, 60, 200) : gfx_rgba(255, 255, 255, 60), sel ? 2 : 1, 0);
                 float bx = sx + 8.0f, by = sy + 8.0f;
-                gfx_draw_rounded_rect_outline(bx, by, 16.0f, 16.0f, 3.0f, 1.5f, on ? green : disabled ? dim : white);
+                ui_mf_outline(bx, by, 16.0f, 16.0f, 3, on ? green : disabled ? dim : white, 2, 0);
                 if (on) for (int t = 0; t < 2; t++) {
                     gfx_draw_line(bx + 3.5f, by + 8.0f + t, bx + 6.5f, by + 11.0f + t, green);
                     gfx_draw_line(bx + 6.5f, by + 11.0f + t, bx + 12.5f, by + 4.5f + t, green);
@@ -2241,10 +2263,9 @@ void menus_settings_draw(void) {
             float ty = cy + colh + 8.0f, th = 48.0f, tw = x1 - x0;
             bool on = s_want[PS_TRK], sel = (s_sel == PS_TRK);
             gfx_draw_rounded_rect(x0, ty, tw, th, 8.0f, on ? gfx_rgba(40, 120, 50, 70) : gfx_rgba(255, 255, 255, sel ? 22 : 6));
-            gfx_draw_rounded_rect_outline(x0, ty, tw, th, 8.0f, sel ? 2.0f : 1.0f,
-                                          sel ? gfx_rgba(255, 255, 255, 235) : on ? gfx_rgba(50, 150, 60, 200) : gfx_rgba(255, 255, 255, 60));
+            ui_mf_outline(x0, ty, tw, th, 8, sel ? gfx_rgba(255, 255, 255, 235) : on ? gfx_rgba(50, 150, 60, 200) : gfx_rgba(255, 255, 255, 60), sel ? 2 : 1, 0);
             float bx = x0 + 12.0f, by = ty + 8.0f;
-            gfx_draw_rounded_rect_outline(bx, by, 16.0f, 16.0f, 3.0f, 1.5f, on ? green : white);
+            ui_mf_outline(bx, by, 16.0f, 16.0f, 3, on ? green : white, 2, 0);
             if (on) for (int t = 0; t < 2; t++) {
                 gfx_draw_line(bx + 3.5f, by + 8.0f + t, bx + 6.5f, by + 11.0f + t, green);
                 gfx_draw_line(bx + 6.5f, by + 11.0f + t, bx + 12.5f, by + 4.5f + t, green);
@@ -2271,7 +2292,7 @@ void menus_settings_draw(void) {
             bool sel = (s_sel == PS_APPLY);
             bool any = ps_pending() || plugins_reboot_needed();
             gfx_draw_rounded_rect(bx, by, bw, bh, 8.0f, gfx_rgba(255, 255, 255, sel ? 60 : 14));
-            gfx_draw_rounded_rect_outline(bx, by, bw, bh, 8.0f, sel ? 2.0f : 1.0f, gfx_rgba(255, 255, 255, sel ? 235 : 110));
+            ui_mf_outline(bx, by, bw, bh, 8, gfx_rgba(255, 255, 255, sel ? 235 : 110), sel ? 2 : 1, 0);
             float tw = (float)gfx_text_width("Apply and restart", 17);
             gfx_draw_text(bx + (bw - tw) * 0.5f, by + 7.0f, 17, gfx_rgba(255, 255, 255, any ? 255 : 120), "Apply and restart");
             mskin_add_hit((int)bx, (int)by, (int)(bx + bw), (int)(by + bh), PS_APPLY);

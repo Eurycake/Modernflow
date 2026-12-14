@@ -10,7 +10,7 @@
 #include <string.h>
 #define MAX_TEX_CACHE    896
 #define MAX_REQ_QUEUE    256
-#define NUM_TEX_WORKERS  3
+#define NUM_TEX_WORKERS  2
 typedef struct {
     char path[512];
     uint32_t hash;
@@ -39,8 +39,33 @@ typedef struct {
 } TexJob;
 static TexCacheSlot s_cache[MAX_TEX_CACHE];
 static size_t s_total_vram = 0;
-static size_t s_max_vram = 64 * 1024 * 1024;
+static size_t s_max_vram = 85 * 1024 * 1024;
 static uint64_t s_frame_tick = 1;
+#define DEFER_FREE_MAX 64
+static struct { vita2d_texture *tex; uint64_t retire_tick; } s_defer_free[DEFER_FREE_MAX];
+static int s_defer_count = 0;
+static void drain_deferred_frees(bool force_all) {
+    if (s_defer_count <= 0) return;
+    if (force_all) vita2d_wait_rendering_done();
+    int keep = 0;
+    for (int i = 0; i < s_defer_count; i++) {
+        if (force_all || s_frame_tick >= s_defer_free[i].retire_tick) {
+            if (s_defer_free[i].tex) vita2d_free_texture(s_defer_free[i].tex);
+        } else {
+            s_defer_free[keep++] = s_defer_free[i];
+        }
+    }
+    s_defer_count = keep;
+}
+static void defer_free_texture(vita2d_texture *t) {
+    if (!t) return;
+    if (s_defer_count >= DEFER_FREE_MAX) {
+        drain_deferred_frees(true);
+    }
+    s_defer_free[s_defer_count].tex = t;
+    s_defer_free[s_defer_count].retire_tick = s_frame_tick + 2;
+    s_defer_count++;
+}
 static TexJob s_queue[MAX_REQ_QUEUE];
 static int s_q_count = 0;
 static char s_in_flight[NUM_TEX_WORKERS][512];
@@ -343,7 +368,7 @@ void async_tex_init(size_t max_vram_bytes) {
         char tname[32];
         snprintf(tname, sizeof(tname), "mf_tex_w%d", i);
         int wid = i;
-        s_threads[i] = sceKernelCreateThread(tname, async_worker, 0x10000103, 0x20000, 0, 0, NULL);
+        s_threads[i] = sceKernelCreateThread(tname, async_worker, 0x10000108, 0x20000, 0, 0, NULL);
         if (s_threads[i] >= 0) {
             sceKernelStartThread(s_threads[i], sizeof(wid), &wid);
         }
@@ -376,7 +401,6 @@ void async_tex_bump_generation(void) {
     sceKernelUnlockMutex(s_mutex, 1);
 }
 static void evict_lru_if_needed(size_t needed_bytes) {
-    bool waited = false;
     while (s_total_vram + needed_bytes > s_max_vram) {
         int victim = -1;
         uint64_t oldest = UINT64_MAX;
@@ -387,11 +411,7 @@ static void evict_lru_if_needed(size_t needed_bytes) {
             }
         }
         if (victim < 0) break;
-        if (!waited) {
-            vita2d_wait_rendering_done();
-            waited = true;
-        }
-        vita2d_free_texture(s_cache[victim].tex);
+        defer_free_texture(s_cache[victim].tex);
         s_total_vram -= s_cache[victim].vram_bytes;
         memset(&s_cache[victim], 0, sizeof(TexCacheSlot));
     }
@@ -418,8 +438,7 @@ static int alloc_cache_slot(void) {
         }
     }
     if (s_cache[victim].tex) {
-        vita2d_wait_rendering_done();
-        vita2d_free_texture(s_cache[victim].tex);
+        defer_free_texture(s_cache[victim].tex);
         s_total_vram -= s_cache[victim].vram_bytes;
     }
     memset(&s_cache[victim], 0, sizeof(TexCacheSlot));
@@ -517,7 +536,7 @@ void async_tex_preload(const char *path) {
 }
 static struct { TexJob *job; vita2d_texture *tex; uint32_t row; size_t bytes; } s_up = { NULL, NULL, 0, 0 };
 static void up_abort(void) {
-    if (s_up.tex) { vita2d_wait_rendering_done(); vita2d_free_texture(s_up.tex); }
+    if (s_up.tex) { defer_free_texture(s_up.tex); }
     if (s_up.job) { free(s_up.job->rgba); free(s_up.job); }
     s_up.job = NULL; s_up.tex = NULL; s_up.row = 0; s_up.bytes = 0;
 }
@@ -530,6 +549,7 @@ static bool s_up_active_path(const char *path) {
 }
 void async_tex_tick_ex(int max_uploads_per_frame, size_t max_bytes_per_frame) {
     s_frame_tick++;
+    drain_deferred_frees(false);
     if (max_uploads_per_frame <= 0) max_uploads_per_frame = 4;
     if (max_bytes_per_frame == 0) max_bytes_per_frame = 2 * 1024 * 1024;
     size_t slice = max_bytes_per_frame;

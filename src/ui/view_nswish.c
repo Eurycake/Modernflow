@@ -306,18 +306,14 @@ static int get_circle_items(int *out_cats, int max_cats, int *out_cur) {
     *out_cur = cur;
     return n;
 }
-static void nsw_draw_vita_card_icon(float x, float y, unsigned int col) {
-    const float W = 18.0f, H = 22.0f;
-    const unsigned int dark = gfx_rgba(10, 8, 32, 255);
-    for (int r = 0; r < (int)H; r++) {
-        int cut = 5 - r;
-        if (cut < 0) cut = 0;
-        gfx_fill_rect(x, y + (float)r, W - (float)cut, 1.0f, col);
+void ui_nsw_draw_card_icon(float x, float y) {
+    static vita2d_texture *tex;
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        tex = gfx_load_image("app0:/DATA/nsw_card.png");
     }
-    gfx_fill_rect(x + 3.0f, y + 7.0f, 12.0f, 7.0f, dark);
-    gfx_fill_rect(x + 4.0f, y + 8.0f, 10.0f, 5.0f, col);
-    for (int i = 0; i < 4; i++)
-        gfx_fill_rect(x + 3.0f + 3.5f * (float)i, y + 16.0f, 2.0f, 4.0f, dark);
+    if (tex) gfx_draw_image(tex, x, y);
 }
 static NswCatIconId nsw_cat_icon_id(int cat) {
     if (cat == 0) return NSW_CAT_RING;
@@ -661,6 +657,10 @@ void view_nswish_draw(void) {
         }
     }
     unsigned int white = gfx_rgba(255, 255, 255, 255);
+    bool has_sel_ol = false;
+    float sel_ox = 0, sel_oy = 0, sel_ow = 0, sel_oh = 0;
+    int sel_cr = 0, sel_gap = 0;
+    uint8_t sel_ea = 255;
     g_ui.tile_hit_count = 0;
     for (int i = 0; i < nlist; i++) {
         NswTile *it = &list[i];
@@ -669,16 +669,15 @@ void view_nswish_draw(void) {
         bool is_all_sw = (!is_cart && it->l == total + 1);
         if (is_all_sw) {
             if (x + w > 0 && x < SCREEN_W) {
-                float dia = floorf(w * 0.70f + 0.5f);
-                float ccx = x + floorf(w * 0.5f), ccy = y + floorf(w * 0.5f);
-                float bx0 = ccx - floorf(dia * 0.5f), by0 = ccy - floorf(dia * 0.5f);
-                if (it->t > 0.05f && g_ui_assets.nsw_cat_ring_hl) {
-                    float iw = (float)vita2d_texture_get_width(g_ui_assets.nsw_cat_ring_hl);
-                    float sc = (dia + 20.0f) / (iw > 0 ? iw : 76.0f);
+                float dia = w * 0.70f;
+                float ccx = x + w * 0.5f, ccy = y + w * 0.5f;
+                float bx0 = ccx - dia * 0.5f, by0 = ccy - dia * 0.5f;
+                int cir_r = (int)ceilf(dia * 0.5f);
+                if (it->t > 0.05f) {
                     uint8_t ha = (uint8_t)(255.0f * fminf(1.0f, it->t * 1.5f));
-                    vita2d_draw_texture_tint_scale(g_ui_assets.nsw_cat_ring_hl, bx0 - 10, by0 - 10, sc, sc, ui_nsw_hl(ha));
+                    ui_mf_outline(bx0, by0, dia, dia, cir_r, ui_nsw_hl(ha), 2, 2);
                 }
-                ui_ps5_round_rect(bx0, by0, bx0 + dia, by0 + dia, (int)(dia * 0.5f), gfx_rgba(184, 190, 192, 190));
+                ui_ps5_round_rect(bx0, by0, bx0 + dia, by0 + dia, cir_r, gfx_rgba(184, 190, 192, 190));
                 float sq = floorf(dia * 0.19f), th = fmaxf(2.0f, floorf(dia * 0.032f)), gp = fmaxf(3.0f, floorf(dia * 0.045f));
                 float gx0 = ccx - sq - floorf(gp * 0.5f), gy0 = ccy - sq - floorf(gp * 0.5f);
                 for (int rr = 0; rr < 2; rr++) {
@@ -700,7 +699,6 @@ void view_nswish_draw(void) {
             int cshape = is_cart ? 2 : g_app.cfg.viewCoverShape[VIEW_NSWISH];
             const char *cp = ui_game_cover_path(g, cshape);
             vita2d_texture *cov = cp[0] ? async_tex_request(cp) : NULL;
-            if (!cov && !g->has_cover) cov = g_ui_assets.noimg;
             if (is_cart) {
                 float bx, by, bw, bh;
                 cart_draw_tile(cart_art_index_for_type(g->app_type), cov, x, y, w, it->t, &bx, &by, &bw, &bh);
@@ -719,15 +717,29 @@ void view_nswish_draw(void) {
                                                (int)vita2d_texture_get_width(cov),
                                                (int)vita2d_texture_get_height(cov),
                                                shape, &bx, &by, &bw, &bh);
+                if (it->t > 0.5f && g_ui.nsw_focus == 0) {
+                    float csc = ui_press_scale(true);
+                    if (csc < 1.0f) {
+                        float dsw = slotW * (1.0f - csc) * 0.5f, dsh = slotH * (1.0f - csc) * 0.5f;
+                        slotX += dsw; slotY += dsh; slotW -= 2.0f * dsw; slotH -= 2.0f * dsh;
+                        float dbw = bw * (1.0f - csc) * 0.5f, dbh = bh * (1.0f - csc) * 0.5f;
+                        bx += dbw; by += dbh; bw -= 2.0f * dbw; bh -= 2.0f * dbh;
+                    }
+                }
                 int cr = ui_cover_radius(bw, bh);
                 if (it->t > 0.05f) {
-                    uint8_t ea = (uint8_t)(255.0f * fminf(1.0f, it->t * 1.5f));
-                    int gap = (int)(inset - 2.0f); if (gap > 3) gap = 3; if (gap < 0) gap = 0;
-                    ui_mf_outline(bx, by, bw, bh, cr, ui_nsw_hl(ea), 2, gap);
+                    if (it->l == g_app.selected_index + 1) {
+                        has_sel_ol = true;
+                        sel_ox = bx; sel_oy = by; sel_ow = bw; sel_oh = bh;
+                        sel_cr = cr;
+                        sel_ea = (uint8_t)(255.0f * fminf(1.0f, it->t * 1.5f));
+                        sel_gap = (int)(inset - 2.0f); if (sel_gap > 3) sel_gap = 3; if (sel_gap < 0) sel_gap = 0;
+                    }
                 } else {
                     ui_ps5_round_rect(bx - 1, by - 1, bx + bw + 1, by + bh + 1, cr + 1, gfx_rgba(10, 8, 32, 255));
                 }
                 if (cov) ui_draw_cover_rounded(cov, slotX, slotY, slotW, slotH, shape, cr, (it->t <= 0.0f || g_ui.fling.active), white);
+                else ui_draw_skeleton_cover(bx, by, bw, bh, cr, 1.0f);
                 g_ui_cover_subpixel = false;
                 if (g_ui.nsw_focus == 0 && it->t >= 0.5f) {
                     ui_draw_fav_pill(bx, by, bw, bh, g, (it->t >= 0.99f) ? 255 : (uint8_t)(255.0f * it->t), "tl");
@@ -738,6 +750,10 @@ void view_nswish_draw(void) {
                 g_ui.tile_hits[g_ui.tile_hit_count++] = (UiHitRect){(int)x, (int)y, (int)(x + w), (int)(y + w), it->idx};
             }
         }
+    }
+    if (has_sel_ol) {
+        if (g_ui.nsw_focus == 0) ui_draw_cover_shine(sel_ox, sel_oy, sel_ow, sel_oh, sel_cr, (float)sel_ea / 255.0f);
+        ui_mf_cover_outline(sel_ox, sel_oy, sel_ow, sel_oh, sel_cr, ui_nsw_hl(sel_ea), 2, sel_gap);
     }
     const GameEntry *sel_game = &def->items[p - 1];
     const char *title = virtual_selected ? lang_get(LK_All_Software) : sel_game->apptitle;
@@ -785,7 +801,7 @@ void view_nswish_draw(void) {
         int tw = gfx_text_width(fit, 25);
         float tag_x = on_left ? (hx + SEL - 18.0f) : hx;
         float tx0   = on_left ? (tag_x - 10.0f - (float)tw) : (hx + 28.0f);
-        nsw_draw_vita_card_icon(tag_x, hy + 4.0f, ui_nsw_theme(255));
+        ui_nsw_draw_card_icon(tag_x - 2.0f, hy + 2.0f);
         gfx_draw_text(tx0, hy, 25, white, fit);
     }
     float label_y = rec_open ? 293.0f : (497.0f + yoff);
@@ -823,6 +839,13 @@ void view_nswish_draw(void) {
             int clw = gfx_text_width(clfit, 14);
             float lx = fmaxf(16.0f, fminf(lcenter - floorf((float)clw * 0.5f), 944.0f - (float)clw));
             gfx_draw_text(lx, 460.0f + yoff, 14, white, clfit);
+            static float s_nsw_cir_x = -1.0f;
+            float tgt_cx = cx0 + (float)((cur_c - first) * 72);
+            if (s_nsw_cir_x < 0.0f) s_nsw_cir_x = tgt_cx;
+            else {
+                float dx = tgt_cx - s_nsw_cir_x;
+                s_nsw_cir_x = (fabsf(dx) < 0.8f) ? tgt_cx : (s_nsw_cir_x + dx * 0.42f);
+            }
             g_ui.cat_hit_count = 0;
             for (int i = first; i < first + vis; i++) {
                 int c = cats[i];
@@ -832,32 +855,37 @@ void view_nswish_draw(void) {
                 if (c == -3) {
                     g_ui.top_store_hit = (UiHitRect){(int)x1, (int)cy0, (int)(x1 + 60), (int)(cy0 + 60), -3};
                 }
-                ui_ps5_round_rect(x1, cy0, x1 + 60.0f, cy0 + 60.0f, 30, gfx_rgba(184, 190, 192, 190));
-                if (sel_c && g_ui_assets.nsw_cat_ring_hl) {
-                    ui_mf_outline(x1, cy0, 60.0f, 60.0f, 30, gfx_rgba(184, 190, 192, 255), 2, 2);
-                }
+                float csc = (sel_c && g_ui.nsw_focus == 1 && input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) ? 0.97f : 1.0f;
+                float csz = 60.0f * csc, coff = (60.0f - csz) * 0.5f;
+                float cxp = x1 + coff, cyp = cy0 + coff;
+                ui_ps5_round_rect(cxp, cyp, cxp + csz, cyp + csz, (int)(30.0f * csc), gfx_rgba(184, 190, 192, 190));
                 if (c != -3 && g_ui_assets.nsw_cat_shadow) {
-                    gfx_draw_image_scaled(g_ui_assets.nsw_cat_shadow, x1 + 4, cy0 + 4, 52, 52, white);
+                    gfx_draw_image_scaled(g_ui_assets.nsw_cat_shadow, cxp + 4.0f * csc, cyp + 4.0f * csc, 52.0f * csc, 52.0f * csc, white);
                 }
                 vita2d_texture *ic = NULL;
                 if (c == -3) {
-                    if (g_ui_assets.nsw_eshop) gfx_draw_image_scaled(g_ui_assets.nsw_eshop, x1, cy0, 60, 60, white);
+                    if (g_ui_assets.nsw_eshop) gfx_draw_image_scaled(g_ui_assets.nsw_eshop, cxp, cyp, csz, csz, white);
                 } else {
                     if (c > 0) ic = ui_nsw_sys_icon(c);
                     if (!ic) ic = g_ui_assets.nsw_cat[nsw_cat_icon_id(c)][0];
                     if (ic) {
                         int iw = (int)vita2d_texture_get_width(ic), ih = (int)vita2d_texture_get_height(ic);
                         if (iw > 0 && ih > 0) {
-                            float inner = (c > 0 && ui_nsw_sys_icon(c)) ? 44.0f : 41.0f;
+                            float inner = ((c > 0 && ui_nsw_sys_icon(c)) ? 44.0f : 41.0f) * csc;
                             float sc = fminf(inner / (float)iw, inner / (float)ih);
                             float dw = floorf((float)iw * sc + 0.5f), dh = floorf((float)ih * sc + 0.5f);
                             unsigned int tcol = white;
                             if (c != -1 && i == 1) tcol = gfx_rgba(240, 100, 70, 255);
                             else if (c != -1 && i == 2) tcol = gfx_rgba(44, 150, 230, 255);
-                            gfx_draw_image_scaled(ic, x1 + floorf((60.0f - dw) * 0.5f), cy0 + floorf((60.0f - dh) * 0.5f), dw, dh, tcol);
+                            gfx_draw_image_scaled(ic, cxp + floorf((csz - dw) * 0.5f), cyp + floorf((csz - dh) * 0.5f), dw, dh, tcol);
                         }
                     }
                 }
+            }
+            {
+                float rsc = (g_ui.nsw_focus == 1 && input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) ? 0.97f : 1.0f;
+                float rsz = 60.0f * rsc, roff = (60.0f - rsz) * 0.5f;
+                ui_mf_outline(floorf(s_nsw_cir_x + 0.5f) + roff, cy0 + roff, rsz, rsz, (int)(30.0f * rsc), gfx_rgba(184, 190, 192, 255), 2, 2);
             }
         }
     }
@@ -878,7 +906,6 @@ void view_nswish_draw(void) {
             int rshape = is_cart ? 2 : g_app.cfg.viewCoverShape[VIEW_NSWISH];
             const char *rcp = ui_game_cover_path(rg, rshape);
             vita2d_texture *cov = rcp[0] ? async_tex_request(rcp) : NULL;
-            if (!cov && !rg->has_cover) cov = g_ui_assets.noimg;
             if (is_cart) {
                 float bx, by, bw, bh;
                 cart_draw_tile(cart_art_index_for_type(rg->app_type), cov, rx, ry, cell, rsel ? 1.0f : 0.0f, &bx, &by, &bw, &bh);
@@ -891,7 +918,14 @@ void view_nswish_draw(void) {
                                       (int)vita2d_texture_get_height(cov),
                                       shape, &ix, &iy, &dw, &dh);
                 int cr = ui_cover_radius(dw, dh);
-                if (rsel) ui_mf_outline(ix, iy, dw, dh, cr, ui_nsw_hl(255), 2, 3);
+                if (rsel) {
+                    float oix = ix, oiy = iy, odw = dw, odh = dh;
+                    if (input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) {
+                        float dx = odw * 0.015f, dy = odh * 0.015f;
+                        oix += dx; oiy += dy; odw -= 2.0f * dx; odh -= 2.0f * dy;
+                    }
+                    ui_mf_cover_outline(oix, oiy, odw, odh, cr, ui_nsw_hl(255), 2, 3);
+                }
                 else ui_ps5_round_rect(ix - 1, iy - 1, ix + dw + 1, iy + dh + 1, cr + 1, gfx_rgba(10, 8, 32, 255));
                 ui_draw_cover_rounded(cov, rx, ry, cell, cell, shape, cr, true, white);
                 if (rsel) ui_draw_fav_pill(ix, iy, dw, dh, rg, 255, "tl");
@@ -908,8 +942,7 @@ void view_nswish_draw(void) {
             int rtw = gfx_text_width(rfit, 25);
             float rtag_x = rmirror ? (sel_rx + cell - 18.0f) : sel_rx;
             float rtx0 = rmirror ? (rtag_x - 10.0f - (float)rtw) : (sel_rx + 28.0f);
-            gfx_fill_rect(rtag_x, ty + 4.0f, 18.0f, 22.0f, ui_nsw_theme(255));
-            gfx_fill_rect(rtag_x + 4.0f, ty + 19.0f, 10.0f, 3.0f, gfx_rgba(10, 8, 32, 255));
+            ui_nsw_draw_card_icon(rtag_x - 2.0f, ty + 2.0f);
             gfx_draw_text(rtx0, ty, 25, white, rfit);
         }
     }
@@ -1004,6 +1037,7 @@ void view_nswish_update(void) {
         ui_step_category(input_held(SCE_CTRL_DOWN) ? -1 : 1);
         return;
     }
+    if (input_cancel_pressed() && ui_clear_search()) return;
     if (!is_cart && input_cancel_pressed()) { ui_grid_toggle_layout(false); return; }
     const GameList *def = &g_app.active_view_list;
     int total = def->count;

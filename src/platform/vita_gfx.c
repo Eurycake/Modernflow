@@ -292,6 +292,98 @@ void gfx_draw_rounded_rect_outline(float x, float y, float w, float h, float r, 
     gfx_draw_ring(x + w - r, y + h - r, r, r - t,   0.0f,  90.0f, color);
     gfx_draw_ring(x + r,     y + h - r, r, r - t,  90.0f, 180.0f, color);
 }
+static unsigned int lerp_rgba(unsigned int c0, unsigned int c1, float t, float alpha_mul) {
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    int r0 = (int)(c0 & 0xFF), g0 = (int)((c0 >> 8) & 0xFF), b0 = (int)((c0 >> 16) & 0xFF), a0 = (int)((c0 >> 24) & 0xFF);
+    int r1 = (int)(c1 & 0xFF), g1 = (int)((c1 >> 8) & 0xFF), b1 = (int)((c1 >> 16) & 0xFF), a1 = (int)((c1 >> 24) & 0xFF);
+    int r = r0 + (int)((r1 - r0) * t + 0.5f);
+    int g = g0 + (int)((g1 - g0) * t + 0.5f);
+    int b = b0 + (int)((b1 - b0) * t + 0.5f);
+    int a = (int)((a0 + (a1 - a0) * t) * alpha_mul + 0.5f);
+    if (a < 0) a = 0; if (a > 255) a = 255;
+    return ((unsigned int)r) | ((unsigned int)g << 8) | ((unsigned int)b << 16) | ((unsigned int)a << 24);
+}
+static void draw_shimmer_ring(float x, float y, float w, float h, float r, float t,
+                              unsigned int base_col, unsigned int hi_col, float phase, float alpha_mul, bool wide_bright) {
+    if (w <= 0.0f || h <= 0.0f || t <= 0.0f) return;
+    if (r < 0.0f) r = 0.0f;
+    if (r * 2.0f > w) r = w * 0.5f;
+    if (r * 2.0f > h) r = h * 0.5f;
+    enum { CSEG = 8 };
+    static bool s_lut = false;
+    static float s_cos[4][CSEG + 1], s_sin[4][CSEG + 1];
+    if (!s_lut) {
+        const float q0[4] = { 3.14159265f, 4.71238898f, 0.0f, 1.57079633f };
+        for (int q = 0; q < 4; q++) {
+            for (int k = 0; k <= CSEG; k++) {
+                float a = q0[q] + ((float)k / (float)CSEG) * 1.57079633f;
+                s_cos[q][k] = cosf(a);
+                s_sin[q][k] = sinf(a);
+            }
+        }
+        s_lut = true;
+    }
+    int seg_per_corner = (r > 1.5f) ? CSEG : 0;
+    int pts = 4 * (seg_per_corner + 1);
+    int nverts = (pts + 1) * 2;
+    vita2d_color_vertex *v = (vita2d_color_vertex *)vita2d_pool_memalign(
+        (size_t)nverts * sizeof(vita2d_color_vertex), sizeof(vita2d_color_vertex));
+    if (!v) return;
+    float cx_mid = x + w * 0.5f;
+    float cy_mid = y + h * 0.5f;
+    float ri = r - t;
+    if (ri < 0.0f) ri = 0.0f;
+    const float qx[4] = { x + r,     x + w - r, x + w - r, x + r     };
+    const float qy[4] = { y + r,     y + r,     y + h - r, y + h - r };
+    const float sx_n[4] = { -1.0f,  1.0f,  1.0f, -1.0f };
+    const float sy_n[4] = { -1.0f, -1.0f,  1.0f,  1.0f };
+    int vi = 0;
+    for (int q = 0; q < 4; q++) {
+        for (int k = 0; k <= seg_per_corner; k++) {
+            float ox, oy, ix, iy;
+            if (seg_per_corner > 0) {
+                float cs = s_cos[q][k], sn = s_sin[q][k];
+                ox = qx[q] + cs * r;
+                oy = qy[q] + sn * r;
+                ix = qx[q] + cs * ri;
+                iy = qy[q] + sn * ri;
+            } else {
+                ox = qx[q];
+                oy = qy[q];
+                ix = qx[q] - sx_n[q] * t;
+                iy = qy[q] - sy_n[q] * t;
+            }
+            float ang = atan2f(oy - cy_mid, ox - cx_mid);
+            float s = 0.5f + 0.5f * cosf(ang - phase);
+            float sh;
+            if (wide_bright) {
+                float inv = 1.0f - s;
+                sh = 1.0f - inv * inv * inv;
+            } else {
+                sh = s * s * s;
+            }
+            unsigned int col = lerp_rgba(base_col, hi_col, sh, alpha_mul);
+            v[vi].x = ox; v[vi].y = oy; v[vi].z = 0.5f; v[vi].color = col; vi++;
+            v[vi].x = ix; v[vi].y = iy; v[vi].z = 0.5f; v[vi].color = col; vi++;
+        }
+    }
+    v[vi] = v[0]; vi++;
+    v[vi] = v[1]; vi++;
+    vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, vi);
+}
+void gfx_draw_rounded_rect_outline_shimmer(float x, float y, float w, float h, float r, float t,
+                                           unsigned int base_color, unsigned int hi_color, float phase, bool halo, bool wide_bright) {
+    if (w <= 0.0f || h <= 0.0f || t <= 0.0f) return;
+    if (((base_color >> 24) == 0) && ((hi_color >> 24) == 0)) return;
+    if (halo) {
+        float ex = 1.8f;
+        draw_shimmer_ring(x - ex, y - ex, w + ex * 2.0f, h + ex * 2.0f,
+                          (r > 1.5f) ? (r + ex) : 0.0f, t + ex * 1.4f,
+                          base_color, hi_color, phase, 0.22f, wide_bright);
+    }
+    draw_shimmer_ring(x, y, w, h, r, t, base_color, hi_color, phase, 1.0f, wide_bright);
+}
 void gfx_draw_circle(float cx, float cy, float r, unsigned int color) {
     if (r <= 0.0f || (color >> 24) == 0) return;
     vita2d_draw_fill_circle(cx, cy, r, color);
