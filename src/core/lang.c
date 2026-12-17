@@ -2,9 +2,11 @@
 #include "core/lang.h"
 #include "platform/vita_sys.h"
 #include "platform/vita_gfx.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
 static const LangMeta s_langs[MF_LANG_COUNT] = {
     {  0, "EN",     "English (UK)" },
     {  1, "EN_USA", "English (US)" },
@@ -29,15 +31,18 @@ static const LangMeta s_langs[MF_LANG_COUNT] = {
     { 20, "HU",     "Magyar" },
     { 21, "PT_BR",  "Português (Brasil)" }
 };
+
 static uint8_t *s_pack_buf = NULL;
 static uint32_t s_pack_count = 0;
 static const uint32_t *s_offsets = NULL;
 static const char *s_pool = NULL;
 static size_t s_pool_size = 0;
 static int s_cur_lang = 0;
+
 void lang_init(void) {
     lang_load(0);
 }
+
 void lang_shutdown(void) {
     free(s_pack_buf);
     s_pack_buf = NULL;
@@ -46,15 +51,21 @@ void lang_shutdown(void) {
     s_pool = NULL;
     s_pool_size = 0;
 }
+
 bool lang_is_available(int lang_id) {
+    /* Chinese was removed from the language list. The ids stay reserved so that
+       saved settings and the font choice do not shift. */
     if (lang_id < 0 || lang_id >= MF_LANG_COUNT) return false;
     return lang_id != 10 && lang_id != 18;
 }
+
 bool lang_load(int lang_id) {
     if (!lang_is_available(lang_id)) lang_id = 0;
     s_cur_lang = lang_id;
+
     const char *code = s_langs[lang_id].code;
     gfx_set_font_by_lang(code);
+
     char path[128];
     snprintf(path, sizeof(path), "app0:/data/lang/%s.mfl", code);
     size_t sz = 0;
@@ -66,6 +77,7 @@ bool lang_load(int lang_id) {
         free(buf);
         return false;
     }
+
     uint32_t count = 0;
     memcpy(&count, buf + 4, 4);
     size_t hdr_sz = 8 + (size_t)count * 4;
@@ -73,6 +85,7 @@ bool lang_load(int lang_id) {
         free(buf);
         return false;
     }
+
     free(s_pack_buf);
     s_pack_buf = buf;
     s_pack_count = count;
@@ -81,9 +94,12 @@ bool lang_load(int lang_id) {
     s_pool_size = sz - hdr_sz;
     return true;
 }
+
 static bool s_swap_xo = false;
 void lang_set_swap_xo(bool on) { s_swap_xo = on; }
 static bool wordch(char c) { return isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.'; }
+
+/* With X/O swapped, exchange the standalone button letters in on-screen text */
 const char *lang_xo(const char *s) {
     static char buf[4][2048];
     static int n = 0;
@@ -99,6 +115,7 @@ const char *lang_xo(const char *s) {
     d[i] = '\0';
     return d;
 }
+
 const char *lang_get(LangKey key) {
     uint32_t idx = (uint32_t)key;
     if (s_pack_buf && idx < s_pack_count) {
@@ -109,15 +126,18 @@ const char *lang_get(LangKey key) {
     }
     return "";
 }
+
 const char *lang_get_code(int lang_id) {
     if (lang_id < 0 || lang_id >= MF_LANG_COUNT) return "EN";
     if (!lang_is_available(lang_id)) return "EN";
     return s_langs[lang_id].code;
 }
+
 const char *lang_get_display_name(int lang_id) {
     if (lang_id < 0 || lang_id >= MF_LANG_COUNT) return "English (UK)";
     return s_langs[lang_id].display_name;
 }
+
 int lang_default_from_vita_system(int v) {
     switch (v) {
         case 0:  return 9;
@@ -144,9 +164,11 @@ int lang_default_from_vita_system(int v) {
         default: return 0;
     }
 }
+
 bool lang_is_wide_info_screen(int lang_id) {
     return lang_id == 3 || lang_id == 20;
 }
+
 int lang_setting_x_offset(int lang_id) {
     switch (lang_id) {
         case 2: case 3: case 5: case 6: case 8: case 9:
@@ -156,6 +178,7 @@ int lang_setting_x_offset(int lang_id) {
             return 400;
     }
 }
+
 const char *lang_guide_heading(int idx) {
     static const char *headings[7] = {
         "Adding games",
@@ -169,6 +192,7 @@ const char *lang_guide_heading(int idx) {
     if (idx < 1 || idx > 7) return "";
     return headings[idx - 1];
 }
+
 const char *lang_guide_content(int idx) {
     static const char *contents[7] = {
         "Game folders:\nPut your games in 'ux0:/data/ModernFlow/ROMS/', or set your own folders in 'Settings' > 'Scanning & Emulators' > 'Edit game directories'.\n\nThen use 'Rescan' on the same page. Vita games, cartridges, PSP, PS1 and homebrew apps are found automatically.\n\nFilenames:\nName ROMs with the no-intro convention, e.g. 'Sonic (USA)', so covers can be found and downloaded.",

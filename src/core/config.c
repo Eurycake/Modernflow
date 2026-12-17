@@ -2,51 +2,60 @@
 #include "core/systems.h"
 #include "core/lang.h"
 #include "platform/vita_sys.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <math.h>
+
 AppState g_app;
+
 const uint8_t COLOR_WHEEL_RGB[MF_COLOR_WHEEL_COUNT][3] = {
-    {220,  30,  30},
-    {255,  10,  50},
-    {235,  80,  30},
-    {245, 130,  20},
-    {250, 175,  20},
-    {250, 225,  30},
-    {150, 205,  45},
-    { 40, 160,  65},
-    { 16, 124,  16},
-    { 15, 155, 145},
-    {  0, 180, 255},
-    { 25, 100, 220},
-    {  2,  72, 158},
-    { 85,  65, 205},
-    {145,  50, 190},
-    {195,  35, 125},
-    {  0,   0,   0},
-    {128, 128, 128},
-    {255, 255, 255},
+    {220,  30,  30}, /*  0 Red */
+    {255,  10,  50}, /*  1 Neon Red */
+    {235,  80,  30}, /*  2 Red-Orange */
+    {245, 130,  20}, /*  3 Orange */
+    {250, 175,  20}, /*  4 Yellow-Orange */
+    {250, 225,  30}, /*  5 Yellow */
+    {150, 205,  45}, /*  6 Yellow-Green */
+    { 40, 160,  65}, /*  7 Green */
+    { 16, 124,  16}, /*  8 Xbox Green */
+    { 15, 155, 145}, /*  9 Blue-Green */
+    {  0, 180, 255}, /* 10 Neon Blue */
+    { 25, 100, 220}, /* 11 Blue */
+    {  2,  72, 158}, /* 12 PlayStation Blue */
+    { 85,  65, 205}, /* 13 Blue-Violet */
+    {145,  50, 190}, /* 14 Violet */
+    {195,  35, 125}, /* 15 Red-Violet */
+    {  0,   0,   0}, /* 16 Black */
+    {128, 128, 128}, /* 17 Grey */
+    {255, 255, 255}, /* 18 White */
 };
+
 const char *COLOR_WHEEL_NAMES[MF_COLOR_WHEEL_COUNT] = {
     "Red", "Neon Red", "Red-Orange", "Orange", "Yellow-Orange", "Yellow", "Yellow-Green",
     "Green", "Xbox Green", "Blue-Green", "Neon Blue", "Blue", "PlayStation Blue", "Blue-Violet",
     "Violet", "Red-Violet", "Black", "Grey", "White"
 };
+
 void gamelist_init(GameList *gl) {
     gl->items = NULL;
     gl->count = 0;
     gl->capacity = 0;
 }
+
 void gamelist_free(GameList *gl) {
     free(gl->items);
     gl->items = NULL;
     gl->count = 0;
     gl->capacity = 0;
 }
+
 void gamelist_clear(GameList *gl) {
     gl->count = 0;
 }
+
 GameEntry *gamelist_add(GameList *gl, const GameEntry *entry) {
     if (gl->count >= gl->capacity) {
         int nc = gl->capacity == 0 ? 16 : gl->capacity * 2;
@@ -58,6 +67,7 @@ GameEntry *gamelist_add(GameList *gl, const GameEntry *entry) {
     gl->items[gl->count] = *entry;
     return &gl->items[gl->count++];
 }
+
 void gamelist_remove_at(GameList *gl, int idx) {
     if (idx < 0 || idx >= gl->count) return;
     if (idx < gl->count - 1) {
@@ -65,47 +75,70 @@ void gamelist_remove_at(GameList *gl, int idx) {
     }
     gl->count--;
 }
+
+/* Key-value stores */
 typedef struct { char key[280]; int val; } IntMapItem;
 static IntMapItem *s_compat_map = NULL; static int s_compat_n = 0; static int s_compat_cap = 0;
 static char (*s_hidden_cats)[64] = NULL; static int s_hcat_n = 0; static int s_hcat_cap = 0;
 static char (*s_hidden_cols)[128] = NULL; static int s_hcol_n = 0; static int s_hcol_cap = 0;
 static char (*s_fav_names)[256] = NULL; static int s_fav_n = 0; static int s_fav_cap = 0;
 static IntMapItem *s_ov_map = NULL; static int s_ov_n = 0; static int s_ov_cap = 0;
+static IntMapItem *s_cartcol_map = NULL; static int s_cartcol_n = 0; static int s_cartcol_cap = 0;
+
+typedef struct {
+    char          key[280];
+    CartLabelCrop crop;
+} CropMapItem;
+static CropMapItem *s_cartcrop_map = NULL; static int s_cartcrop_n = 0; static int s_cartcrop_cap = 0;
 typedef struct { char key[256]; int cover; int bg; int logo; int enlarged; int square; } ArtSrcItem;
 static ArtSrcItem *s_art_src = NULL; static int s_art_src_n = 0; static int s_art_src_cap = 0;
+
 void config_theme_defaults(AppConfig *cfg) {
     cfg->themeColor = 17;
     cfg->deckThemeColor = 14;
     cfg->xishThemeColor = 8;
     cfg->nswThemeColor = 1;
+
     cfg->ps5PanelColor = 0;
     cfg->deckPanelColor = 0;
     cfg->xishPanelColor = 0;
     cfg->nswPanelColor = 11;
+    cfg->flixThemeColor = 0;
+    cfg->flixPanelColor = 0;
+
     cfg->ps5HighlightColor = 19;
     cfg->deckHighlightColor = 19;
     cfg->xishHighlightColor = 9;
     cfg->nswHighlightColor = 19;
+    cfg->flixHighlightColor = 19;
+
     cfg->ps5ViewStyle = 1;
     for (int v = 0; v < MF_VIEW_COUNT; v++) {
         cfg->viewBgMode[v] = 0;
         cfg->viewWall[v] = 1;
     }
-    cfg->viewCoverShape[0] = 2; cfg->viewCoverShape[1] = 1; cfg->viewCoverShape[2] = 2; cfg->viewCoverShape[3] = 2; cfg->viewCoverShape[4] = 2;
-    cfg->viewCoverEdge[0] = 2;  cfg->viewCoverEdge[1] = 1;  cfg->viewCoverEdge[2] = 1;  cfg->viewCoverEdge[3] = 1;  cfg->viewCoverEdge[4] = 0;
-    cfg->ps5CarouselLayout = 0;
-    cfg->ps5SmoothBounce   = 0;
-    cfg->ps5DynamicTheme   = 0;
-    cfg->deckLayoutMode    = 1;
-    cfg->deckUiSounds      = 1;
-    cfg->bgTransition = 1;
+    cfg->viewCoverShape[0] = 2; cfg->viewCoverShape[1] = 1; cfg->viewCoverShape[2] = 2; cfg->viewCoverShape[3] = 2; cfg->viewCoverShape[4] = 2; cfg->viewCoverShape[5] = 1;
+    cfg->viewCoverEdge[0] = 2;  cfg->viewCoverEdge[1] = 1;  cfg->viewCoverEdge[2] = 1;  cfg->viewCoverEdge[3] = 1;  cfg->viewCoverEdge[4] = 0;  cfg->viewCoverEdge[5] = 0;
+    cfg->ps5CarouselLayout = 0; /* Original Classic */
+    cfg->ps5SmoothBounce   = 0; /* Off */
+    cfg->ps5DynamicTheme   = 0; /* Off */
+    cfg->deckLayoutMode    = 1; /* Steam Deck Home */
+    cfg->deckUiSounds      = 1; /* Steam Deck SFX */
+    cfg->bgTransition = 1; /* Crossfade */
     for (int v = 0; v < MF_VIEW_COUNT; v++) { cfg->coverSize[v] = 1; cfg->focusZoom[v] = 2; }
+    cfg->cartThemeMode  = 0;  /* Lavender */
+    cfg->cartPattern    = 0;  /* Graph */
+    cfg->cartPatOpacity = 10; /* 10% */
+    cfg->cartVignette   = 42; /* 42% */
+    cfg->showInfoInMain = 1;
     cfg->setBackground = cfg->viewWall[cfg->ps5ViewStyle];
 }
+
 void config_reset_theme(void) {
     config_theme_defaults(&g_app.cfg);
     config_save();
 }
+
 static void config_init_defaults(AppConfig *cfg) {
     memset(cfg, 0, sizeof(*cfg));
     cfg->setReflections = 1;
@@ -141,7 +174,9 @@ static void config_init_defaults(AppConfig *cfg) {
     snprintf(cfg->username, sizeof(cfg->username), "Player");
     config_theme_defaults(cfg);
 }
+
 void config_init(void) {
+    /* Fast boot path: skip 130+ recursive mkdir/stat calls if directory tree is already initialized */
     bool first_setup = !sys_does_file_exist(MF_DATA_DIR "/config.dat") ||
                        !sys_does_dir_exist(MF_BACKGROUNDS_DIR "/Nintendo - Nintendo 3DS");
     if (first_setup) {
@@ -169,6 +204,7 @@ void config_init(void) {
         sys_create_dir_recursive(MF_TITLES_DIR);
         sys_create_dir_recursive(MF_COLLECTIONS_DIR);
         sys_create_dir_recursive(MF_DATABASES_DIR);
+
         for (int i = 0; i < sys_def_count(); i++) {
             const SystemDef *sd = sys_def_at(i);
             if (sd->default_rom_dir && strncmp(sd->default_rom_dir, MF_ROMS_DIR, strlen(MF_ROMS_DIR)) == 0) {
@@ -182,9 +218,11 @@ void config_init(void) {
                 sys_create_dir_recursive(p);
             }
         }
+
         if (!sys_does_file_exist(MF_DATA_DIR "/overrides.dat")) sys_write_file_all(MF_DATA_DIR "/overrides.dat", " ", 1);
         if (!sys_does_file_exist(MF_DATA_DIR "/favorites.dat")) sys_write_file_all(MF_DATA_DIR "/favorites.dat", " ", 1);
     }
+
     config_init_defaults(&g_app.cfg);
     config_load();
     config_load_username();
@@ -194,10 +232,13 @@ void config_init(void) {
     config_load_hidden_collections();
     config_load_favorites();
     config_load_overrides();
+    config_load_cart_colors();
+    config_load_cart_crops();
     config_load_new_games();
     config_load_art_sources();
     config_scan_wallpapers();
 }
+
 static bool parse_named_int(const char *str, const char *key, int *out) {
     size_t klen = strlen(key);
     const char *p = str;
@@ -210,6 +251,7 @@ static bool parse_named_int(const char *str, const char *key, int *out) {
     }
     return false;
 }
+
 void config_load(void) {
     size_t sz = 0;
     char *str = (char *)sys_read_file_all(MF_DATA_DIR "/config.dat", &sz);
@@ -219,6 +261,8 @@ void config_load(void) {
         config_save();
         return;
     }
+
+    /* Positional integers as in index.lua tovector(str) for backward compat */
     int vec[64];
     int vcount = 0;
     const char *p = str;
@@ -231,13 +275,14 @@ void config_load(void) {
             p++;
         }
     }
+
     AppConfig *c = &g_app.cfg;
     if (vcount >= 1)  c->setReflections = vec[0];
     if (vcount >= 2)  c->setSounds = vec[1];
     if (vcount >= 3)  c->themeColor = vec[2];
     if (vcount >= 4)  c->setBackground = vec[3];
     if (vcount >= 5)  c->setLanguage = vec[4];
-    if (!lang_is_available(c->setLanguage)) c->setLanguage = 0;
+    if (!lang_is_available(c->setLanguage)) c->setLanguage = 0; /* Chinese removed */
     if (vcount >= 6)  c->showView = vec[5];
     if (vcount >= 7)  c->showHomebrews = vec[6];
     if (vcount >= 8)  c->startupScan = vec[7];
@@ -248,6 +293,7 @@ void config_load(void) {
     if (vcount >= 13) c->Game_Backgrounds = vec[12];
     if (vcount >= 14) c->setMusic = vec[13];
     if (vcount >= 15) c->setMusicShuffle = vec[14];
+    /* index 16 was Swap_X_O_buttons; respect named key if present */
     if (vcount >= 17) c->setAdrPSButton = vec[16];
     if (vcount >= 18) c->showHidden = vec[17];
     if (vcount >= 19) c->showCollections = vec[18];
@@ -262,37 +308,49 @@ void config_load(void) {
     if (vcount >= 28) c->setPSPExtractBG = vec[27];
     if (vcount >= 29) c->setShowCores = vec[28];
     if (vcount >= 30) c->setScanCartridges = vec[29];
-    c->setScanCartridges = 0;
+    c->setScanCartridges = 0; /* Cartridge scanning option removed from the menu */
     if (vcount >= 31 && vec[30] >= 0 && vec[30] <= MF_COLOR_WHEEL_COUNT) c->ps5PanelColor = vec[30];
+
     int tmp = 0;
     if (parse_named_int(str, "Swap_X_O_buttons", &tmp)) c->setSwap_X_O_buttons = tmp;
-    if (parse_named_int(str, "View_style", &tmp) && tmp >= 0 && tmp <= 4) c->ps5ViewStyle = (tmp == 4) ? 1 : tmp;
+    if (parse_named_int(str, "View_style", &tmp) && tmp >= 0 && tmp < MF_VIEW_COUNT) c->ps5ViewStyle = tmp;
     if (parse_named_int(str, "DECKish_Color", &tmp) && tmp >= 0 && tmp < MF_COLOR_WHEEL_COUNT) c->deckThemeColor = tmp;
     if (parse_named_int(str, "Xish_Color", &tmp) && tmp >= 0 && tmp < MF_COLOR_WHEEL_COUNT) c->xishThemeColor = tmp;
     if (parse_named_int(str, "NSWish_Color", &tmp) && tmp >= 0 && tmp < MF_COLOR_WHEEL_COUNT) c->nswThemeColor = tmp;
+    if (parse_named_int(str, "Flixish_Color", &tmp) && tmp >= 0 && tmp < MF_COLOR_WHEEL_COUNT) c->flixThemeColor = tmp;
     if (parse_named_int(str, "DECKish_Panel_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->deckPanelColor = tmp;
     if (parse_named_int(str, "Xish_Panel_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->xishPanelColor = tmp;
     if (parse_named_int(str, "NSWish_Panel_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->nswPanelColor = tmp;
+    if (parse_named_int(str, "Flixish_Panel_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->flixPanelColor = tmp;
     if (parse_named_int(str, "Highlight_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->ps5HighlightColor = tmp;
     if (parse_named_int(str, "DECKish_Highlight_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->deckHighlightColor = tmp;
     if (parse_named_int(str, "Xish_Highlight_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->xishHighlightColor = tmp;
     if (parse_named_int(str, "NSWish_Highlight_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->nswHighlightColor = tmp;
-    static const char *bgKeys[5]   = { "PSish_BG_Source", "DECKish_BG_Source", "Xish_BG_Source", "NSWish_BG_Source", "Cartridge_BG_Source" };
-    static const char *wallKeys[5] = { "PSish_Wallpaper", "DECKish_Wallpaper", "Xish_Wallpaper", "NSWish_Wallpaper", "Cartridge_Wallpaper" };
-    static const char *shpKeys[5]  = { "PSish_Cover_Shape", "DECKish_Cover_Shape", "Xish_Cover_Shape", "NSWish_Cover_Shape", "Cartridge_Cover_Shape" };
-    static const char *edgKeys[5]  = { "PSish_Cover_Edge", "DECKish_Cover_Edge", "Xish_Cover_Edge", "NSWish_Cover_Edge", "Cartridge_Cover_Edge" };
-    for (int v = 0; v < 5; v++) {
+    if (parse_named_int(str, "Flixish_Highlight_Color", &tmp) && tmp >= 0 && tmp <= MF_COLOR_WHEEL_COUNT) c->flixHighlightColor = tmp;
+
+    static const char *bgKeys[MF_VIEW_COUNT]   = { "PSish_BG_Source", "DECKish_BG_Source", "Xish_BG_Source", "NSWish_BG_Source", "Cartridge_BG_Source", "Flixish_BG_Source" };
+    static const char *wallKeys[MF_VIEW_COUNT] = { "PSish_Wallpaper", "DECKish_Wallpaper", "Xish_Wallpaper", "NSWish_Wallpaper", "Cartridge_Wallpaper", "Flixish_Wallpaper" };
+    static const char *shpKeys[MF_VIEW_COUNT]  = { "PSish_Cover_Shape", "DECKish_Cover_Shape", "Xish_Cover_Shape", "NSWish_Cover_Shape", "Cartridge_Cover_Shape", "Flixish_Cover_Shape" };
+    static const char *edgKeys[MF_VIEW_COUNT]  = { "PSish_Cover_Edge", "DECKish_Cover_Edge", "Xish_Cover_Edge", "NSWish_Cover_Edge", "Cartridge_Cover_Edge", "Flixish_Cover_Edge" };
+
+    for (int v = 0; v < MF_VIEW_COUNT; v++) {
         if (parse_named_int(str, bgKeys[v], &tmp) && (tmp == 0 || tmp == 1)) c->viewBgMode[v] = tmp;
         if (parse_named_int(str, wallKeys[v], &tmp)) c->viewWall[v] = tmp; else c->viewWall[v] = c->setBackground;
         if (parse_named_int(str, shpKeys[v], &tmp) && tmp >= 0 && tmp <= 2) c->viewCoverShape[v] = tmp;
         if (parse_named_int(str, edgKeys[v], &tmp) && tmp >= 0 && tmp <= 2) c->viewCoverEdge[v] = tmp;
     }
+
     if (parse_named_int(str, "PSish_Carousel_Layout", &tmp) && (tmp == 0 || tmp == 1)) c->ps5CarouselLayout = tmp;
     if (parse_named_int(str, "PSish_Smooth_Bounce", &tmp) && (tmp == 0 || tmp == 1)) c->ps5SmoothBounce = tmp;
     if (parse_named_int(str, "PSish_Dynamic_Theme", &tmp) && tmp >= 0 && tmp <= 3) c->ps5DynamicTheme = tmp;
     if (parse_named_int(str, "DECKish_Layout_Mode", &tmp) && (tmp == 0 || tmp == 1)) c->deckLayoutMode = tmp;
     if (parse_named_int(str, "DECKish_UI_Sounds", &tmp) && (tmp == 0 || tmp == 1)) c->deckUiSounds = tmp;
     if (parse_named_int(str, "BG_Transition", &tmp) && tmp >= 0 && tmp <= 6) c->bgTransition = tmp;
+    if (parse_named_int(str, "Cartridge_Theme_Mode", &tmp) && tmp >= 0 && tmp <= 3) c->cartThemeMode = tmp;
+    if (parse_named_int(str, "Cartridge_Pattern", &tmp) && tmp >= 0 && tmp <= 3) c->cartPattern = tmp;
+    if (parse_named_int(str, "Cartridge_Pat_Opacity", &tmp) && tmp >= 0 && tmp <= 40) c->cartPatOpacity = tmp;
+    if (parse_named_int(str, "Cartridge_Vignette", &tmp) && tmp >= 0 && tmp <= 80) c->cartVignette = tmp;
+    if (parse_named_int(str, "Show_Info_Main", &tmp) && (tmp == 0 || tmp == 1)) c->showInfoInMain = tmp;
     for (int v = 0; v < MF_VIEW_COUNT; v++) {
         char kn[32];
         snprintf(kn, sizeof(kn), "Cover_Size_%d", v);
@@ -300,6 +358,7 @@ void config_load(void) {
         snprintf(kn, sizeof(kn), "Focus_Zoom_%d", v);
         if (parse_named_int(str, kn, &tmp) && tmp >= 0 && tmp <= 4) c->focusZoom[v] = tmp;
     }
+
     const char *sc = strstr(str, "Startup_Collection=");
     if (sc) {
         sc += strlen("Startup_Collection=");
@@ -310,10 +369,12 @@ void config_load(void) {
         }
         c->startCategory_collection[i] = '\0';
     }
+
     c->setBackground = c->viewWall[c->ps5ViewStyle];
     if (c->themeColor < 0 || c->themeColor >= MF_COLOR_WHEEL_COUNT) c->themeColor = 17;
     free(str);
 }
+
 void config_save(void) {
     AppConfig *c = &g_app.cfg;
     FILE *fp = fopen(MF_DATA_DIR "/config.dat", "w");
@@ -388,8 +449,12 @@ void config_save(void) {
         "DECKish_UI_Sounds=%d \n"
         "Color_Palette=3 \n"
         "BG_Transition=%d \n"
-        "Cover_Size_0=%d \n" "Cover_Size_1=%d \n" "Cover_Size_2=%d \n" "Cover_Size_3=%d \n" "Cover_Size_4=%d \n"
-        "Focus_Zoom_0=%d \n" "Focus_Zoom_1=%d \n" "Focus_Zoom_2=%d \n" "Focus_Zoom_3=%d \n" "Focus_Zoom_4=%d \n"
+        "Cover_Size_0=%d \n" "Cover_Size_1=%d \n" "Cover_Size_2=%d \n" "Cover_Size_3=%d \n" "Cover_Size_4=%d \n" "Cover_Size_5=%d \n"
+        "Focus_Zoom_0=%d \n" "Focus_Zoom_1=%d \n" "Focus_Zoom_2=%d \n" "Focus_Zoom_3=%d \n" "Focus_Zoom_4=%d \n" "Focus_Zoom_5=%d \n"
+        "Flixish_Color=%d \n" "Flixish_Panel_Color=%d \n" "Flixish_Highlight_Color=%d \n"
+        "Flixish_BG_Source=%d \n" "Flixish_Wallpaper=%d \n" "Flixish_Cover_Shape=%d \n" "Flixish_Cover_Edge=%d \n"
+        "Cartridge_Theme_Mode=%d \n" "Cartridge_Pattern=%d \n" "Cartridge_Pat_Opacity=%d \n" "Cartridge_Vignette=%d \n"
+        "Show_Info_Main=%d \n"
         "Startup_Collection=%s",
         c->setReflections, c->setSounds, c->themeColor, c->setBackground, c->setLanguage,
         c->showView, c->showHomebrews, c->startupScan, c->startCategory, c->showRecentlyPlayed,
@@ -407,65 +472,82 @@ void config_save(void) {
         c->viewCoverShape[0], c->viewCoverShape[1], c->viewCoverShape[2], c->viewCoverShape[3], c->viewCoverShape[4],
         c->viewCoverEdge[0], c->viewCoverEdge[1], c->viewCoverEdge[2], c->viewCoverEdge[3], c->viewCoverEdge[4],
         c->ps5CarouselLayout, c->ps5SmoothBounce, c->ps5DynamicTheme,
-        c->deckLayoutMode, c->deckUiSounds, c->bgTransition, c->coverSize[0], c->coverSize[1], c->coverSize[2], c->coverSize[3], c->coverSize[4],
-        c->focusZoom[0], c->focusZoom[1], c->focusZoom[2], c->focusZoom[3], c->focusZoom[4],
+        c->deckLayoutMode, c->deckUiSounds, c->bgTransition, c->coverSize[0], c->coverSize[1], c->coverSize[2], c->coverSize[3], c->coverSize[4], c->coverSize[5],
+        c->focusZoom[0], c->focusZoom[1], c->focusZoom[2], c->focusZoom[3], c->focusZoom[4], c->focusZoom[5],
+        c->flixThemeColor, c->flixPanelColor, c->flixHighlightColor,
+        c->viewBgMode[5], c->viewWall[5], c->viewCoverShape[5], c->viewCoverEdge[5],
+        c->cartThemeMode, c->cartPattern, c->cartPatOpacity, c->cartVignette,
+        c->showInfoInMain,
         c->startCategory_collection);
     fclose(fp);
 }
+
 int config_active_view_theme_color(void) {
     switch (g_app.cfg.ps5ViewStyle) {
         case VIEW_DECKISH:   return g_app.cfg.deckThemeColor;
+        case VIEW_FLIXISH:   return g_app.cfg.flixThemeColor;
         case VIEW_XISH:      return g_app.cfg.xishThemeColor;
         case VIEW_NSWISH:
         case VIEW_CARTRIDGE: return g_app.cfg.nswThemeColor;
         default:             return g_app.cfg.themeColor;
     }
 }
+
 int config_active_view_panel_color(void) {
     switch (g_app.cfg.ps5ViewStyle) {
         case VIEW_DECKISH:   return g_app.cfg.deckPanelColor;
+        case VIEW_FLIXISH:   return g_app.cfg.flixPanelColor;
         case VIEW_XISH:      return g_app.cfg.xishPanelColor;
         case VIEW_NSWISH:
         case VIEW_CARTRIDGE: return g_app.cfg.nswPanelColor;
         default:             return g_app.cfg.ps5PanelColor;
     }
 }
+
 int config_active_view_highlight_color(void) {
     switch (g_app.cfg.ps5ViewStyle) {
         case VIEW_DECKISH:   return g_app.cfg.deckHighlightColor;
+        case VIEW_FLIXISH:   return g_app.cfg.flixHighlightColor;
         case VIEW_XISH:      return g_app.cfg.xishHighlightColor;
         case VIEW_NSWISH:
         case VIEW_CARTRIDGE: return g_app.cfg.nswHighlightColor;
         default:             return g_app.cfg.ps5HighlightColor;
     }
 }
+
 void config_set_active_view_panel_color(int val) {
     switch (g_app.cfg.ps5ViewStyle) {
         case VIEW_DECKISH:   g_app.cfg.deckPanelColor = val; break;
+        case VIEW_FLIXISH:   g_app.cfg.flixPanelColor = val; break;
         case VIEW_XISH:      g_app.cfg.xishPanelColor = val; break;
         case VIEW_NSWISH:
         case VIEW_CARTRIDGE: g_app.cfg.nswPanelColor = val; break;
         default:             g_app.cfg.ps5PanelColor = val; break;
     }
 }
+
 void config_set_active_view_highlight_color(int val) {
     switch (g_app.cfg.ps5ViewStyle) {
         case VIEW_DECKISH:   g_app.cfg.deckHighlightColor = val; break;
+        case VIEW_FLIXISH:   g_app.cfg.flixHighlightColor = val; break;
         case VIEW_XISH:      g_app.cfg.xishHighlightColor = val; break;
         case VIEW_NSWISH:
         case VIEW_CARTRIDGE: g_app.cfg.nswHighlightColor = val; break;
         default:             g_app.cfg.ps5HighlightColor = val; break;
     }
 }
+
 void config_advance_active_view_theme_color(void) {
     switch (g_app.cfg.ps5ViewStyle) {
         case VIEW_DECKISH:   g_app.cfg.deckThemeColor = (g_app.cfg.deckThemeColor + 1) % MF_COLOR_WHEEL_COUNT; break;
+        case VIEW_FLIXISH:   g_app.cfg.flixThemeColor = (g_app.cfg.flixThemeColor + 1) % MF_COLOR_WHEEL_COUNT; break;
         case VIEW_XISH:      g_app.cfg.xishThemeColor = (g_app.cfg.xishThemeColor + 1) % MF_COLOR_WHEEL_COUNT; break;
         case VIEW_NSWISH:
         case VIEW_CARTRIDGE: g_app.cfg.nswThemeColor  = (g_app.cfg.nswThemeColor  + 1) % MF_COLOR_WHEEL_COUNT; break;
         default:             g_app.cfg.themeColor     = (g_app.cfg.themeColor     + 1) % MF_COLOR_WHEEL_COUNT; break;
     }
 }
+
 unsigned int config_color_wheel_rgba(int idx, uint8_t alpha) {
     if (idx < 0 || idx >= MF_COLOR_WHEEL_COUNT) idx = 11;
     return (unsigned int)COLOR_WHEEL_RGB[idx][0] |
@@ -473,6 +555,7 @@ unsigned int config_color_wheel_rgba(int idx, uint8_t alpha) {
            ((unsigned int)COLOR_WHEEL_RGB[idx][2] << 16) |
            ((unsigned int)alpha << 24);
 }
+
 void config_load_username(void) {
     size_t sz = 0;
     char *s = (char *)sys_read_file_all(MF_DATA_DIR "/username.dat", &sz);
@@ -488,9 +571,11 @@ void config_load_username(void) {
     if (clean[0]) snprintf(g_app.cfg.username, sizeof(g_app.cfg.username), "%s", clean);
     free(s);
 }
+
 void config_save_username(void) {
     sys_write_file_all(MF_DATA_DIR "/username.dat", g_app.cfg.username, strlen(g_app.cfg.username));
 }
+
 static void parse_csv_app_ids(const char *s, const char *key, char out[8][32], int *out_count) {
     *out_count = 0;
     const char *p = strstr(s, key);
@@ -506,6 +591,7 @@ static void parse_csv_app_ids(const char *s, const char *key, char out[8][32], i
         tok = strtok(NULL, ",");
     }
 }
+
 void config_load_default_apps(void) {
     size_t sz = 0;
     char *s = (char *)sys_read_file_all(MF_DATA_DIR "/defaultapps.dat", &sz);
@@ -515,6 +601,7 @@ void config_load_default_apps(void) {
     parse_csv_app_ids(s, "media=", g_app.cfg.def_media, &g_app.cfg.def_media_count);
     free(s);
 }
+
 static void write_csv_app_ids(FILE *fp, const char *key, char ids[8][32], int count) {
     fprintf(fp, "%s", key);
     for (int i = 0; i < count; i++) {
@@ -522,6 +609,7 @@ static void write_csv_app_ids(FILE *fp, const char *key, char ids[8][32], int co
     }
     fprintf(fp, "\n");
 }
+
 void config_save_default_apps(void) {
     FILE *fp = fopen(MF_DATA_DIR "/defaultapps.dat", "w");
     if (!fp) return;
@@ -530,9 +618,11 @@ void config_save_default_apps(void) {
     write_csv_app_ids(fp, "media=", g_app.cfg.def_media, g_app.cfg.def_media_count);
     fclose(fp);
 }
+
 static void compat_key(const GameEntry *g, char *out, size_t max_len) {
     snprintf(out, max_len, "%d:%s", g->app_type, g->name);
 }
+
 void config_load_compat(void) {
     s_compat_n = 0;
     size_t sz = 0;
@@ -561,6 +651,7 @@ void config_load_compat(void) {
     }
     free(s);
 }
+
 void config_save_compat(void) {
     FILE *fp = fopen(MF_DATA_DIR "/compat.dat", "w");
     if (!fp) return;
@@ -571,15 +662,17 @@ void config_save_compat(void) {
     }
     fclose(fp);
 }
+
 int config_compat_get(const GameEntry *g) {
     if (!g) return 0;
     char k[280];
     compat_key(g, k, sizeof(k));
     for (int i = 0; i < s_compat_n; i++) {
-        if (strcmp(s_compat_map[i].key, k) == 0) return s_compat_map[i].val == 4 ? 0 : s_compat_map[i].val;
+        if (strcmp(s_compat_map[i].key, k) == 0) return s_compat_map[i].val == 4 ? 0 : s_compat_map[i].val; /* 4 = Unknown set by user */
     }
-    return 1;
+    return 1; /* default: Verified */
 }
+
 void config_compat_cycle(GameEntry *g) {
     if (!g) return;
     char k[280];
@@ -587,6 +680,7 @@ void config_compat_cycle(GameEntry *g) {
     int cur = config_compat_get(g);
     int nxt = (cur + 1) % 4;
     g->compat_status = nxt;
+
     bool found = false;
     for (int i = 0; i < s_compat_n; i++) {
         if (strcmp(s_compat_map[i].key, k) == 0) {
@@ -606,6 +700,199 @@ void config_compat_cycle(GameEntry *g) {
     }
     config_save_compat();
 }
+
+void config_load_cart_colors(void) {
+    s_cartcol_n = 0;
+    size_t sz = 0;
+    char *s = (char *)sys_read_file_all(MF_DATA_DIR "/cart_colors.dat", &sz);
+    if (!s) return;
+    char *p = s;
+    while (*p) {
+        char *eol = strchr(p, '\n');
+        if (eol) *eol = '\0';
+        char *tab = strchr(p, '\t');
+        if (tab) {
+            *tab = '\0';
+            int v = atoi(tab + 1);
+            if (v >= 1 && v <= 16 && p[0]) {
+                if (s_cartcol_n >= s_cartcol_cap) {
+                    s_cartcol_cap = s_cartcol_cap == 0 ? 32 : s_cartcol_cap * 2;
+                    s_cartcol_map = (IntMapItem *)realloc(s_cartcol_map, (size_t)s_cartcol_cap * sizeof(IntMapItem));
+                }
+                snprintf(s_cartcol_map[s_cartcol_n].key, 280, "%s", p);
+                s_cartcol_map[s_cartcol_n].val = v;
+                s_cartcol_n++;
+            }
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    free(s);
+}
+
+void config_save_cart_colors(void) {
+    FILE *fp = fopen(MF_DATA_DIR "/cart_colors.dat", "w");
+    if (!fp) return;
+    for (int i = 0; i < s_cartcol_n; i++) {
+        if (s_cartcol_map[i].val >= 1 && s_cartcol_map[i].val <= 16) {
+            fprintf(fp, "%s\t%d\n", s_cartcol_map[i].key, s_cartcol_map[i].val);
+        }
+    }
+    fclose(fp);
+}
+
+int config_cart_color_get(const GameEntry *g) {
+    if (!g) return 0;
+    char k[280];
+    compat_key(g, k, sizeof(k));
+    for (int i = 0; i < s_cartcol_n; i++) {
+        if (strcmp(s_cartcol_map[i].key, k) == 0) return s_cartcol_map[i].val;
+    }
+    return 0;
+}
+
+void config_cart_color_set(const GameEntry *g, int color_idx) {
+    if (!g) return;
+    if (color_idx < 0 || color_idx > 16) color_idx = 0;
+    char k[280];
+    compat_key(g, k, sizeof(k));
+    bool found = false;
+    for (int i = 0; i < s_cartcol_n; i++) {
+        if (strcmp(s_cartcol_map[i].key, k) == 0) {
+            s_cartcol_map[i].val = color_idx;
+            found = true;
+            break;
+        }
+    }
+    if (!found && color_idx > 0) {
+        if (s_cartcol_n >= s_cartcol_cap) {
+            s_cartcol_cap = s_cartcol_cap == 0 ? 32 : s_cartcol_cap * 2;
+            s_cartcol_map = (IntMapItem *)realloc(s_cartcol_map, (size_t)s_cartcol_cap * sizeof(IntMapItem));
+        }
+        snprintf(s_cartcol_map[s_cartcol_n].key, 280, "%s", k);
+        s_cartcol_map[s_cartcol_n].val = color_idx;
+        s_cartcol_n++;
+    }
+    config_save_cart_colors();
+}
+
+static bool cart_crop_is_default(const CartLabelCrop *c) {
+    return (!c || (c->fit_fill == 0 && c->art_src == 0 && fabsf(c->zoom - 1.0f) < 0.001f &&
+                   fabsf(c->off_x) < 0.001f && fabsf(c->off_y) < 0.001f));
+}
+
+static void cart_crop_clamp(CartLabelCrop *c) {
+    if (c->zoom < 0.5f) c->zoom = 0.5f;
+    if (c->zoom > 4.0f) c->zoom = 4.0f;
+    if (c->off_x < -0.75f) c->off_x = -0.75f;
+    if (c->off_x >  0.75f) c->off_x =  0.75f;
+    if (c->off_y < -0.75f) c->off_y = -0.75f;
+    if (c->off_y >  0.75f) c->off_y =  0.75f;
+    c->fit_fill = c->fit_fill ? 1 : 0;
+    if (c->art_src > 3) c->art_src = 0;
+}
+
+void config_load_cart_crops(void) {
+    s_cartcrop_n = 0;
+    size_t sz = 0;
+    char *s = (char *)sys_read_file_all(MF_DATA_DIR "/cart_crops.dat", &sz);
+    if (!s) return;
+    char *p = s;
+    while (*p) {
+        char *eol = strchr(p, '\n');
+        if (eol) *eol = '\0';
+        char *tab = strchr(p, '\t');
+        if (tab && p[0]) {
+            *tab = '\0';
+            float z = 1.0f, ox = 0.0f, oy = 0.0f;
+            int ff = 0, asrc = 0;
+            if (sscanf(tab + 1, "%f %f %f %d %d", &z, &ox, &oy, &ff, &asrc) >= 3) {
+                CartLabelCrop c = { z, ox, oy, (uint8_t)(ff ? 1 : 0), (uint8_t)((asrc >= 0 && asrc <= 3) ? asrc : 0) };
+                cart_crop_clamp(&c);
+                if (!cart_crop_is_default(&c)) {
+                    if (s_cartcrop_n >= s_cartcrop_cap) {
+                        s_cartcrop_cap = s_cartcrop_cap == 0 ? 32 : s_cartcrop_cap * 2;
+                        s_cartcrop_map = (CropMapItem *)realloc(s_cartcrop_map, (size_t)s_cartcrop_cap * sizeof(CropMapItem));
+                    }
+                    snprintf(s_cartcrop_map[s_cartcrop_n].key, 280, "%s", p);
+                    s_cartcrop_map[s_cartcrop_n].crop = c;
+                    s_cartcrop_n++;
+                }
+            }
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    free(s);
+}
+
+void config_save_cart_crops(void) {
+    FILE *fp = fopen(MF_DATA_DIR "/cart_crops.dat", "w");
+    if (!fp) return;
+    for (int i = 0; i < s_cartcrop_n; i++) {
+        if (!cart_crop_is_default(&s_cartcrop_map[i].crop)) {
+            fprintf(fp, "%s\t%.4f %.4f %.4f %d %d\n",
+                    s_cartcrop_map[i].key,
+                    s_cartcrop_map[i].crop.zoom,
+                    s_cartcrop_map[i].crop.off_x,
+                    s_cartcrop_map[i].crop.off_y,
+                    (int)s_cartcrop_map[i].crop.fit_fill,
+                    (int)s_cartcrop_map[i].crop.art_src);
+        }
+    }
+    fclose(fp);
+}
+
+static void art_crop_key(const GameEntry *g, int crop_kind, char *out, size_t max_len) {
+    char base[280];
+    compat_key(g, base, sizeof(base));
+    if (crop_kind <= 0 || crop_kind >= ART_CROP_COUNT) {
+        snprintf(out, max_len, "%s", base);
+    } else {
+        snprintf(out, max_len, "%s#%d", base, crop_kind);
+    }
+}
+
+bool config_art_crop_get(const GameEntry *g, int crop_kind, CartLabelCrop *out) {
+    if (out) { out->zoom = 1.0f; out->off_x = 0.0f; out->off_y = 0.0f; out->fit_fill = 0; out->art_src = 0; }
+    if (!g || !out) return false;
+    char k[280];
+    art_crop_key(g, crop_kind, k, sizeof(k));
+    for (int i = 0; i < s_cartcrop_n; i++) {
+        if (strcmp(s_cartcrop_map[i].key, k) == 0) {
+            *out = s_cartcrop_map[i].crop;
+            return true;
+        }
+    }
+    return false;
+}
+
+void config_art_crop_set(const GameEntry *g, int crop_kind, const CartLabelCrop *crop) {
+    if (!g) return;
+    CartLabelCrop c = crop ? *crop : (CartLabelCrop){ 1.0f, 0.0f, 0.0f, 0, 0 };
+    cart_crop_clamp(&c);
+    char k[280];
+    art_crop_key(g, crop_kind, k, sizeof(k));
+    bool found = false;
+    for (int i = 0; i < s_cartcrop_n; i++) {
+        if (strcmp(s_cartcrop_map[i].key, k) == 0) {
+            s_cartcrop_map[i].crop = c;
+            found = true;
+            break;
+        }
+    }
+    if (!found && !cart_crop_is_default(&c)) {
+        if (s_cartcrop_n >= s_cartcrop_cap) {
+            s_cartcrop_cap = s_cartcrop_cap == 0 ? 32 : s_cartcrop_cap * 2;
+            s_cartcrop_map = (CropMapItem *)realloc(s_cartcrop_map, (size_t)s_cartcrop_cap * sizeof(CropMapItem));
+        }
+        snprintf(s_cartcrop_map[s_cartcrop_n].key, 280, "%s", k);
+        s_cartcrop_map[s_cartcrop_n].crop = c;
+        s_cartcrop_n++;
+    }
+    config_save_cart_crops();
+}
+
 void config_load_hidden_categories(void) {
     s_hcat_n = 0;
     size_t sz = 0;
@@ -633,6 +920,7 @@ void config_load_hidden_categories(void) {
     }
     free(txt);
 }
+
 void config_save_hidden_categories(void) {
     FILE *fp = fopen(MF_DATA_DIR "/hidden_categories.lua", "w");
     if (!fp) return;
@@ -643,6 +931,7 @@ void config_save_hidden_categories(void) {
     fprintf(fp, "}");
     fclose(fp);
 }
+
 bool config_is_category_visible(int showcat) {
     if (showcat == 50) return false;
     if (showcat == 0)  return g_app.cfg.showAll == 1;
@@ -657,6 +946,7 @@ bool config_is_category_visible(int showcat) {
     }
     return true;
 }
+
 void config_set_category_visible(int showcat, bool visible) {
     if (showcat == 0)  { g_app.cfg.showAll = visible ? 1 : 0; return; }
     if (showcat == 2)  { g_app.cfg.showHomebrews = visible ? 1 : 0; return; }
@@ -683,6 +973,7 @@ void config_set_category_visible(int showcat, bool visible) {
         snprintf(s_hidden_cats[s_hcat_n++], 64, "%s", d->key);
     }
 }
+
 void config_load_hidden_collections(void) {
     s_hcol_n = 0;
     size_t sz = 0;
@@ -710,6 +1001,7 @@ void config_load_hidden_collections(void) {
     }
     free(txt);
 }
+
 void config_save_hidden_collections(void) {
     FILE *fp = fopen(MF_DATA_DIR "/hidden_collections.lua", "w");
     if (!fp) return;
@@ -720,6 +1012,7 @@ void config_save_hidden_collections(void) {
     fprintf(fp, "}");
     fclose(fp);
 }
+
 bool config_is_collection_visible(int col_idx) {
     if (g_app.cfg.showCollections != 1) return false;
     if (col_idx < 0 || col_idx >= g_app.collection_count) return false;
@@ -729,6 +1022,7 @@ bool config_is_collection_visible(int col_idx) {
     }
     return true;
 }
+
 void config_set_collection_visible(int col_idx, bool visible) {
     if (col_idx < 0 || col_idx >= g_app.collection_count) return;
     const char *key = g_app.collections[col_idx].table_name;
@@ -751,6 +1045,7 @@ void config_set_collection_visible(int col_idx, bool visible) {
         snprintf(s_hidden_cols[s_hcol_n++], 128, "%s", key);
     }
 }
+
 void config_load_favorites(void) {
     s_fav_n = 0;
     size_t sz = 0;
@@ -774,6 +1069,7 @@ void config_load_favorites(void) {
     }
     free(s);
 }
+
 void config_save_favorites(void) {
     FILE *fp = fopen(MF_DATA_DIR "/favorites.dat", "w");
     if (!fp) return;
@@ -782,6 +1078,7 @@ void config_save_favorites(void) {
     }
     fclose(fp);
 }
+
 bool config_is_favorite(const char *name) {
     if (!name || !name[0]) return false;
     for (int i = 0; i < s_fav_n; i++) {
@@ -789,6 +1086,7 @@ bool config_is_favorite(const char *name) {
     }
     return false;
 }
+
 void config_set_favorite(const char *name, bool fav) {
     if (!name || !name[0]) return;
     if (fav) {
@@ -809,6 +1107,7 @@ void config_set_favorite(const char *name, bool fav) {
     }
     config_save_favorites();
 }
+
 void config_load_overrides(void) {
     s_ov_n = 0;
     size_t sz = 0;
@@ -823,6 +1122,7 @@ void config_load_overrides(void) {
             *eq = '\0';
             int raw = atoi(eq + 1);
             int target_t = -1;
+            /* Support both new 100+app_type encoding (100..147) and legacy 1..4 encoding */
             if (raw >= 100 && raw <= 147) target_t = raw - 100;
             else if (raw == 1) target_t = 1;
             else if (raw == 2) target_t = 2;
@@ -843,6 +1143,7 @@ void config_load_overrides(void) {
     }
     free(s);
 }
+
 int config_get_override_apptype(const char *name) {
     if (!name || !name[0]) return -1;
     for (int i = 0; i < s_ov_n; i++) {
@@ -853,6 +1154,7 @@ int config_get_override_apptype(const char *name) {
     }
     return -1;
 }
+
 void config_set_override_apptype(const char *name, int app_type) {
     if (!name || !name[0]) return;
     int enc = (app_type >= 0 && app_type < 48) ? (100 + app_type) : 0;
@@ -884,21 +1186,31 @@ void config_set_override_apptype(const char *name, int app_type) {
         fclose(fp);
     }
 }
+
+/* ---------- Newly Installed Game Detection & Badge State ---------- */
+
 static char (*s_known_keys)[300] = NULL;
 static int  s_known_n = 0;
 static int  s_known_cap = 0;
 static bool s_known_file_existed = false;
+
 static char (*s_new_keys)[300] = NULL;
 static int  s_new_n = 0;
 static int  s_new_cap = 0;
+
+/* 24-hour temporary "What's New" entries for DECKish (persisted in whats_new.dat) */
 #define MF_WHATS_NEW_TTL_SEC 86400LL
+
 typedef struct {
     int64_t ts_sec;
     char key[300];
 } WhatsNewRec;
+
 static WhatsNewRec *s_whats_new = NULL;
 static int s_wn_n = 0;
 static int s_wn_cap = 0;
+
+/* Pure integer civil-to-epoch seconds using Vita RTC (immune to libc timezone quirks) */
 static int64_t current_rtc_epoch_sec(void) {
     int y = 2026, m = 1, d = 1, hh = 0, mm = 0, ss = 0;
     sys_get_datetime(&y, &m, &d, &hh, &mm, &ss);
@@ -913,6 +1225,7 @@ static int64_t current_rtc_epoch_sec(void) {
     int64_t days = era * 146097 + doe - 719468;
     return days * 86400LL + (int64_t)hh * 3600LL + (int64_t)mm * 60LL + (int64_t)ss;
 }
+
 static void save_whats_new_file(void) {
     FILE *fp = fopen(MF_DATA_DIR "/whats_new.dat", "w");
     if (!fp) return;
@@ -921,6 +1234,7 @@ static void save_whats_new_file(void) {
     }
     fclose(fp);
 }
+
 static void upsert_whats_new(const char *key, int64_t ts) {
     if (!key || !key[0]) return;
     for (int i = 0; i < s_wn_n; i++) {
@@ -937,6 +1251,7 @@ static void upsert_whats_new(const char *key, int64_t ts) {
     snprintf(s_whats_new[s_wn_n].key, sizeof(s_whats_new[0].key), "%s", key);
     s_wn_n++;
 }
+
 static bool prune_expired_whats_new(bool save_if_changed) {
     if (s_wn_n <= 0) return false;
     int64_t now = current_rtc_epoch_sec();
@@ -954,6 +1269,7 @@ static bool prune_expired_whats_new(bool save_if_changed) {
     if (dirty && save_if_changed) save_whats_new_file();
     return dirty;
 }
+
 static void load_whats_new_file(void) {
     s_wn_n = 0;
     size_t sz = 0;
@@ -977,6 +1293,7 @@ static void load_whats_new_file(void) {
     free(s);
     prune_expired_whats_new(true);
 }
+
 static void add_str_key(char (**arr)[300], int *n, int *cap, const char *key) {
     if (!key || !key[0]) return;
     for (int i = 0; i < *n; i++) {
@@ -988,6 +1305,7 @@ static void add_str_key(char (**arr)[300], int *n, int *cap, const char *key) {
     }
     snprintf((*arr)[(*n)++], 300, "%s", key);
 }
+
 static bool has_str_key(char (*arr)[300], int n, const char *key) {
     if (!key || !key[0]) return false;
     for (int i = 0; i < n; i++) {
@@ -995,6 +1313,7 @@ static bool has_str_key(char (*arr)[300], int n, const char *key) {
     }
     return false;
 }
+
 static void save_str_key_file(const char *path, char (*arr)[300], int n) {
     FILE *fp = fopen(path, "w");
     if (!fp) return;
@@ -1003,6 +1322,7 @@ static void save_str_key_file(const char *path, char (*arr)[300], int n) {
     }
     fclose(fp);
 }
+
 static void load_str_key_file(const char *path, char (**arr)[300], int *n, int *cap, bool *out_existed) {
     *n = 0;
     size_t sz = 0;
@@ -1024,26 +1344,32 @@ static void load_str_key_file(const char *path, char (**arr)[300], int *n, int *
     }
     free(s);
 }
+
 void config_make_game_new_key(const GameEntry *g, char *out, size_t max_len) {
     if (!out || max_len == 0) return;
     out[0] = '\0';
     if (!g || !g->name[0]) return;
+    /* Use immutable launch type + name so overriding category never retriggers "new" */
     int def_t = g->app_type_default;
     if (def_t == 0 && g->app_type != 0 && config_get_override_apptype(g->name) < 0) {
         def_t = g->app_type;
     }
     snprintf(out, max_len, "%d|%s", def_t, g->name);
 }
+
 void config_load_new_games(void) {
     load_str_key_file(MF_DATA_DIR "/known_games.dat", &s_known_keys, &s_known_n, &s_known_cap, &s_known_file_existed);
     load_str_key_file(MF_DATA_DIR "/new_games.dat",   &s_new_keys,   &s_new_n,   &s_new_cap,   NULL);
     load_whats_new_file();
 }
+
 bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
     if (out_first_new_key && max_len > 0) out_first_new_key[0] = '\0';
+
+    /* First-ever run before known_games.dat exists: seed all currently installed games silently */
     if (!s_known_file_existed) {
         for (int t = 0; t < 48; t++) {
-            if (t == 42) continue;
+            if (t == 42) continue; /* skip built-in System Apps */
             for (int i = 0; i < g_app.by_apptype[t].count; i++) {
                 const GameEntry *g = &g_app.by_apptype[t].items[i];
                 if (g->app_type_default == 42) continue;
@@ -1056,11 +1382,14 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
         save_str_key_file(MF_DATA_DIR "/known_games.dat", s_known_keys, s_known_n);
         return false;
     }
+
     int64_t now_sec = current_rtc_epoch_sec();
     bool known_dirty = false;
     bool new_dirty = false;
     bool wn_dirty = prune_expired_whats_new(false);
     char first_fresh[300] = "";
+
+    /* 1. Detect any installed game not yet in known_games.dat */
     for (int t = 0; t < 48; t++) {
         if (t == 42) continue;
         for (int i = 0; i < g_app.by_apptype[t].count; i++) {
@@ -1082,6 +1411,8 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
             }
         }
     }
+
+    /* 2. Prune uninstalled games from new_games.dat, whats_new.dat, and known_games.dat */
     for (int i = s_new_n - 1; i >= 0; i--) {
         bool still_present = false;
         for (int t = 0; t < 48 && !still_present; t++) {
@@ -1133,9 +1464,12 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
             known_dirty = true;
         }
     }
+
     if (known_dirty) save_str_key_file(MF_DATA_DIR "/known_games.dat", s_known_keys, s_known_n);
     if (new_dirty)   save_str_key_file(MF_DATA_DIR "/new_games.dat",   s_new_keys,   s_new_n);
     if (wn_dirty)    save_whats_new_file();
+
+    /* Prefer a brand-new game detected on this boot; otherwise any unviewed new game still pending */
     const char *pick = first_fresh[0] ? first_fresh : (s_new_n > 0 ? s_new_keys[s_new_n - 1] : "");
     if (pick[0]) {
         if (out_first_new_key && max_len > 0) snprintf(out_first_new_key, max_len, "%s", pick);
@@ -1143,13 +1477,17 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
     }
     return false;
 }
+
 bool config_has_whats_new(void) {
     return (s_new_n > 0);
 }
+
 int config_get_whats_new_games(GameList *out) {
     if (!out) return 0;
     gamelist_clear(out);
     if (s_new_n <= 0) return 0;
+
+    /* Iterate newest first; stays in What's New until opened or Details is opened */
     for (int i = s_new_n - 1; i >= 0; i--) {
         bool found = false;
         for (int t = 0; t < 48 && !found; t++) {
@@ -1169,12 +1507,14 @@ int config_get_whats_new_games(GameList *out) {
     }
     return out->count;
 }
+
 bool config_is_game_new(const GameEntry *g) {
     if (!g || s_new_n <= 0) return false;
     char key[300];
     config_make_game_new_key(g, key, sizeof(key));
     return has_str_key(s_new_keys, s_new_n, key);
 }
+
 void config_mark_game_seen_key(const char *key) {
     if (!key || !key[0] || s_new_n <= 0) return;
     for (int i = 0; i < s_new_n; i++) {
@@ -1188,12 +1528,14 @@ void config_mark_game_seen_key(const char *key) {
         }
     }
 }
+
 void config_mark_game_seen(const GameEntry *g) {
     if (!g || s_new_n <= 0) return;
     char key[300];
     config_make_game_new_key(g, key, sizeof(key));
     config_mark_game_seen_key(key);
 }
+
 void config_load_art_sources(void) {
     s_art_src_n = 0;
     size_t sz = 0;
@@ -1208,11 +1550,11 @@ void config_load_art_sources(void) {
             *eq = '\0';
             int c = 0, b = 0, l = 0, e = 0, sq = 0;
             if (sscanf(eq + 1, "%d,%d,%d,%d,%d", &c, &b, &l, &e, &sq) >= 3) {
-                if (c < 0 || c > 10) c = 0;
-                if (b < 0 || b > 10) b = 0;
+                if (c < 0 || c > 14) c = 0;
+                if (b < 0 || b > 14) b = 0;
                 if (l < 0 || l > 3) l = 0;
-                if (e < 0 || e > 10) e = 0;
-                if (sq < 0 || sq > 10) sq = 0;
+                if (e < 0 || e > 14) e = 0;
+                if (sq < 0 || sq > 14) sq = 0;
                 if (p[0] && (c != 0 || b != 0 || l != 0 || e != 0 || sq != 0)) {
                     if (s_art_src_n >= s_art_src_cap) {
                         s_art_src_cap = s_art_src_cap == 0 ? 32 : s_art_src_cap * 2;
@@ -1233,6 +1575,7 @@ void config_load_art_sources(void) {
     }
     free(s);
 }
+
 void config_save_art_sources(void) {
     FILE *fp = fopen(MF_DATA_DIR "/art_sources.dat", "w");
     if (!fp) return;
@@ -1244,6 +1587,7 @@ void config_save_art_sources(void) {
     }
     fclose(fp);
 }
+
 int config_get_art_source(const char *game_id, int kind) {
     if (!game_id || !game_id[0]) return ART_SRC_AUTO;
     for (int i = 0; i < s_art_src_n; i++) {
@@ -1258,9 +1602,10 @@ int config_get_art_source(const char *game_id, int kind) {
     }
     return ART_SRC_AUTO;
 }
+
 void config_set_art_source(const char *game_id, int kind, int src) {
     if (!game_id || !game_id[0] || kind < 0 || kind > 4) return;
-    if (src < 0 || src > 10) src = 0;
+    if (src < 0 || src > 14) src = 0;
     int idx = -1;
     for (int i = 0; i < s_art_src_n; i++) {
         if (strcmp(s_art_src[i].key, game_id) == 0) { idx = i; break; }
@@ -1282,6 +1627,7 @@ void config_set_art_source(const char *game_id, int kind, int src) {
     else s_art_src[idx].square = src;
     config_save_art_sources();
 }
+
 const char *config_art_source_name(int src) {
     switch (src) {
         case ART_SRC_ORIGINAL:  return "Original App";
@@ -1292,28 +1638,38 @@ const char *config_art_source_name(int src) {
         case ART_SRC_SQUARE:    return "Square Cover";
         case ART_SRC_WIDE2:     return "Wide Cover 2";
         case ART_SRC_WIDE3:     return "Wide Cover 3";
+        case ART_SRC_WIDE4:     return "Wide Cover 4";
+        case ART_SRC_WIDE5:     return "Wide Cover 5";
         case ART_SRC_HERO2:     return "Hero 2";
         case ART_SRC_HERO3:     return "Hero 3";
+        case ART_SRC_HERO4:     return "Hero 4";
+        case ART_SRC_HERO5:     return "Hero 5";
         default:                return "Auto";
     }
 }
+
 static int cmp_wall(const void *a, const void *b) {
     const WallpaperEntry *wa = (const WallpaperEntry *)a;
     const WallpaperEntry *wb = (const WallpaperEntry *)b;
     return strcasecmp(wa->filename, wb->filename);
 }
+
 void config_scan_wallpapers(void) {
     free(g_app.wallpapers);
     g_app.wallpapers = NULL;
     g_app.wallpaper_count = 0;
+
     DirEntryInfo *ents = NULL;
     int n = sys_list_dir(MF_WALLPAPER_DIR, &ents);
     int cap = 1 + n;
     g_app.wallpapers = (WallpaperEntry *)calloc((size_t)cap, sizeof(WallpaperEntry));
+
+    /* Entry 0 = built-in PS Vita default */
     snprintf(g_app.wallpapers[0].filename, 256, "BG_Default.png");
     snprintf(g_app.wallpapers[0].display_name, 256, "PS Vita");
     snprintf(g_app.wallpapers[0].path, 512, "app0:/DATA/BG_Default.png");
     g_app.wallpaper_count = 1;
+
     for (int i = 0; i < n; i++) {
         if (ents[i].is_dir) continue;
         const char *ext = strrchr(ents[i].name, '.');
@@ -1330,6 +1686,7 @@ void config_scan_wallpapers(void) {
         qsort(&g_app.wallpapers[1], (size_t)(g_app.wallpaper_count - 1), sizeof(WallpaperEntry), cmp_wall);
     }
 }
+
 bool config_backup_data(void) {
     const char *bdir = "ux0:/data/ModernFlow_Backup";
     sys_create_dir_recursive(bdir);
@@ -1347,6 +1704,7 @@ bool config_backup_data(void) {
     }
     return true;
 }
+
 bool config_restore_data(void) {
     const char *bdir = "ux0:/data/ModernFlow_Backup";
     if (!sys_does_dir_exist(bdir)) return false;
@@ -1364,6 +1722,7 @@ bool config_restore_data(void) {
     }
     return true;
 }
+
 bool config_delete_all_data(void) {
     return sys_delete_dir_recursive(MF_DATA_DIR);
 }

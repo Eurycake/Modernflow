@@ -18,7 +18,16 @@ def main():
     with zipfile.ZipFile(OUT_VPK, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         zf.write(EBOOT, "eboot.bin")
         count += 1
-        for root, _, files in os.walk(ASSETS_DIR):
+        art = os.path.join(ASSETS_DIR, "cart_25d")
+        pak = bytearray()
+        for fn in sorted(os.listdir(art)):
+            data = open(os.path.join(art, fn), "rb").read()
+            pak += bytes([len(fn)]) + fn.encode() + len(data).to_bytes(4, "little") + data
+        zf.writestr("cart_25d.pak", bytes(pak), compress_type=zipfile.ZIP_STORED)
+        count += 1
+        for root, dirs, files in os.walk(ASSETS_DIR):
+            if root == ASSETS_DIR:
+                dirs.remove("cart_25d")
             for fn in sorted(files):
                 full = os.path.join(root, fn)
                 rel = os.path.relpath(full, ASSETS_DIR).replace("\\", "/")

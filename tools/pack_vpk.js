@@ -20,7 +20,27 @@ function walk(dir, base, list) {
 }
 
 const files = [{ full: eboot, rel: "eboot.bin", stored: false }];
+// Build build/cart_25d.pak from assets/cart_25d/* matching tools/pack_vpk.py
+const artDir = path.join(assetsDir, "cart_25d");
+if (fs.existsSync(artDir)) {
+  const pakParts = [];
+  for (const fn of fs.readdirSync(artDir).sort()) {
+    const full = path.join(artDir, fn);
+    if (!fs.statSync(full).isFile()) continue;
+    const data = fs.readFileSync(full);
+    const nb = Buffer.from(fn, "utf8");
+    const hdr = Buffer.alloc(1 + nb.length + 4);
+    hdr.writeUInt8(nb.length, 0);
+    nb.copy(hdr, 1);
+    hdr.writeUInt32LE(data.length, 1 + nb.length);
+    pakParts.push(hdr, data);
+  }
+  const pakOut = path.join(root, "build", "cart_25d.pak");
+  fs.writeFileSync(pakOut, Buffer.concat(pakParts));
+  files.push({ full: pakOut, rel: "cart_25d.pak", stored: true });
+}
 for (const f of walk(assetsDir, "", [])) {
+  if (f.rel.startsWith("cart_25d/")) continue;
   const ext = path.extname(f.rel).toLowerCase();
   f.stored = [".png", ".jpg", ".ogg", ".vpk"].includes(ext);
   files.push(f);
