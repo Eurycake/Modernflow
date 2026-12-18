@@ -686,7 +686,7 @@ void view_xish_draw(void) {
                  has_pt ? " | Playtime " : "", has_pt ? pt : "",
                  xb_cached_size(shown), p, total);
     }
-    if (g_app.cfg.showInfoInMain) {
+    if (config_show_info_get(shown)) {
         float info_x = xish_cat_block_right();
         float info_w = fmaxf(160.0f, s_hint_left - info_x - 18.0f);
         gfx_draw_text_clipped(info_x, XB_INFO_Y2, info_w, 14, gfx_rgba(190, 190, 200, 255), info);

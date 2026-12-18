@@ -1158,6 +1158,7 @@ bool sgdb_download_cart_art(GameEntry *g) {
     char search_url[768];
     snprintf(search_url, sizeof(search_url), "https://gamesdb.launchbox-app.com/games/results/%s", enc);
 
+    stage("Cartridge Art", 0, 3);
     char *search_html = net_http_get_string(search_url, NULL, NULL);
     if (!search_html) return false;
 
@@ -1214,6 +1215,8 @@ bool sgdb_download_cart_art(GameEntry *g) {
     char img_file[96] = "";
     int max_check = (nlinks < 5) ? nlinks : 5;
     for (int i = 0; i < max_check; i++) {
+        if (net_is_cancelled()) return false;
+        stage("Cartridge Art", 1, 3);
         char det_url[320];
         snprintf(det_url, sizeof(det_url), "https://gamesdb.launchbox-app.com%s", links[i]);
         char *det_html = net_http_get_string(det_url, NULL, NULL);
@@ -1244,8 +1247,10 @@ bool sgdb_download_cart_art(GameEntry *g) {
     char dst[512], img_url[256];
     snprintf(dst, sizeof(dst), "%s%s_cart%s", g->cover_path_local, san, ext);
     snprintf(img_url, sizeof(img_url), "https://images.launchbox-app.com/%s", img_file);
+    stage("Cartridge Art", 2, 3);
     if (!net_download_image(img_url, dst)) return false;
 
     async_tex_evict_path(dst);
+    stage("Done", 3, 3);
     return true;
 }

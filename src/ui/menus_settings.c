@@ -2535,7 +2535,7 @@ void menus_settings_draw(void) {
         mskin_draw_row(0, 92.0f, lang_get(LK_Back_Chevron), NULL, true, NULL, false);
         float ytxt = 139.0f;
         if (m == 18) {
-            snprintf(val, sizeof(val), "ModernFlow version v0.54 Native C  |  Sounds %s",
+            snprintf(val, sizeof(val), "ModernFlow version v0.55 Native C  |  Sounds %s",
                      g_app.cfg.setSounds ? "On" : "Off");
             mskin_draw_row_text(78.0f, 139.0f, 22, gfx_rgba(255, 255, 255, 255), val);
             ytxt = 186.0f;

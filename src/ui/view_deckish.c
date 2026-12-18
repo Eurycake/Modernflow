@@ -1050,7 +1050,7 @@ void view_deckish_draw(void) {
     float title_x = play_x + play_w + 16.0f;
     float text_w = 920.0f - title_x;
 
-    bool show_info = (g_app.cfg.showInfoInMain != 0);
+    bool show_info = config_show_info_get(shown);
     gfx_draw_text_clipped(title_x, (show_info ? DK_TITLE_Y : (DK_TITLE_Y + 14.0f)) + yoff + drop, text_w, 25, white, shown->apptitle);
     if (show_info) {
         float info_x = title_x, info_w = text_w;

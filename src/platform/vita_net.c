@@ -449,7 +449,7 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
             req_len = snprintf(req_buf, sizeof(req_buf),
                                "GET %s HTTP/1.1\r\n"
                                "Host: %s\r\n"
-                               "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.54\r\n"
+                               "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.55\r\n"
                                "Accept: */*\r\n"
                                "Accept-Encoding: identity\r\n"
                                "Authorization: Bearer %s\r\n"
@@ -459,7 +459,7 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
             req_len = snprintf(req_buf, sizeof(req_buf),
                                "GET %s HTTP/1.1\r\n"
                                "Host: %s\r\n"
-                               "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.54\r\n"
+                               "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.55\r\n"
                                "Accept: */*\r\n"
                                "Accept-Encoding: identity\r\n"
                                "Connection: close\r\n\r\n",
@@ -750,7 +750,7 @@ char *net_http_post_ocr_jpeg(const char *url, const char *ocr_apikey,
     int hdr_len = snprintf(hdr, sizeof(hdr),
         "POST %s HTTP/1.1\r\n"
         "Host: %s\r\n"
-        "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.54\r\n"
+        "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.55\r\n"
         "Accept: application/json\r\n"
         "Accept-Encoding: identity\r\n"
         "apikey: %s\r\n"

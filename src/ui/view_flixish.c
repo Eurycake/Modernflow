@@ -1239,7 +1239,7 @@ void view_flixish_draw(void) {
 
     if (g_ui.steam_focus == 0) {
         bool is_sysapp = (shown->app_type == 42);
-        bool show_info = (g_app.cfg.showInfoInMain != 0);
+        bool show_info = config_show_info_get(shown);
         char desc[320] = "";
         bool has_desc = (show_info && !is_sysapp && gamedesc_get(shown, desc, sizeof(desc)) == GDESC_READY && desc[0] != '\0');
         float normal_py0 = (496.0f - DK_TOPH) - 48.0f;

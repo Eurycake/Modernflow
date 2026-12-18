@@ -94,6 +94,10 @@ static inline void config_cart_crop_set(const GameEntry *g, const CartLabelCrop 
     config_art_crop_set(g, ART_CROP_CART, crop);
 }
 
+/* Per-game "Show Info in Main Screen" (info_hidden.dat lists games with info hidden) */
+bool config_show_info_get(const GameEntry *g);
+void config_show_info_toggle(const GameEntry *g);
+
 /* Newly installed game detection & unread badge tracking (known_games.dat / new_games.dat / whats_new.dat) */
 void config_load_new_games(void);
 void config_make_game_new_key(const GameEntry *g, char *out, size_t max_len);

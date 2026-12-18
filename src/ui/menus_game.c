@@ -1556,9 +1556,9 @@ static void dk_art_rect(int i, float *x, float *y, float *w, float *h) {
         *x = (col == 0) ? s_flix_px : (s_flix_px + 262.0f);
         *y = s_flix_py + 154.0f + (float)row * 64.0f;
     } else {
-        *w = 388.0f; *h = 38.0f;
+        *w = 388.0f; *h = 34.0f;
         *x = (col == 0) ? 84.0f : 488.0f;
-        *y = 322.0f + (float)row * 50.0f;
+        *y = 314.0f + (float)row * 42.0f;
     }
 }
 
@@ -1729,8 +1729,7 @@ static void dk_det_update(GameEntry *g) {
                 }
             } else if (s_dk_zone == 2) {
                 if (strcmp(tabname, "INFO") == 0) {
-                g_app.cfg.showInfoInMain = !g_app.cfg.showInfoInMain;
-                config_save();
+                config_show_info_toggle(focused_game_mut());
                 return;
             } else if (strcmp(tabname, "ARTWORK") == 0) {
                     if (lr < 0 && (s_dk_art_row & 1) == 0) { s_dk_zone = 0; s_dk_act_col = 0; audio_play_click(); }
@@ -1787,8 +1786,7 @@ static void dk_det_update(GameEntry *g) {
         } else if (s_dk_zone == 2) {
             audio_play_click();
             if (strcmp(tabname, "INFO") == 0) {
-                g_app.cfg.showInfoInMain = !g_app.cfg.showInfoInMain;
-                config_save();
+                config_show_info_toggle(focused_game_mut());
                 return;
             } else if (strcmp(tabname, "ARTWORK") == 0) {
                 if (is_cart) {
@@ -1866,8 +1864,7 @@ static void dk_det_update(GameEntry *g) {
             float ih = is_cart ? 28.0f : 34.0f;
             if (tx >= ix && tx <= ix + iw && ty >= iy && ty <= iy + ih) {
                 s_dk_zone = 2; s_dk_art_row = 0; audio_play_click();
-                g_app.cfg.showInfoInMain = !g_app.cfg.showInfoInMain;
-                config_save();
+                config_show_info_toggle(focused_game_mut());
             }
         } else if (strcmp(tabname, "ARTWORK") == 0) {
             static const int dk_kinds[6] = { -1, 0, 4, 3, 1, 2 };
@@ -2257,7 +2254,7 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
                 if (sel) ct_glide(dx, ty, dw_desc, th, ct_pal.pill_bg);
                 unsigned int fg = sel ? ct_pal.pill_text : ct_pal.ink_primary;
                 gfx_draw_text(dx + 14.0f, GFX_TEXT_MID(ty + th * 0.5f, 13), 13, fg, "Show Info in Main Screen");
-                const char *val = g_app.cfg.showInfoInMain ? "On" : "Off";
+                const char *val = config_show_info_get(focused_game_mut()) ? "On" : "Off";
                 int vw = gfx_text_width(val, 13);
                 gfx_draw_text(dx + dw_desc - 14.0f - (float)vw, GFX_TEXT_MID(ty + th * 0.5f, 13), 13, fg, val);
             }
@@ -2283,7 +2280,7 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
                 if (sel) ui_ps5_round_rect(pan_x - 2.0f, ty - 2.0f, pan_x + k_flix_pw + 2.0f, ty + th + 2.0f, 8, ui_steam_accent(255));
                 ui_ps5_round_rect(pan_x, ty, pan_x + k_flix_pw, ty + th, 6, sel ? gfx_rgba(40, 44, 56, 255) : gfx_rgba(26, 28, 36, 255));
                 gfx_draw_text(pan_x + 14.0f, ty + 8.0f, 15, gfx_rgba(244, 246, 250, 255), "Show Info in Main Screen");
-                const char *val = g_app.cfg.showInfoInMain ? "On" : "Off";
+                const char *val = config_show_info_get(focused_game_mut()) ? "On" : "Off";
                 int vw = gfx_text_width(val, 15);
                 gfx_draw_text(pan_x + k_flix_pw - 14.0f - (float)vw, ty + 8.0f, 15, gfx_rgba(244, 246, 250, 255), val);
             }
@@ -2304,7 +2301,7 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
                 ui_ps5_round_rect(dx, ty, dx + dw_desc, ty + th, 6, sel ? gfx_rgba(228, 232, 240, 255) : gfx_rgba(61, 68, 80, 255));
                 unsigned int fg = sel ? gfx_rgba(16, 22, 30, 255) : gfx_rgba(244, 246, 250, 255);
                 gfx_draw_text(dx + 14.0f, ty + 8.0f, 16, fg, "Show Info in Main Screen");
-                const char *val = g_app.cfg.showInfoInMain ? "On" : "Off";
+                const char *val = config_show_info_get(focused_game_mut()) ? "On" : "Off";
                 int vw = gfx_text_width(val, 16);
                 gfx_draw_text(dx + dw_desc - 14.0f - (float)vw, ty + 8.0f, 16, fg, val);
             }
@@ -2794,8 +2791,7 @@ static void ps5_det_update(GameEntry *g) {
         } else if (s_ps_zone == 2) {
             audio_play_click();
             if (strcmp(tabname, "INFO") == 0) {
-                g_app.cfg.showInfoInMain = !g_app.cfg.showInfoInMain;
-                config_save();
+                config_show_info_toggle(focused_game_mut());
                 return;
             } else if (strcmp(tabname, "ARTWORK") == 0) {
                 static const int ps_kinds[6] = { -1, 0, 4, 3, 1, 2 };
@@ -2854,8 +2850,7 @@ static void ps5_det_update(GameEntry *g) {
             float ih = xs ? 34.0f : (nsw ? 36.0f : 34.0f);
             if (tx >= main_x + 14.0f && tx <= main_x + main_w - 14.0f && ty >= iy && ty <= iy + ih) {
                 s_ps_zone = 2; s_ps_tab_row = 0; audio_play_click();
-                g_app.cfg.showInfoInMain = !g_app.cfg.showInfoInMain;
-                config_save();
+                config_show_info_toggle(focused_game_mut());
             }
         } else if (strcmp(tabname, "ARTWORK") == 0 && tx >= main_x && tx <= main_x + main_w &&
                    ty >= tab_row_y0 && ty <= tab_row_y0 + 7.0f * art_rh) {
@@ -3112,7 +3107,7 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
             if (sel) nsw_row_sel(main_x + 14.0f, iy, main_x + main_w - 14.0f, iy + ih, hl);
             else gfx_fill_rect(main_x + 14.0f, iy, main_w - 28.0f, ih, gfx_rgba(255, 255, 255, 14));
             gfx_draw_text(main_x + 26.0f, iy + 7.0f, 16, sel ? white : muted, "Show Info in Main Screen");
-            const char *val = g_app.cfg.showInfoInMain ? "On" : "Off";
+            const char *val = config_show_info_get(focused_game_mut()) ? "On" : "Off";
             int vw = gfx_text_width(val, 16);
             gfx_draw_text(main_x + main_w - 28.0f - (float)vw, iy + 7.0f, 16, white, val);
         }
@@ -3446,7 +3441,7 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
             if (sel) nsw_row_sel(main_x + 12.0f, iy + 1.0f, main_x + main_w - 12.0f, iy + ih - 2.0f, hl);
             else gfx_fill_rect(main_x + 18.0f, iy, main_w - 36.0f, 1.0f, line);
             gfx_draw_text(main_x + 28.0f, iy + 9.0f, 16, sel ? white : muted, "Show Info in Main Screen");
-            const char *val = g_app.cfg.showInfoInMain ? "On" : "Off";
+            const char *val = config_show_info_get(focused_game_mut()) ? "On" : "Off";
             int vw = gfx_text_width(val, 16);
             gfx_draw_text(main_x + main_w - 28.0f - (float)vw, iy + 9.0f, 16, white, val);
         }
@@ -3839,7 +3834,7 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
                 gfx_fill_rect(main_x + 22.0f, iy - 4.0f, main_w - 44.0f, 1.0f, gfx_rgba(255, 255, 255, 24));
             }
             gfx_draw_text(main_x + 30.0f, iy + 7.0f, 16, sel ? white : muted, "Show Info in Main Screen");
-            const char *val = g_app.cfg.showInfoInMain ? "On" : "Off";
+            const char *val = config_show_info_get(focused_game_mut()) ? "On" : "Off";
             int vw = gfx_text_width(val, 16);
             gfx_draw_text(main_x + main_w - 30.0f - (float)vw, iy + 7.0f, 16, white, val);
         }
@@ -4043,6 +4038,7 @@ void menus_game_update(void) {
 
     if (m == 1) {
         if ((g_app.cfg.ps5ViewStyle == VIEW_DECKISH || (g_app.cfg.ps5ViewStyle == VIEW_FLIXISH || g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE))) { dk_det_update(g); return; }
+        if (s_crop_open && g) { crop_modal_update(g); return; }
         if (det_ps5_style()) { ps5_det_update(g); return; }
 
         if (input_cancel_pressed()) {
@@ -4732,6 +4728,7 @@ void menus_game_draw(void) {
         mskin_add_footer(g_ui_assets.btn_x, (s_gsel == 3) ? lang_get(LK_Save) : lang_get(LK_Select));
         mskin_end_mini();
     }
+    if (m == 1 && g && s_crop_open && !(g_app.cfg.ps5ViewStyle == VIEW_DECKISH || g_app.cfg.ps5ViewStyle == VIEW_FLIXISH || g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE)) crop_modal_draw(g);
 
     /* Always draw themed dropdown popup & artwork asset picker on top of ALL game menus & details pages */
     art_picker_draw(g);

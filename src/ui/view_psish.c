@@ -1076,7 +1076,7 @@ void view_psish_draw(void) {
         float cmax = fminf(iw_max, 640.0f);
         float TY = 84.0f + yoff + 266.0f + i_panel; /* fixed: independent of cover size */
         float PYL_ref = 84.0f + yoff + 334.0f + i_panel;
-        bool show_info = (g_app.cfg.showInfoInMain != 0);
+        bool show_info = config_show_info_get(sel_game);
 
         bool is_continue = (show_info && g_app.recently_played.count > 0 &&
                             strcmp(g_app.recently_played.items[0].game_path, sel_game->game_path) == 0);

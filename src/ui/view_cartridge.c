@@ -725,7 +725,7 @@ static void draw_cart_info(const GameEntry *g, const char *sys, const char *play
     }
 
     float rx_end = 912.0f;
-    bool show_info = (g_app.cfg.showInfoInMain != 0);
+    bool show_info = config_show_info_get(g);
     char fit[128]; gfx_fit_text(fit, sizeof(fit), g->apptitle, 19, 310.0f);
     gfx_draw_text(rx_end - (float)gfx_text_width(fit, 19), show_info ? 382.0f : 404.0f, 19, pal.ink_primary, fit);
 

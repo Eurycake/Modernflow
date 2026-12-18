@@ -3417,7 +3417,7 @@ bool ui_download_game_all(GameEntry *g) {
     if (!ok || !game_has_downloaded_bg(g)) {
         if (sgdb_download_fallback_bg(g)) ok = true;
     }
-    if (!ui_game_cart_art_path(g)[0]) {
+    if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE && !net_is_cancelled() && !ui_game_cart_art_path(g)[0]) {
         if (sgdb_download_cart_art(g)) ok = true;
     }
 

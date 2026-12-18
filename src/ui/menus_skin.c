@@ -655,6 +655,9 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
         float ry = yy - 6.0f;
         unsigned int ink = on ? p.pill_text : (dimmed ? ui_alpha_mul(p.ink_muted, 0.65f) : p.ink_primary);
         gfx_draw_text_clipped(bx0 + 18.0f, GFX_TEXT_MID(ry + 19.0f, 16), 240.0f, 16, ink, lbl_clean);
+        if (icon) {
+            gfx_draw_image_scaled(icon, bx1 - 42.0f, ry + 8.0f, 22.0f, 22.0f, ink | 0xFF000000U);
+        }
         if (value && value[0]) {
             float vx = 640.0f;
             ui_ps5_round_rect(vx, ry + 3.0f, bx1 - 6.0f, ry + 35.0f, 16, on ? ui_alpha_mul(p.pill_text, 0.16f) : p.surface_border);

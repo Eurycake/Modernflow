@@ -846,6 +846,11 @@ void config_save_cart_crops(void) {
 static void art_crop_key(const GameEntry *g, int crop_kind, char *out, size_t max_len) {
     char base[280];
     compat_key(g, base, sizeof(base));
+    if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) {
+        char tmp[280];
+        snprintf(tmp, sizeof(tmp), "C~%s", base);
+        snprintf(base, sizeof(base), "%s", tmp);
+    }
     if (crop_kind <= 0 || crop_kind >= ART_CROP_COUNT) {
         snprintf(out, max_len, "%s", base);
     } else {
@@ -1588,8 +1593,17 @@ void config_save_art_sources(void) {
     fclose(fp);
 }
 
+/* Cartridge theme keeps its own per-game asset choices (keys prefixed "C~"). */
+static const char *art_scope_key(const char *game_id, char *buf, size_t n) {
+    if (g_app.cfg.ps5ViewStyle != VIEW_CARTRIDGE) return game_id;
+    snprintf(buf, n, "C~%s", game_id);
+    return buf;
+}
+
 int config_get_art_source(const char *game_id, int kind) {
     if (!game_id || !game_id[0]) return ART_SRC_AUTO;
+    char scoped[256];
+    game_id = art_scope_key(game_id, scoped, sizeof(scoped));
     for (int i = 0; i < s_art_src_n; i++) {
         if (strcmp(s_art_src[i].key, game_id) == 0) {
             if (kind == 0) return s_art_src[i].cover;
@@ -1606,6 +1620,8 @@ int config_get_art_source(const char *game_id, int kind) {
 void config_set_art_source(const char *game_id, int kind, int src) {
     if (!game_id || !game_id[0] || kind < 0 || kind > 4) return;
     if (src < 0 || src > 14) src = 0;
+    char scoped[256];
+    game_id = art_scope_key(game_id, scoped, sizeof(scoped));
     int idx = -1;
     for (int i = 0; i < s_art_src_n; i++) {
         if (strcmp(s_art_src[i].key, game_id) == 0) { idx = i; break; }
@@ -1725,4 +1741,66 @@ bool config_restore_data(void) {
 
 bool config_delete_all_data(void) {
     return sys_delete_dir_recursive(MF_DATA_DIR);
+}
+
+/* ---------- Per-game Show Info in Main Screen ---------- */
+typedef struct { char key[280]; } InfoHidItem;
+static InfoHidItem *s_infohid = NULL; static int s_infohid_n = 0, s_infohid_cap = 0;
+static bool s_infohid_loaded = false;
+
+static void info_hidden_load(void) {
+    s_infohid_loaded = true;
+    s_infohid_n = 0;
+    size_t sz = 0;
+    char *s = (char *)sys_read_file_all(MF_DATA_DIR "/info_hidden.dat", &sz);
+    if (!s) return;
+    char *p = s;
+    while (*p) {
+        char *eol = strchr(p, '\n');
+        if (eol) *eol = '\0';
+        if (p[0]) {
+            if (s_infohid_n >= s_infohid_cap) {
+                s_infohid_cap = s_infohid_cap == 0 ? 32 : s_infohid_cap * 2;
+                s_infohid = (InfoHidItem *)realloc(s_infohid, (size_t)s_infohid_cap * sizeof(InfoHidItem));
+            }
+            snprintf(s_infohid[s_infohid_n++].key, 280, "%s", p);
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    free(s);
+}
+
+static int info_hidden_find(const char *k) {
+    for (int i = 0; i < s_infohid_n; i++) if (strcmp(s_infohid[i].key, k) == 0) return i;
+    return -1;
+}
+
+bool config_show_info_get(const GameEntry *g) {
+    if (!g) return true;
+    if (!s_infohid_loaded) info_hidden_load();
+    char k[280];
+    compat_key(g, k, sizeof(k));
+    return info_hidden_find(k) < 0;
+}
+
+void config_show_info_toggle(const GameEntry *g) {
+    if (!g) return;
+    if (!s_infohid_loaded) info_hidden_load();
+    char k[280];
+    compat_key(g, k, sizeof(k));
+    int i = info_hidden_find(k);
+    if (i >= 0) {
+        s_infohid[i] = s_infohid[--s_infohid_n];
+    } else {
+        if (s_infohid_n >= s_infohid_cap) {
+            s_infohid_cap = s_infohid_cap == 0 ? 32 : s_infohid_cap * 2;
+            s_infohid = (InfoHidItem *)realloc(s_infohid, (size_t)s_infohid_cap * sizeof(InfoHidItem));
+        }
+        snprintf(s_infohid[s_infohid_n++].key, 280, "%s", k);
+    }
+    FILE *fp = fopen(MF_DATA_DIR "/info_hidden.dat", "w");
+    if (!fp) return;
+    for (int j = 0; j < s_infohid_n; j++) fprintf(fp, "%s\n", s_infohid[j].key);
+    fclose(fp);
 }

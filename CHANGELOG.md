@@ -1,3 +1,12 @@
+## v0.5.5 - 2026-12-18
+- Download bar: LaunchBox cart-art step now runs only in `VIEW_CARTRIDGE`, reports progress, and honours cancel (`ui_common.c`, `steamgrid.c`).
+- Cartridge-only assets: per-game art sources and crops in Cartridge theme use separate `C~` keys (`config.c`).
+- Show info in main screen: now saved per game in `info_hidden.dat` across all themes (`config.c/.h`, `menus_game.c`, `view_*.c`).
+- Deckish Artwork tab: tightened row heights/spacing (`dk_art_rect`, `menus_game.c`) to fit the panel.
+- Cartridge category visibility: `Edit category visibility` rows now draw checkboxes (`mskin_draw_row`, `menus_skin.c`).
+- Crop & Adjust: modal update/draw now runs in PSish, Xish, and NSWish as well (`menus_game.c`).
+- Version bumped to `v0.5.5` (`param.sfo`, `menus_settings.c`, `vita_net.c`).
+
 ## v0.5.4 Cartridge Insert Sound Effect - 2026-12-18
 - Trimmed the uploaded cartridge insertion sound (0.00s–0.85s, 48kHz stereo PCM) to `assets/DATA/cart_insert.wav` and added `audio_play_cart_insert()` in `vita_audio.c`/`.h`, triggered as the cartridge begins inserting down in `view_cartridge.c`.
 - Files: `assets/DATA/cart_insert.wav`, `src/platform/{vita_audio.h,vita_audio.c}`, `src/ui/view_cartridge.c`, `CHANGELOG.md`, `build/`. Not tested on a real Vita.
