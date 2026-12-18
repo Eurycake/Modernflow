@@ -1,14 +1,19 @@
-VITASDK := C:/vitasdk
+VITASDK ?= C:/vitasdk
 PREFIX  := $(VITASDK)/bin/arm-vita-eabi-
-CC      := $(PREFIX)gcc-15.2.0.exe
-AR      := $(PREFIX)ar.exe
-STRIP   := $(PREFIX)strip.exe
+CC      := $(PREFIX)gcc
+AR      := $(PREFIX)ar
+STRIP   := $(PREFIX)strip
 
-ELF_CREATE := $(VITASDK)/bin/vita-elf-create.exe
-MAKE_FSELF := $(VITASDK)/bin/vita-make-fself.exe
+ELF_CREATE := $(VITASDK)/bin/vita-elf-create
+MAKE_FSELF := $(VITASDK)/bin/vita-make-fself
 
-SYSROOT   := third_party/sysroot-hardfp/arm-vita-eabi
-GCCLIB    := third_party/sysroot-hardfp/lib/gcc/arm-vita-eabi/15.2.0
+ifneq ($(wildcard third_party/sysroot-hardfp/arm-vita-eabi),)
+  SYSROOT := third_party/sysroot-hardfp/arm-vita-eabi
+  GCCLIB  := $(firstword $(wildcard third_party/sysroot-hardfp/lib/gcc/arm-vita-eabi/*))
+else
+  SYSROOT := $(VITASDK)/arm-vita-eabi
+  GCCLIB  := $(firstword $(wildcard $(VITASDK)/lib/gcc/arm-vita-eabi/*))
+endif
 BUILD_DIR := build
 TARGET    := $(BUILD_DIR)/modernflow
 
