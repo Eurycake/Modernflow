@@ -4,10 +4,10 @@
 set -e
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-GCC="${VITASDK:-/home/claude/vsdk}/bin/arm-vita-eabi-gcc-15.2.0"
+GCC="${VITASDK:-/home/claude/vitasdk}/bin/arm-vita-eabi-gcc-15.2.0"
 SYS="$ROOT/third_party/sysroot-hardfp/arm-vita-eabi"
-[ -d "$SYS" ] || SYS="${VITASDK:-/home/claude/vsdk}/arm-vita-eabi"
-GL="$ROOT/third_party/sysroot-hardfp/lib/gcc/arm-vita-eabi/15.2.0"
+[ -d "$SYS" ] || SYS="${VITASDK:-/home/claude/vitasdk}/arm-vita-eabi"
+GL="$(ls -d $VITASDK/lib/gcc/arm-vita-eabi/* | head -n1)"
 B="$ROOT/build"
 
 CFLAGS="-O2 -Wall -Wno-unused-function -Wno-format-truncation -std=gnu11 \
@@ -44,8 +44,8 @@ for pad in 4 1024 2048 3072 4096; do
   echo "const char mf_layout_pad[$pad] __attribute__((used, section(\".rodata\"))) = {1};" > "$B/obj/pad.c"
   "$GCC" $CFLAGS -c "$B/obj/pad.c" -o "$B/obj/pad.o"
   "$GCC" $CFLAGS $OBJS "$B/obj/pad.o" $LDFLAGS $LIBS -o "$B/modernflow.elf"
-  if "${VITASDK:-/home/claude/vsdk}/bin/vita-elf-create" "$B/modernflow.elf" "$B/modernflow.velf"; then ok=1; break; fi
+  if "${VITASDK:-/home/claude/vitasdk}/bin/vita-elf-create" "$B/modernflow.elf" "$B/modernflow.velf"; then ok=1; break; fi
 done
 [ $ok = 1 ]
-"${VITASDK:-/home/claude/vsdk}/bin/vita-make-fself" -a 0x2800000000000001 "$B/modernflow.velf" "$B/eboot.bin"
+"${VITASDK:-/home/claude/vitasdk}/bin/vita-make-fself" -a 0x2800000000000001 "$B/modernflow.velf" "$B/eboot.bin"
 echo "OK: $B/eboot.bin"

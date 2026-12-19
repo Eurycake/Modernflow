@@ -14,26 +14,22 @@
 #include "platform/vita_net.h"
 #include "platform/vita_audio.h"
 #include "platform/async_tex.h"
-
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
-
 typedef struct {
     const char *key;
     const char *file;
     float w, h;
     bool is_disc;
-    float lx, ly, lw, lh;     /* rectangular label inside overlay */
-    float dx, dy, dr;         /* disc center + radius */
-    float bleed, tol, clip_r; /* disc bleed, tol, clipR */
+    float lx, ly, lw, lh;
+    float dx, dy, dr;
+    float bleed, tol, clip_r;
 } CartArtDef;
-
 static const CartArtDef s_cart_defs[11] = {
     { "vita",    "c_vita.png",    165, 220, false, 19, 53, 129, 133,   0, 0, 0, 0, 0, 0 },
     { "psp_umd", "c_psp_umd.png", 216, 220, true,   0,  0,   0,   0,   108.5f, 106.5f, 82.5f, 3.0f, 12.0f, 83.5f },
@@ -47,10 +43,8 @@ static const CartArtDef s_cart_defs[11] = {
     { "ds",      "c_ds.png",      190, 200, false, 24, 49, 142, 123,   0, 0, 0, 0, 0, 0 },
     { "3ds",     "c_3ds.png",     217, 207, false, 22, 54, 159, 127,   0, 0, 0, 0, 0, 0 },
 };
-
 static vita2d_texture *s_cart_imgs[11];
 static bool s_cart_tried[11];
-
 static float s_cart_prev_scroll = 0.0f;
 static float s_cart_tilt_vel = 0.0f;
 static float s_cart_insp_x = 0.0f;
@@ -63,13 +57,11 @@ static uint64_t s_cart_focus_t0 = 0;
 static float s_cart_idle_rx = 0.0f;
 static float s_cart_idle_ry = 0.0f;
 static float s_cart_idle_rz = 0.0f;
-static float s_cart_idle_dir = 1.0f; /* +1 = last scrolled forward, -1 = back */
+static float s_cart_idle_dir = 1.0f;
 static UiHitRect s_rec_lbl_hit = {0};
-
 static int s_nsw_hold_dir = 0;
 static uint64_t s_nsw_hold_t0 = 0;
 static uint64_t s_nsw_hold_next = 0;
-
 void view_nswish_reset(void) {
     int total = g_app.active_view_list.count;
     int p = (total > 0) ? (g_app.selected_index + 1) : 1;
@@ -103,27 +95,24 @@ void view_nswish_reset(void) {
     g_ui.nsw_veil_t = (g_app.cfg.ps5ViewStyle == VIEW_NSWISH) ? 1.0f : 0.0f;
     ui_fling_reset();
 }
-
 static bool hit_rect(const UiHitRect *r, float px, float py) {
     return (r->x1 > r->x0 && px >= r->x0 && px <= r->x1 && py >= r->y0 && py <= r->y1);
 }
-
 static int cart_art_index_for_type(int app_type) {
     switch (app_type) {
-        case 2:  return 1;  /* psp_umd */
-        case 3:  return 2;  /* ps1 */
-        case 5:  return 5;  /* n64 */
-        case 6:  return 4;  /* snes */
-        case 7:  return 3;  /* nes */
-        case 8:  return 8;  /* gba */
-        case 9:  return 7;  /* gbc */
-        case 10: return 6;  /* gb */
-        case 43: return 9;  /* ds */
-        case 47: return 10; /* 3ds */
-        default: return 0;  /* vita */
+        case 2:  return 1;
+        case 3:  return 2;
+        case 5:  return 5;
+        case 6:  return 4;
+        case 7:  return 3;
+        case 8:  return 8;
+        case 9:  return 7;
+        case 10: return 6;
+        case 43: return 9;
+        case 47: return 10;
+        default: return 0;
     }
 }
-
 static vita2d_texture *get_cart_overlay_tex(int art_idx) {
     if (art_idx < 0 || art_idx >= 11) return NULL;
     if (!s_cart_tried[art_idx]) {
@@ -134,11 +123,7 @@ static vita2d_texture *get_cart_overlay_tex(int art_idx) {
     }
     return s_cart_imgs[art_idx];
 }
-
-/* ---------- Quadtree Mosaic for Tilted Disc Artwork (L22053-22109) ---------- */
-
 typedef struct { float vx, vy, size; } MosaicCell;
-
 static void build_mosaic_visit(float x0, float y0, float size, float clipR2, float minCell,
                                MosaicCell *out, int *cnt, int max_cnt) {
     if (*cnt >= max_cnt) return;
@@ -146,12 +131,10 @@ static void build_mosaic_visit(float x0, float y0, float size, float clipR2, flo
     float nx = (x0 > 0.0f) ? x0 : ((x1 < 0.0f) ? x1 : 0.0f);
     float ny = (y0 > 0.0f) ? y0 : ((y1 < 0.0f) ? y1 : 0.0f);
     if (nx * nx + ny * ny >= clipR2) return;
-
     float fx = fmaxf(fabsf(x0), fabsf(x1));
     float fy = fmaxf(fabsf(y0), fabsf(y1));
     float mx = x0 + size * 0.5f;
     float my = y0 + size * 0.5f;
-
     if (fx * fx + fy * fy <= clipR2 || (size <= minCell && mx * mx + my * my <= clipR2)) {
         out[(*cnt)++] = (MosaicCell){mx, my, size};
     } else if (size > minCell) {
@@ -162,23 +145,19 @@ static void build_mosaic_visit(float x0, float y0, float size, float clipR2, flo
         build_mosaic_visit(x0 + h, y0 + h, h, clipR2, minCell, out, cnt, max_cnt);
     }
 }
-
 static void cart_draw_disc_mosaic(const vita2d_texture *cover, float s, float clipR,
                                   float fx, float fy, float csx, float csy, float side,
                                   float scale, float angle) {
     float minCell = fmaxf(3.0f, floorf(4.0f * s + 0.5f));
     float root = minCell;
     while (root < clipR * 2.0f) root *= 2.0f;
-
     MosaicCell cells[512];
     int ncells = 0;
     build_mosaic_visit(-root * 0.5f, -root * 0.5f, root, clipR * clipR, minCell, cells, &ncells, 512);
-
     float ca = cosf(angle), sa = sinf(angle);
     float ext = fabsf(ca) + fabsf(sa);
     float tcx = csx + side * 0.5f, tcy = csy + side * 0.5f;
     float tx1 = csx + side, ty1 = csy + side;
-
     for (int i = 0; i < ncells; i++) {
         float vx = cells[i].vx, vy = cells[i].vy, size = cells[i].size;
         float scx = tcx + (vx * ca + vy * sa) * scale;
@@ -203,16 +182,13 @@ static void cart_draw_disc_mosaic(const vita2d_texture *cover, float s, float cl
         }
     }
 }
-
 static void cart_draw_disc_cover(const vita2d_texture *cover, const CartArtDef *art,
                                  float dx, float dy, float s, float angle, float pvx, float pvy) {
     int iw = (int)vita2d_texture_get_width(cover);
     int ih = (int)vita2d_texture_get_height(cover);
     if (iw <= 0 || ih <= 0) return;
-
     float radius = (art->dr + 2.0f) * s;
     if (radius < 1.0f) return;
-
     float side = (float)(iw < ih ? iw : ih);
     float csx = floorf(((float)iw - side) * 0.5f);
     float csy = floorf(((float)ih - side) * 0.5f);
@@ -220,7 +196,6 @@ static void cart_draw_disc_cover(const vita2d_texture *cover, const CartArtDef *
     float centerX = dx + art->dx * s;
     float centerY = dy + art->dy * s;
     float clipR = art->clip_r * s;
-
     if (fabsf(angle) > 0.001f) {
         float ca = cosf(angle), sa = sinf(angle);
         float ox = centerX - pvx, oy = centerY - pvy;
@@ -228,17 +203,14 @@ static void cart_draw_disc_cover(const vita2d_texture *cover, const CartArtDef *
                               csx, csy, side, scale, angle);
         return;
     }
-
     float left = centerX - radius, top = centerY - radius;
     float cx0 = art->dx * s, cy0 = art->dy * s;
     float clipR2 = clipR * clipR;
     int tl = (int)fmaxf(1.0f, floorf(art->tol * s));
     int y0 = (int)floorf(cy0 - clipR);
     int y1 = (int)ceilf(cy0 + clipR);
-
     int run_a = 0, run_b = 0, run_y = 0, run_a0 = 0, run_b0 = 0;
     bool has_run = false;
-
     for (int y = y0; y <= y1; y++) {
         bool valid = false;
         int a = 0, b = 0;
@@ -280,13 +252,11 @@ static void cart_draw_disc_cover(const vita2d_texture *cover, const CartArtDef *
         }
     }
 }
-
 static void cart_draw_label_swivel(const vita2d_texture *cover, float x, float y, float w, float h,
                                    float angle, float pvx, float pvy) {
     int iw = (int)vita2d_texture_get_width(cover);
     int ih = (int)vita2d_texture_get_height(cover);
     if (iw <= 0 || ih <= 0 || w <= 0.0f || h <= 0.0f) return;
-
     float ratio = w / h;
     float sw = (float)iw, sh = (float)ih;
     if ((float)iw / (float)ih > ratio) sw = fmaxf(1.0f, floorf((float)ih * ratio + 0.5f));
@@ -299,7 +269,6 @@ static void cart_draw_label_swivel(const vita2d_texture *cover, float x, float y
     vita2d_draw_texture_part_tint_scale_rotate(cover, pvx + ox * ca - oy * sa, pvy + ox * sa + oy * ca,
                                                sx, sy, sw, sh, scale, scale, angle, 0xFFFFFFFF);
 }
-
 static void cart_draw_tile(int art_idx, const vita2d_texture *cover, float x, float y, float w,
                            float t, float *obx, float *oby, float *obw, float *obh) {
     const CartArtDef *art = &s_cart_defs[art_idx];
@@ -311,7 +280,6 @@ static void cart_draw_tile(int art_idx, const vita2d_texture *cover, float x, fl
     float cy = y + floorf((w - dh) * 0.5f);
     float swivel = (t > 0.90f && fabsf(g_ui.cart_tilt) > 0.01f) ? g_ui.cart_tilt : 0.0f;
     float pivx = cx + dw * 0.5f, pivy = cy + dh * 0.5f;
-
     if (art->is_disc) {
         float r = art->dr * s;
         float bx = floorf(cx + art->dx * s - r + 0.5f);
@@ -333,7 +301,6 @@ static void cart_draw_tile(int art_idx, const vita2d_texture *cover, float x, fl
         }
         *obx = bx; *oby = by; *obw = bw; *obh = bh;
     }
-
     if (img) {
         if (fabsf(swivel) > 0.001f) {
             vita2d_draw_texture_part_tint_scale_rotate(img, pivx, pivy, 0, 0, art->w, art->h,
@@ -343,12 +310,9 @@ static void cart_draw_tile(int art_idx, const vita2d_texture *cover, float x, fl
         }
     }
 }
-
-/* ---------- Switch Circle Action Bar & Top Status (L23435-23586 & L27558-27613) ---------- */
-
 static int get_circle_items(int *out_cats, int max_cats, int *out_cur) {
     int n = 0;
-    out_cats[n++] = -3; /* Store */
+    out_cats[n++] = -3;
     int cur = 0;
     for (int c = 0; c <= 49 && n < max_cats - 1; c++) {
         if (c == 49 || !config_is_category_visible(c)) continue;
@@ -361,12 +325,10 @@ static int get_circle_items(int *out_cats, int max_cats, int *out_cur) {
         if (g_app.current_category >= 51) cur = n;
         out_cats[n++] = 51;
     }
-    out_cats[n++] = -1; /* Settings */
+    out_cats[n++] = -1;
     *out_cur = cur;
     return n;
 }
-
-/* PS Vita game card (20x26) drawn beside NSWish titles. */
 void ui_nsw_draw_card_icon(float x, float y) {
     static vita2d_texture *tex;
     static bool tried;
@@ -376,7 +338,6 @@ void ui_nsw_draw_card_icon(float x, float y) {
     }
     if (tex) gfx_draw_image(tex, x, y);
 }
-
 static NswCatIconId nsw_cat_icon_id(int cat) {
     if (cat == 0) return NSW_CAT_RING;
     if (cat == 2) return NSW_CAT_CUBE;
@@ -387,7 +348,6 @@ static NswCatIconId nsw_cat_icon_id(int cat) {
     int idx = ((cat > 0 ? cat : 1) - 1) % 6;
     return (NswCatIconId)(NSW_CAT_DICE1 + idx);
 }
-
 static void draw_nsw_top_bar(void) {
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     const char *uname = g_app.cfg.username[0] ? g_app.cfg.username : "Player";
@@ -398,7 +358,6 @@ static void draw_nsw_top_bar(void) {
         gfx_draw_image(g_ui_assets.user, 40, 37);
         gfx_draw_text_clipped(40 + 22 + 6, 42, 190, 14, white, uname);
     }
-
     float nh_left = 916.0f, nh_gap = 0.0f;
     if (sys_get_model() != 2) {
         int life = sys_get_battery_percent();
@@ -418,14 +377,12 @@ static void draw_nsw_top_bar(void) {
         nh_left = nh_px;
         nh_gap = 14.0f;
     }
-
     if (net_is_wifi_enabled() && g_ui_assets.wifi) {
         float nh_wx = nh_left - nh_gap - 22.0f;
         gfx_draw_image(g_ui_assets.wifi, nh_wx, 36);
         nh_left = nh_wx;
         nh_gap = 14.0f;
     }
-
     int y, m, d, hh, mm, ss;
     sys_get_datetime(&y, &m, &d, &hh, &mm, &ss);
     char tstr[16];
@@ -442,7 +399,6 @@ static void draw_nsw_top_bar(void) {
     gfx_draw_text(nh_tx, 39, 14, white, tstr);
     gfx_draw_text(nh_tx + 1, 39, 14, white, tstr);
 }
-
 static void draw_nsw_slash(float x, float y, float w, float h) {
     unsigned int col = gfx_rgba(255, 255, 255, 168);
     float span = w - 2.0f;
@@ -452,7 +408,6 @@ static void draw_nsw_slash(float x, float y, float w, float h) {
         gfx_fill_rect(x + floorf(t * span + 0.5f), y + (float)(last - i), 2.0f, 1.0f, col);
     }
 }
-
 static void draw_nsw_veil(void) {
     if (g_app.cfg.ps5ViewStyle != VIEW_NSWISH || g_ui.nsw_veil_t <= 0.0f) return;
     g_ui.nsw_veil_t -= 0.021f;
@@ -463,7 +418,6 @@ static void draw_nsw_veil(void) {
     float py = 90.0f + (48.0f - 90.0f) * e;
     float sc = 0.45f * powf(16.0f / 0.45f, e);
     unsigned int red = gfx_rgba(230, 0, 18, 255);
-
     float x0 = 480.0f - px * sc, y0 = 272.0f - py * sc;
     float side = 180.0f * sc;
     float x1 = x0 + side, y1 = y0 + side;
@@ -479,7 +433,6 @@ static void draw_nsw_veil(void) {
         vita2d_draw_texture_scale(g_ui_assets.nsw_logo, x0, y0, k, k);
     }
 }
-
 static void launch_or_details_rec(int rsel, bool details) {
     if (rsel < 1 || rsel > g_app.recently_played.count) return;
     const GameEntry *rec = &g_app.recently_played.items[rsel - 1];
@@ -503,28 +456,21 @@ static void launch_or_details_rec(int rsel, bool details) {
     audio_play_ps_click();
     launcher_launch_game(master);
 }
-
-/* ---------- Cartridge theme HUD ---------- */
 static UiHitRect s_ct_tabs[8], s_ct_prev, s_ct_next;
 static int s_ct_ntabs;
-
 static void ct_pill(float x, float y, float w, float h, unsigned int fill, unsigned int line) {
     gfx_draw_rounded_rect(x, y, w, h, h * 0.5f, fill);
     gfx_draw_rounded_rect_outline(x, y, w, h, h * 0.5f, 1.0f, line);
 }
-
 static void draw_cart_floor(void) {
     unsigned int c = gfx_rgba(120, 160, 200, 34);
     for (int i = 0; i < 9; i++) gfx_draw_line(0, 352.0f + i * i * 2.6f + i * 3.0f, SCREEN_W, 352.0f + i * i * 2.6f + i * 3.0f, c);
     for (int i = -12; i <= 12; i++) gfx_draw_line(480.0f + i * 42.0f, 352.0f, 480.0f + i * 150.0f, SCREEN_H, c);
 }
-
-/* Category tabs (same order as L/R) and the status capsule. */
 static void draw_cart_top(void) {
     unsigned int white = gfx_rgba(255, 255, 255, 255), dim = gfx_rgba(160, 170, 185, 255);
     unsigned int panel = gfx_rgba(20, 24, 32, 225), line = gfx_rgba(255, 255, 255, 40);
     int cats[64], cur = 0, n = get_circle_items(cats, 64, &cur);
-    /* drop Store (first) and Settings (last) */
     int first = 1, count = n - 2;
     cur -= 1;
     if (cur < 0) cur = 0;
@@ -551,7 +497,6 @@ static void draw_cart_top(void) {
         s_ct_tabs[s_ct_ntabs++] = (UiHitRect){(int)x, 16, (int)(x + wd[i]), 58, c};
         x += wd[i] + 4.0f;
     }
-
     int y, m, d, hh, mm, ss;
     sys_get_datetime(&y, &m, &d, &hh, &mm, &ss);
     char tstr[16];
@@ -570,12 +515,10 @@ static void draw_cart_top(void) {
     if (g_ui_assets.user_avatar) gfx_draw_image(g_ui_assets.user_avatar, 24, 20);
     else if (g_ui_assets.user) gfx_draw_image(g_ui_assets.user, 30, 27);
 }
-
 static void draw_cart_arrow(float cx, const char *ch) {
     ct_pill(cx - 20, 219, 40, 40, gfx_rgba(20, 24, 32, 210), gfx_rgba(255, 255, 255, 40));
     gfx_draw_text_center(cx, 225, 25, gfx_rgba(255, 255, 255, 255), ch);
 }
-
 static float ct_hint(float rx, const vita2d_texture *ic, const char *txt, int hit) {
     float w = 26.0f + (float)gfx_text_width(txt, 14);
     float x = rx - w;
@@ -584,12 +527,9 @@ static float ct_hint(float rx, const vita2d_texture *ic, const char *txt, int hi
     g_ui.pill_hits[hit] = (UiHitRect){(int)(x - 6), 504, (int)(rx + 6), 544, hit};
     return x - 22.0f;
 }
-
-/* Platform, title ID, title, Launch button, position and button hints. */
 static void draw_cart_info(const GameEntry *g, const char *sys, const char *playtime, int p, int total) {
     unsigned int white = gfx_rgba(255, 255, 255, 255), dim = gfx_rgba(170, 180, 195, 255);
     unsigned int line = gfx_rgba(255, 255, 255, 40);
-
     char id[96];
     snprintf(id, sizeof(id), "%s%s%s", g->name, playtime[0] ? "  |  Playtime " : "", playtime);
     char idfit[96]; gfx_fit_text(idfit, sizeof(idfit), id, 14, 420.0f);
@@ -599,7 +539,6 @@ static void draw_cart_info(const GameEntry *g, const char *sys, const char *play
     gfx_draw_text(x + 12, 404, 14, white, sys);
     ct_pill(x + sw + 8, 400, iw, 24, gfx_rgba(12, 14, 20, 235), line);
     gfx_draw_text(x + sw + 20, 404, 14, dim, idfit);
-
     const char *go = lang_get(LK_Start);
     float bw = gfx_text_width(go, 14) + 50.0f;
     bool heart = g->is_favourite && g_ui_assets.fav_small;
@@ -617,8 +556,6 @@ static void draw_cart_info(const GameEntry *g, const char *sys, const char *play
     if (g_ui_assets.btn_x) gfx_draw_image_scaled(g_ui_assets.btn_x, bx + 12, 440, 18, 18, white);
     gfx_draw_text(bx + 36, 441, 14, gfx_rgba(8, 12, 20, 255), go);
     g_ui.pill_hits[1] = (UiHitRect){(int)bx, 428, (int)(bx + bw), 470, 1};
-
-    /* page dots: a sliding window of up to 9 */
     int vis = total < 9 ? total : 9;
     int start = p - 1 - vis / 2;
     if (start > total - vis) start = total - vis;
@@ -630,40 +567,32 @@ static void draw_cart_info(const GameEntry *g, const char *sys, const char *play
         if (start + i == p - 1) { ct_pill(x, 486, 24, 8, ui_nsw_hl(255), ui_nsw_hl(255)); x += 32.0f; }
         else { gfx_draw_circle(x + 4, 490, 4, gfx_rgba(100, 108, 122, 255)); x += 16.0f; }
     }
-
     char cnt[32]; snprintf(cnt, sizeof(cnt), "%02d / %02d", p, total);
     gfx_draw_text(24, 515, 14, ui_nsw_hl(255), cnt);
     float rx = 936.0f;
-    rx = ct_hint(rx, g_ui_assets.btn_x, lang_get(LK_Start), 1 + 3); /* slot 4: hint */
+    rx = ct_hint(rx, g_ui_assets.btn_x, lang_get(LK_Start), 1 + 3);
     rx = ct_hint(rx, g_ui_assets.btn_triangle, lang_get(LK_Details), 2);
     ct_hint(rx, g_ui_assets.btn_square, lang_get(LK_Category), 3);
 }
-
 void view_nswish_draw(void) {
     ui_common_begin_frame();
-
     int vs = g_app.cfg.ps5ViewStyle;
     bool is_cart = (vs == VIEW_CARTRIDGE);
     const GameList *def = &g_app.active_view_list;
     int total = def->count;
     int p = (total > 0) ? (g_app.selected_index + 1) : 1;
-
     const GameEntry *focused = NULL;
     if (g_ui.nsw_focus == 1 && g_ui.nsw_rsel >= 1 && g_ui.nsw_rsel <= g_app.recently_played.count) {
         focused = &g_app.recently_played.items[g_ui.nsw_rsel - 1];
     } else if (total > 0 && g_app.selected_index >= 0 && g_app.selected_index < total) {
         focused = &def->items[g_app.selected_index];
     }
-
     ui_draw_background(focused, 0.0f);
-
     if (!is_cart && g_ui.grid_mode) {
         ui_grid_draw(def);
         return;
     }
-
     if (is_cart) draw_cart_floor();
-
     float SEL   = is_cart ? 316.0f : fmaxf(184.0f * ui_cover_size_mul(), fminf((184.0f + 38.0f * ui_focus_zoom_mul()) * ui_cover_size_mul(), 290.0f));
     float SML   = is_cart ? 156.0f : 184.0f * ui_cover_size_mul();
     float SELX  = is_cart ? (480.0f - 158.0f) : 74.0f;
@@ -671,7 +600,6 @@ void view_nswish_draw(void) {
     float RIGHT = is_cart ? 236.0f : (SEL + 8.0f);
     float BOT   = is_cart ? 390.0f : 385.0f;
     int   HMAX  = is_cart ? 0 : 3;
-
     if (g_ui.nsw_carousel_cat != g_app.current_category || g_ui.nsw_carousel_total != total) {
         g_ui.nsw_carousel_cat = g_app.current_category;
         g_ui.nsw_carousel_total = total;
@@ -680,10 +608,8 @@ void view_nswish_draw(void) {
     bool virtual_selected = (!is_cart && total >= 1 && g_ui.nsw_carousel_item == total + 1 && p == total);
     int seq_total = (!is_cart && total >= 1) ? (total + 1) : total;
     int nav_p = virtual_selected ? (total + 1) : p;
-
     float yoff = (g_ui.nsw_focus == 1) ? -124.0f : 0.0f;
     float cyoff = (g_ui.nsw_focus == 1) ? (is_cart ? -89.0f : yoff) : (yoff + (is_cart ? 7.0f : -24.0f));
-
     if (total < 1) {
         if (is_cart) draw_cart_top();
         else draw_nsw_top_bar();
@@ -691,14 +617,11 @@ void view_nswish_draw(void) {
         draw_nsw_veil();
         return;
     }
-
     bool nsw_finite = (!is_cart && seq_total <= 4);
-    bool cart_finite = false; /* cartridge selection always stays centred */
+    bool cart_finite = false;
     if (nsw_finite || cart_finite) SELX = 42.0f;
-
     int hmax = nsw_finite ? (seq_total - 1) : ((seq_total - 2 < HMAX) ? (seq_total - 2 < 0 ? 0 : seq_total - 2) : HMAX);
     if (!nsw_finite && !cart_finite) ui_fling_tick(seq_total);
-
     if (nsw_finite) {
         g_ui.scroll = 1.0f;
         g_ui.target = 1.0f;
@@ -777,15 +700,12 @@ void view_nswish_draw(void) {
             g_ui.scroll += dist * 0.25f;
         }
     }
-
     float hd = g_ui.nsw_hoff - g_ui.nsw_ha;
     if (fabsf(hd) < 0.002f) g_ui.nsw_ha = g_ui.nsw_hoff;
     else g_ui.nsw_ha += hd * 0.25f;
-
     float s = g_ui.scroll;
     float hs = s + g_ui.nsw_ha;
     float hx = SELX + PITCH * g_ui.nsw_ha;
-
     float scroll_delta = s - s_cart_prev_scroll;
     s_cart_prev_scroll = s;
     if (fabsf(scroll_delta) > 0.001f) s_cart_idle_dir = (scroll_delta > 0.0f) ? 1.0f : -1.0f;
@@ -802,12 +722,10 @@ void view_nswish_draw(void) {
     } else {
         g_ui.cart_tilt = 0.0f;
     }
-
     typedef struct { float t, d, x, w; int l, idx; } NswTile;
     NswTile list[16];
     int nlist = 0;
     if (nsw_finite || cart_finite) {
-        /* Few-game finite mode: render cleanly left-to-right starting at 42px with zero wrapping or left overflow */
         float cur_x = 42.0f;
         float fin_gap = is_cart ? 14.0f : 10.0f;
         for (int idx = 1; idx <= seq_total && nlist < 16; idx++) {
@@ -823,9 +741,7 @@ void view_nswish_draw(void) {
         int base = (int)floorf(s);
         int kmin = is_cart ? -5 : -2;
         int kmax = is_cart ? 5 : 8;
-
         for (int step = 0; step <= (kmax - kmin) && nlist < 16; step++) {
-            /* Expand outward from 0 for Cartridge so center items are never dropped by dedup */
             int k;
             if (is_cart) {
                 if (step == 0) k = 0;
@@ -841,7 +757,6 @@ void view_nswish_draw(void) {
             bool dup = false;
             for (int u = 0; u < nlist; u++) { if (list[u].l == l) { dup = true; break; } }
             if (dup && seq_total > 1) continue;
-
             float t = fmaxf(0.0f, 1.0f - fabsf(dh));
             if (g_ui.nsw_focus == 1 || g_ui.nsw_focus == 2) t = 0.0f;
             float w = SML + (SEL - SML) * t;
@@ -861,7 +776,6 @@ void view_nswish_draw(void) {
             list[nlist++] = (NswTile){t, dh, is_cart ? floorf(x + 0.5f) : x, is_cart ? floorf(w + 0.5f) : w, l, idx};
         }
     }
-
     if (is_cart && nlist > 5) {
         for (int i = 0; i < nlist - 1; i++) {
             for (int j = i + 1; j < nlist; j++) {
@@ -877,7 +791,6 @@ void view_nswish_draw(void) {
             if (is_cart ? (fabsf(list[j].d) > fabsf(list[i].d)) : (list[j].t < list[i].t)) { NswTile tmp = list[i]; list[i] = list[j]; list[j] = tmp; }
         }
     }
-
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     bool has_sel_ol = false;
     float sel_ox = 0, sel_oy = 0, sel_ow = 0, sel_oh = 0;
@@ -889,7 +802,6 @@ void view_nswish_draw(void) {
         float x = it->x, w = it->w;
         float y = (BOT + cyoff - floorf(SEL * 0.5f)) - (is_cart ? floorf(w * 0.5f) : w * 0.5f);
         bool is_all_sw = (!is_cart && it->l == total + 1);
-
         if (is_all_sw) {
             if (x + w > 0 && x < SCREEN_W) {
                 float dia = w * 0.70f;
@@ -924,7 +836,6 @@ void view_nswish_draw(void) {
             int cshape = is_cart ? 2 : g_app.cfg.viewCoverShape[VIEW_NSWISH];
             const char *cp = is_cart ? ui_game_cart_label_path(g, has_crop ? &crop : NULL) : ui_game_cover_path(g, cshape);
             vita2d_texture *cov = cp[0] ? async_tex_request(cp) : NULL;
-
             if (is_cart) {
                 float bx, by, bw, bh;
                 float shell_rgba[4];
@@ -950,7 +861,7 @@ void view_nswish_draw(void) {
                     slotX = x + inset + (box - slotW) * 0.5f;
                 }
                 float bx = slotX, by = slotY, bw = slotW, bh = slotH;
-                g_ui_cover_subpixel = true; /* no pixel snapping while tiles resize */
+                g_ui_cover_subpixel = true;
                 if (cov) ui_cover_shape_bounds(slotX, slotY, slotW, slotH,
                                                (int)vita2d_texture_get_width(cov),
                                                (int)vita2d_texture_get_height(cov),
@@ -976,7 +887,7 @@ void view_nswish_draw(void) {
                 } else {
                     ui_ps5_round_rect(bx - 1, by - 1, bx + bw + 1, by + bh + 1, cr + 1, gfx_rgba(10, 8, 32, 255));
                 }
-                if (cov) ui_draw_cover_rounded(cov, slotX, slotY, slotW, slotH, shape, cr, (it->t <= 0.0f || g_ui.fling.active), white);
+                if (cov) ui_draw_cover_rounded_game(g, cov, slotX, slotY, slotW, slotH, shape, cr, (it->t <= 0.0f || g_ui.fling.active), -1, white);
                 else ui_draw_skeleton_cover(bx, by, bw, bh, cr, 1.0f);
                 g_ui_cover_subpixel = false;
                 if (g_ui.nsw_focus == 0 && it->t >= 0.5f) {
@@ -993,15 +904,12 @@ void view_nswish_draw(void) {
         if (g_ui.nsw_focus == 0) ui_draw_cover_shine(sel_ox, sel_oy, sel_ow, sel_oh, sel_cr, (float)sel_ea / 255.0f);
         ui_mf_cover_outline(sel_ox, sel_oy, sel_ow, sel_oh, sel_cr, ui_nsw_hl(sel_ea), 2, sel_gap);
     }
-
     const GameEntry *sel_game = &def->items[p - 1];
     const char *title = virtual_selected ? lang_get(LK_All_Software) : sel_game->apptitle;
     const SystemDef *sdef = sys_def_by_apptype(sel_game->app_type);
     const char *sysname = sdef ? cat_get_label(apptype_to_showcat(sel_game->app_type)) : "";
     char pt[48] = ""; bool has_pt = plugin_get_playtime(sel_game->name, pt, sizeof(pt)) && pt[0];
-
     bool rec_open = (g_ui.nsw_focus == 1 && g_app.recently_played.count > 0);
-
     if (is_cart) {
         draw_cart_top();
         g_ui.pill_hits[1] = g_ui.pill_hits[2] = g_ui.pill_hits[3] = g_ui.pill_hits[4] = (UiHitRect){0, 0, 0, 0, 0};
@@ -1030,23 +938,18 @@ void view_nswish_draw(void) {
         float tx0   = on_left ? (tag_x - 10.0f - (float)tw) : (hx + 28.0f);
         ui_nsw_draw_card_icon(tag_x - 2.0f, hy + 2.0f);
         gfx_draw_text(tx0, hy, 25, white, fit);
-
     }
-
     float label_y = rec_open ? 293.0f : (497.0f + yoff);
     float cat_y   = rec_open ? 296.0f : (500.0f + yoff);
     float div_y   = rec_open ? 284.0f : (491.0f + yoff);
-
     if (!is_cart) {
         const char *rlbl = lang_get(LK_Recents);
         int rlw = gfx_text_width(rlbl, 20);
         s_rec_lbl_hit = (UiHitRect){36, (int)(label_y - 4), 70 + rlw + 12, (int)(label_y + 28), 0};
-        /* solid down arrow */
         for (int k = 0; k < 8; k++)
             gfx_fill_rect(48.0f + k, label_y + 10.0f + k, 16.0f - 2.0f * k, 1.0f, white);
         gfx_draw_text(72, label_y, 20, white, rlbl);
         gfx_fill_rect(40, div_y, 880, 2, gfx_rgba(255, 255, 255, 170));
-
         if (rec_open) {
             gfx_draw_text_center(SCREEN_W * 0.5f, div_y - 20.0f, 14, white, cat_get_label(g_app.current_category));
         } else {
@@ -1057,8 +960,6 @@ void view_nswish_draw(void) {
                 if (g_ui.nsw_csel >= cn) g_ui.nsw_csel = cn - 1;
                 cur_c = g_ui.nsw_csel;
             }
-
-            /* Circle label above focused circle */
             int hcat = cats[cur_c];
             const char *clbl = (hcat == -1) ? lang_get(LK_Settings) : ((hcat == -3) ? lang_get(LK_Store) : cat_get_label(hcat));
             int vis = cn < 11 ? cn : 11;
@@ -1073,8 +974,6 @@ void view_nswish_draw(void) {
             int clw = gfx_text_width(clfit, 14);
             float lx = fmaxf(16.0f, fminf(lcenter - floorf((float)clw * 0.5f), 944.0f - (float)clw));
             gfx_draw_text(lx, 460.0f + yoff, 14, white, clfit);
-
-            /* Circle row (up to 11 circles) */
             static float s_nsw_cir_x = -1.0f;
             float tgt_cx = cx0 + (float)((cur_c - first) * 72);
             if (s_nsw_cir_x < 0.0f) s_nsw_cir_x = tgt_cx;
@@ -1091,7 +990,6 @@ void view_nswish_draw(void) {
                 if (c == -3) {
                     g_ui.top_store_hit = (UiHitRect){(int)x1, (int)cy0, (int)(x1 + 60), (int)(cy0 + 60), -3};
                 }
-
                 float csc = (sel_c && g_ui.nsw_focus == 1 && input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) ? 0.97f : 1.0f;
                 float csz = 60.0f * csc, coff = (60.0f - csz) * 0.5f;
                 float cxp = x1 + coff, cyp = cy0 + coff;
@@ -1099,7 +997,6 @@ void view_nswish_draw(void) {
                 if (c != -3 && g_ui_assets.nsw_cat_shadow) {
                     gfx_draw_image_scaled(g_ui_assets.nsw_cat_shadow, cxp + 4.0f * csc, cyp + 4.0f * csc, 52.0f * csc, 52.0f * csc, white);
                 }
-
                 vita2d_texture *ic = NULL;
                 if (c == -3) {
                     if (g_ui_assets.nsw_eshop) gfx_draw_image_scaled(g_ui_assets.nsw_eshop, cxp, cyp, csz, csz, white);
@@ -1127,7 +1024,6 @@ void view_nswish_draw(void) {
             }
         }
     }
-
     if (rec_open) {
         int rn = g_app.recently_played.count;
         if (rn > 5) rn = 5;
@@ -1136,7 +1032,6 @@ void view_nswish_draw(void) {
         float cell = 140.0f, gap = 14.0f;
         float left = 48.0f;
         g_ui.recent_hit_count = 0;
-
         for (int ri = 0; ri < rn; ri++) {
             const GameEntry *rg = &g_app.recently_played.items[ri];
             float rx = left + (float)ri * (cell + gap);
@@ -1167,7 +1062,7 @@ void view_nswish_draw(void) {
                     ui_mf_cover_outline(oix, oiy, odw, odh, cr, ui_nsw_hl(255), 2, 3);
                 }
                 else ui_ps5_round_rect(ix - 1, iy - 1, ix + dw + 1, iy + dh + 1, cr + 1, gfx_rgba(10, 8, 32, 255));
-                ui_draw_cover_rounded(cov, rx, ry, cell, cell, shape, cr, true, white);
+                ui_draw_cover_rounded_game(rg, cov, rx, ry, cell, cell, shape, cr, true, -1, white);
                 if (rsel) ui_draw_fav_pill(ix, iy, dw, dh, rg, 255, "tl");
                 ui_draw_new_badge(ix, iy, dw, dh, rg, 1.0f);
             }
@@ -1186,9 +1081,7 @@ void view_nswish_draw(void) {
             gfx_draw_text(rtx0, ty, 25, white, rfit);
         }
     }
-
     if (!is_cart) {
-    /* Footer hints (L23647-23711) */
     const char *start_txt = (!is_cart && (g_ui.nsw_focus == 2 || (g_ui.nsw_focus == 0 && virtual_selected)))
                             ? lang_get(LK_OK) : lang_get(LK_Start);
     const char *det_txt = lang_get(LK_Details);
@@ -1224,7 +1117,6 @@ void view_nswish_draw(void) {
     }
     draw_nsw_veil();
 }
-
 static void nsw_step_item(int dir, bool is_cart, int total) {
     if (total < 1) return;
     int seq_total = (!is_cart && total >= 1) ? (total + 1) : total;
@@ -1235,12 +1127,10 @@ static void nsw_step_item(int dir, bool is_cart, int total) {
         if (next_item > seq_total) next_item = 1;
         else if (next_item < 1) next_item = seq_total;
     } else {
-        /* NSWish main carousel has no loop: stop at the first and the last item */
         if (next_item > seq_total) next_item = seq_total;
         else if (next_item < 1) next_item = 1;
         if (next_item == cur) return;
     }
-
     if (!is_cart && seq_total <= 4) {
         g_ui.target = 1.0f;
         g_ui.nsw_hoff = (float)(next_item - 1);
@@ -1251,7 +1141,6 @@ static void nsw_step_item(int dir, bool is_cart, int total) {
         if (nh >= 0 && nh <= hmax) g_ui.nsw_hoff = (float)nh;
         else g_ui.target += (float)dir;
     }
-
     if (!is_cart && next_item == total + 1) {
         g_app.selected_index = total - 1;
         g_ui.nsw_carousel_item = total + 1;
@@ -1261,7 +1150,6 @@ static void nsw_step_item(int dir, bool is_cart, int total) {
     }
     g_ui.prev_p = next_item;
 }
-
 static void activate_nsw_circle(int c) {
     if (c == -3) ui_launch_default_app("store");
     else if (c == -1) { audio_play_click(); g_app.show_menu = 2; }
@@ -1271,14 +1159,12 @@ static void activate_nsw_circle(int c) {
         audio_play_click();
     }
 }
-
 void view_nswish_update(void) {
     bool is_cart = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE);
     if (!is_cart && g_ui.grid_mode) {
         ui_grid_update_input();
         return;
     }
-
     if (input_pressed(SCE_CTRL_START))  { audio_play_click(); g_app.show_menu = 2; return; }
     if (input_pressed(SCE_CTRL_SELECT)) { ui_open_search(); return; }
     if (is_cart && input_pressed(SCE_CTRL_SQUARE)) {
@@ -1287,14 +1173,11 @@ void view_nswish_update(void) {
     }
     if (input_cancel_pressed() && ui_clear_search()) return;
     if (!is_cart && input_cancel_pressed()) { ui_grid_toggle_layout(false); return; }
-
     const GameList *def = &g_app.active_view_list;
     int total = def->count;
     int rec_n = g_app.recently_played.count;
     if (rec_n > 5) rec_n = 5;
     int seq_total = (!is_cart && total >= 1) ? (total + 1) : total;
-
-    /* Touch & Right-Stick 3D Inspection + 0.5s Idle Showcase Rotation */
     const InputState *in = input_get();
     if (is_cart) {
         uint64_t now = sys_get_time_ms();
@@ -1334,7 +1217,6 @@ void view_nswish_update(void) {
             s_cart_insp_vx = 0.0f;
             s_cart_insp_vy = 0.0f;
         } else {
-            /* Critically damped spring back to neutral hero pose */
             float ax = -0.14f * s_cart_insp_x - 0.52f * s_cart_insp_vx;
             float ay = -0.14f * s_cart_insp_y - 0.52f * s_cart_insp_vy;
             s_cart_insp_vx += ax;
@@ -1359,7 +1241,6 @@ void view_nswish_update(void) {
         float dx = px - g_ui.touch_sx, dy = py - g_ui.touch_sy;
         if (fabsf(dx) > 40.0f || fabsf(dy) > 40.0f) g_ui.touch_moved = true;
         if (g_ui.touch_mode == 0 && g_ui.touch_moved) g_ui.touch_mode = (fabsf(dy) > fabsf(dx)) ? 2 : 1;
-
         if (g_ui.touch_mode == 2) {
             if (dy < -80.0f && g_ui.nsw_focus == 0 && rec_n > 0) {
                 g_ui.nsw_focus = 1; audio_play_click(); g_ui.touch_mode = 99;
@@ -1468,7 +1349,6 @@ void view_nswish_update(void) {
             }
         }
     }
-
     if (input_held(SCE_CTRL_DOWN)) {
         if (input_pressed(SCE_CTRL_LTRIGGER)) { ui_jump_alpha(-1); return; }
         if (input_pressed(SCE_CTRL_RTRIGGER)) { ui_jump_alpha(1); return; }
@@ -1477,8 +1357,6 @@ void view_nswish_update(void) {
         if (input_pressed(SCE_CTRL_RTRIGGER)) { ui_step_category(1); return; }
     }
     if (input_pressed(SCE_CTRL_SQUARE)) { ui_open_search(); return; }
-
-    /* Circle bar focus (NSW_FOCUS == 2) */
     if (!is_cart && g_ui.nsw_focus == 2) {
         int cats[64], cur_c = 0;
         int cn = get_circle_items(cats, 64, &cur_c);
@@ -1497,8 +1375,6 @@ void view_nswish_update(void) {
         }
         return;
     }
-
-    /* Recent row focus (NSW_FOCUS == 1) */
     if (g_ui.nsw_focus == 1) {
         if (input_pressed(SCE_CTRL_UP)) {
             if (!is_cart) {
@@ -1523,8 +1399,6 @@ void view_nswish_update(void) {
         }
         return;
     }
-
-    /* Main carousel focus (NSW_FOCUS == 0) */
     if (input_pressed(SCE_CTRL_DOWN)) {
         if (!is_cart) {
             int cats[64], cur_c = 0;
@@ -1539,11 +1413,9 @@ void view_nswish_update(void) {
             return;
         }
     }
-
     int rdir = 0;
     if (input_held(SCE_CTRL_LEFT)) rdir = -1;
     else if (input_held(SCE_CTRL_RIGHT)) rdir = 1;
-
     uint64_t now = sys_get_time_ms();
     bool step = false;
     if (rdir == 0) {
@@ -1564,7 +1436,6 @@ void view_nswish_update(void) {
         audio_play_click();
         return;
     }
-
     bool virt_sel = (!is_cart && total >= 1 && g_ui.nsw_carousel_item == total + 1 && g_app.selected_index == total - 1);
     if (input_accept_pressed() && total > 0) {
         if (virt_sel) {

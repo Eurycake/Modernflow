@@ -12,6 +12,12 @@ function walk(dir, base, list) {
   for (const name of fs.readdirSync(dir).sort()) {
     const full = path.join(dir, name);
     const rel = base ? base + "/" + name : name;
+    if (rel.startsWith("payloads/return_to_launcher") ||
+        rel.startsWith("payloads/vita_auto_launcher") ||
+        rel === "payloads/plugins/VitaAutoLauncher.suprx" ||
+        rel === "payloads/plugins/ValCover.skprx") {
+      continue;
+    }
     const st = fs.statSync(full);
     if (st.isDirectory()) walk(full, rel, list);
     else list.push({ full, rel });

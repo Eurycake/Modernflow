@@ -12,7 +12,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
-
 #define COLS 4
 #define CW 220.0f
 #define CH 176.0f
@@ -23,41 +22,35 @@
 #define VB 484
 #define PIN_MAX 48
 #define PIN_FILE MF_DATA_DIR "/nsw_pins.txt"
-
 static bool s_open;
 static int s_sel, s_scroll, s_touch = -1;
 static float s_spos;
 static int s_cat[160], s_count;
 static char s_pins[PIN_MAX][132];
 static int s_npins;
-static int s_pop; /* 0 none, 1 details popup */
+static int s_pop;
 static int s_pop_sel;
 static float s_hl_x = -1.0f, s_hl_y;
-static int s_hf = -1; /* header focus: -1 none, 0 name, 1 Software, 2 Groups */
-static bool s_page, s_list; /* group page / category list */
+static int s_hf = -1;
+static bool s_page, s_list;
 static int s_page_cat, s_prev_cat, s_lsel, s_ltop, s_lcount;
 static int s_lcat[160];
 static int s_tab_sw_x0, s_tab_sw_x1, s_tab_gr_x0, s_tab_gr_x1;
-
 void nsw_groups_open(void);
-
-/* ---------- shared header ---------- */
 #define TAB_W 170.0f
 #define SW_CX 455.0f
 #define GR_CX 680.0f
 #define LIST_ROWS 8
-
 void nsw_grid_header_draw(bool groups) {
     unsigned int white = gfx_rgba(255, 255, 255, 255), teal = gfx_rgba(0, 210, 220, 255);
     const char *title = cat_get_label(s_page ? s_page_cat : g_app.current_category);
     if (!title || !title[0]) title = lang_get(LK_All_Software);
-    const float cy = 38.0f; /* shared centre line for icon, badges and text */
+    const float cy = 38.0f;
     vita2d_texture *ic = g_ui_assets.nsw_grid_icon, *lt = g_ui_assets.nsw_grid_l_badge, *rt = g_ui_assets.nsw_grid_r_badge;
     if (ic) gfx_draw_image(ic, 50, cy - (float)vita2d_texture_get_height(ic) * 0.5f);
     gfx_draw_text_clipped(98, cy - 13, s_page ? 820 : 170, 22, white, title);
     gfx_fill_rect(22, 65, 916, 1, gfx_rgba(225, 225, 225, 205));
     if (s_page) return;
-
     float ws = (float)gfx_text_width("Software", 22), wg = (float)gfx_text_width("Groups", 22);
     if (lt) gfx_draw_image(lt, 300, cy - (float)vita2d_texture_get_height(lt) * 0.5f);
     if (rt) gfx_draw_image(rt, 800, cy - (float)vita2d_texture_get_height(rt) * 0.5f);
@@ -69,19 +62,16 @@ void nsw_grid_header_draw(bool groups) {
     s_tab_sw_x0 = (int)(SW_CX - TAB_W * 0.5f); s_tab_sw_x1 = (int)(SW_CX + TAB_W * 0.5f);
     s_tab_gr_x0 = (int)(GR_CX - TAB_W * 0.5f); s_tab_gr_x1 = (int)(GR_CX + TAB_W * 0.5f);
 }
-
 int nsw_grid_header_tap(void) {
     if (s_page) return 0;
     if (input_touch_tapped_rect(s_tab_sw_x0, 14, s_tab_sw_x1 - s_tab_sw_x0, 48)) return 1;
     if (input_touch_tapped_rect(s_tab_gr_x0, 14, s_tab_gr_x1 - s_tab_gr_x0, 48)) return 2;
     return 0;
 }
-
-/* ---------- category list ---------- */
 static void list_open(void) {
     UiGridTab tabs[64];
     int n = ui_carousel_get_tabs(tabs, 64);
-    static const int extra[2] = {2, 47}; /* Homebrews, System apps: always listed */
+    static const int extra[2] = {2, 47};
     s_lcount = 0;
     for (int i = 0; i < n && s_lcount < 160; i++) {
         const GameList *g = tabs[i].showcat == 0 ? &g_app.all_games : cache_get_raw_category_list(tabs[i].showcat);
@@ -100,14 +90,12 @@ static void list_open(void) {
     s_list = true;
     audio_play_click();
 }
-
 static void list_pick(int i) {
     s_list = false;
     s_hf = -1;
     audio_play_click();
     ui_select_category(s_lcat[i]);
 }
-
 void nsw_list_draw(void) {
     if (!s_list) return;
     unsigned int white = gfx_rgba(255, 255, 255, 255);
@@ -123,8 +111,6 @@ void nsw_list_draw(void) {
         if (i == s_lsel) gfx_draw_rect_outline(50, y, 340, 44, 2.0f, white);
     }
 }
-
-/* ---------- group page + header navigation ---------- */
 static void page_back(void) {
     int cat = s_page_cat;
     s_page = false;
@@ -134,12 +120,9 @@ static void page_back(void) {
     s_scroll = s_sel / COLS > 0 ? s_sel / COLS - 1 : 0;
     s_spos = (float)s_scroll;
 }
-
 bool nsw_page_active(void) { return s_page; }
 bool nsw_header_focused(void) { return s_hf >= 0 || s_list; }
 void nsw_page_leave(void) { s_page = false; }
-
-/* true = input consumed. top_row: selection is on the first grid row. */
 bool nsw_header_update(bool groups, bool top_row) {
     const InputState *in = input_get();
     if (s_page) {
@@ -176,15 +159,11 @@ bool nsw_header_update(bool groups, bool top_row) {
     }
     return true;
 }
-
-/* Footer hint: SELECT button + search icon, right edge at x1. */
 void nsw_search_hint(float x1) {
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     if (g_ui_assets.btn_select) gfx_draw_image_scaled(g_ui_assets.btn_select, x1 - 71.0f, 502, 44, 20, white);
     if (g_ui_assets.xish_search) gfx_draw_image_scaled(g_ui_assets.xish_search, x1 - 20.0f, 502, 20, 20, white);
 }
-
-/* ---------- pins ---------- */
 static void pins_load(void) {
     s_npins = 0;
     FILE *f = fopen(PIN_FILE, "r");
@@ -225,14 +204,13 @@ static void pin_toggle(int cat) {
     }
     pins_save();
 }
-
 static void build_list(void) {
     UiGridTab tabs[64];
     int n = ui_carousel_get_tabs(tabs, 64), all[160], na = 0;
     for (int i = 0; i < n; i++)
         if (tabs[i].showcat < 51) all[na++] = tabs[i].showcat;
     for (int c = 0; c < g_app.collection_count && na < 160; c++) all[na++] = 51 + c;
-    int ne = 0; /* hide empty categories/collections */
+    int ne = 0;
     for (int i = 0; i < na; i++) {
         const GameList *g = all[i] == 0 ? &g_app.all_games : cache_get_raw_category_list(all[i]);
         if (g && g->count > 0) all[ne++] = all[i];
@@ -248,7 +226,6 @@ static void build_list(void) {
     for (int i = 0; i < na; i++) if (all[i] >= 0) s_cat[s_count++] = all[i];
     if (s_sel >= s_count) s_sel = s_count > 0 ? s_count - 1 : 0;
 }
-
 void nsw_groups_open(void) {
     s_open = true;
     s_pop = 0;
@@ -264,13 +241,10 @@ void nsw_groups_open(void) {
     audio_play_click();
 }
 bool nsw_groups_active(void) { return s_open; }
-
 static void card_pos(int i, float *x, float *y) {
     *x = GX + (float)(i % COLS) * (CW + GAP);
     *y = GY + ((float)(i / COLS) - s_spos) * (CH + GAP);
 }
-
-/* ---------- actions ---------- */
 static void rename_group(void) {
     int col = s_cat[s_sel] - 51;
     char name[64];
@@ -278,7 +252,6 @@ static void rename_group(void) {
     if (!input_ime_run("Rename", name, name, 40) || !name[0]) return;
     cache_rename_collection(col, name);
 }
-
 static void delete_group(void) {
     int col = s_cat[s_sel] - 51;
     if (!input_msg_confirm(lang_get(LK_Delete_collection_q))) return;
@@ -296,7 +269,6 @@ static void delete_group(void) {
     else if (cur > 51 + col) ui_select_category(cur - 1);
     build_list();
 }
-
 static void open_group(void) {
     if (s_sel >= s_count) return;
     s_open = false;
@@ -307,8 +279,6 @@ static void open_group(void) {
     s_page = true;
     ui_select_category(s_page_cat);
 }
-
-/* popup rows: 0 Rename, 1 Pin/Unpin, 2 Delete. Collections show all, categories only Pin. */
 static int pop_rows(int *ids) {
     int n = 0;
     bool col = s_sel < s_count && s_cat[s_sel] >= 51;
@@ -317,14 +287,12 @@ static int pop_rows(int *ids) {
     if (col) ids[n++] = 2;
     return n;
 }
-
 static void pop_run(int id) {
     s_pop = 0;
     if (id == 0) rename_group();
     else if (id == 1) { pin_toggle(s_cat[s_sel]); int c = s_cat[s_sel]; build_list(); for (int i = 0; i < s_count; i++) if (s_cat[i] == c) s_sel = i; }
     else if (id == 2) delete_group();
 }
-
 void nsw_groups_update(void) {
     const InputState *in = input_get();
     int n = s_count;
@@ -356,7 +324,6 @@ void nsw_groups_update(void) {
     }
     if (s_sel != old) audio_play_click();
     if (input_accept_pressed()) { open_group(); return; }
-
     if (in->touch_just_pressed) {
         s_touch = -1;
         for (int i = 0; i < n; i++) {
@@ -375,36 +342,29 @@ void nsw_groups_update(void) {
         else if (dy > 60 && s_sel >= COLS) s_sel -= COLS;
     }
 }
-
-/* ---------- drawing ---------- */
 static void thumb(const GameList *gl, int i, float x, float y, float w, float h) {
     vita2d_texture *t = NULL;
     if (gl && i < gl->count) {
         const char *p = ui_game_cover_path(&gl->items[i], 2);
         if (p[0]) t = async_tex_request(p);
     }
-    if (t) ui_draw_cover_rounded(t, x, y, w, h, 1, 0, true, gfx_rgba(255, 255, 255, 255));
+    if (t) ui_draw_cover_rounded_game(gl && i < gl->count ? &gl->items[i] : NULL, t, x, y, w, h, 1, 0, true, ART_CROP_SQUARE, gfx_rgba(255, 255, 255, 255));
 }
-
 static void draw_hint(vita2d_texture *ico, const char *lab, float x, unsigned int white) {
     if (ico) gfx_draw_image_scaled(ico, x, 502, 20, 20, white);
     gfx_draw_text(x + 27, 500, 20, white, lab);
 }
-
 void nsw_groups_draw(void) {
     if (!s_open) return;
     unsigned int white = gfx_rgba(255, 255, 255, 255), rule = gfx_rgba(225, 225, 225, 205);
     unsigned int card = gfx_rgba(60, 60, 60, 255);
-
     int sr = s_sel / COLS;
     if (sr < s_scroll) s_scroll = sr;
     if (sr > s_scroll + 1) s_scroll = sr - 1;
     s_spos += ((float)s_scroll - s_spos) * 0.3f;
     if (fabsf((float)s_scroll - s_spos) < 0.01f) s_spos = (float)s_scroll;
-
     gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(45, 45, 45, 255));
     nsw_grid_header_draw(true);
-
     float sel_x = 0, sel_y = 0;
     gfx_set_clip(0, VT, SCREEN_W, VB - VT);
     for (int i = 0; i < s_count; i++) {
@@ -429,7 +389,6 @@ void nsw_groups_draw(void) {
                             ow, oh, 0, s_pop ? gfx_rgba(255, 255, 255, 90) : white, 2, 3);
     }
     gfx_clear_clip();
-
     gfx_fill_rect(22, 484, 916, 1, rule);
     if (g_ui_assets.nsw_grid_controller) gfx_draw_image(g_ui_assets.nsw_grid_controller, 40, 501);
     if (g_ui_assets.btn_o) gfx_draw_image_scaled(g_ui_assets.btn_o, 101, 503, 20, 20, white);
@@ -441,13 +400,11 @@ void nsw_groups_draw(void) {
         draw_hint(g_ui_assets.btn_triangle, lang_get(LK_Details), x, white);
         draw_hint(g_ui_assets.btn_x, "OK", x + (float)w_det + 24.0f, white);
     }
-
     int rows = (s_count + COLS - 1) / COLS;
     if (rows > 2) {
         float th = (float)(VB - VT - 8) * 2.0f / (float)rows, ty = VT + 4 + ((float)(VB - VT - 8) - th) * s_spos / (float)(rows - 2);
         gfx_fill_rect(948, ty, 4, th, gfx_rgba(120, 120, 120, 255));
     }
-
     if (s_pop && s_sel < s_count) {
         int ids[3], rn = pop_rows(ids);
         static const char *lab[3] = {"Rename", "Pin to top", "Delete"};

@@ -15,7 +15,7 @@ def main():
         raise FileNotFoundError(f"Missing {EBOOT}")
 
     count = 0
-    with zipfile.ZipFile(OUT_VPK, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    with zipfile.ZipFile(OUT_VPK, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         zf.write(EBOOT, "eboot.bin")
         count += 1
         art = os.path.join(ASSETS_DIR, "cart_25d")
@@ -31,6 +31,10 @@ def main():
             for fn in sorted(files):
                 full = os.path.join(root, fn)
                 rel = os.path.relpath(full, ASSETS_DIR).replace("\\", "/")
+                if (rel.startswith("payloads/return_to_launcher/")
+                        or rel.startswith("payloads/vita_auto_launcher/")
+                        or rel in ("payloads/plugins/VitaAutoLauncher.suprx", "payloads/plugins/ValCover.skprx")):
+                    continue
                 # Keep precompressed media stored or deflated cleanly
                 ext = os.path.splitext(fn)[1].lower()
                 comp = zipfile.ZIP_STORED if ext in (".png", ".jpg", ".ogg", ".vpk") else zipfile.ZIP_DEFLATED

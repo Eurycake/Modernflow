@@ -1,3 +1,29 @@
+## v0.5.6 - 2026-12-19
+
+### Crop & Adjust / Artwork
+- Crop & Adjust now applies across all views, uses readable button hints on light themes, and the artwork page follows Cartridge theme colors.
+
+### Cartridge
+- Full cart-art picker; `Download All` includes cart art and asks before replacing existing art.
+- System apps never use custom cart art or receive art downloads.
+- Removed transparency effects and adjusted the PS Vita cartridge label offset.
+- Keyboard now uses the Deckish layout with proper contrast.
+- Fixed a crash when switching to the Cartridge theme.
+
+### Boot & Performance
+- Cartridge now uses the PSish boot animation with faster, lighter preloading.
+- PSVita Settings launches directly.
+
+### Text & Keyboards
+- Real fonts rendered for every size so text is no longer blurry.
+- Fixed the Shift key on all keyboards so Shift applies to a single character while Caps stays on.
+- General UI optimizations.
+
+### Plugins
+- `Return to Launcher`, `Vita Auto Launcher`, and `Black cover` (`ValCover`) are no longer bundled in the VPK. Their developers keep updating and improving them, so it makes more sense to use their latest releases directly. Selecting one in ModernFlow now opens the installed companion app. `Modernflow Return`, `AutoBoot`, and `BetterTrackPlug` are still bundled.
+
+- Version bumped to `v0.5.6` (`00.56` in `param.sfo`).
+
 # Changelog
 
 ## v0.5.5 - 2026-12-18

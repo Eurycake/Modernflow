@@ -2,9 +2,9 @@
 
 ModernFlow is a native launcher for the PlayStation Vita, written in C and inspired by **RetroFlow Launcher** and **HexFlow Launcher**. It scans your games, displays them across six customizable view styles, and launches them directly.
 
-- Version: v0.5.5
+- Version: v0.5.6
 - Title ID: `MODFLWC01`
-- App version in the VPK: `00.55`
+- App version in the VPK: `00.56`
 - Language: C, built with VitaSDK
 
 ## Screenshots
@@ -29,20 +29,18 @@ ModernFlow is a native launcher for the PlayStation Vita, written in C and inspi
 You can change the view, the theme, the cover shape, the background and the
 plugins in the settings menu.
 
-## Changes in v0.5.5
+## Changes in v0.5.6
 
-- **Download bar:** LaunchBox cartridge-art step now runs only in the Cartridge theme, shows its own progress stages, and respects cancel.
-- **Cartridge-only assets:** Per-game art sources and crop settings made in the Cartridge theme are saved under separate keys (`C~`), so they no longer affect other themes.
-- **Show info in main screen:** Saved per game in `info_hidden.dat` across all themes.
-- **Deckish Artwork tab:** Tightened row heights and spacing so all rows fit inside the panel.
-- **Cartridge category visibility:** `Edit category visibility` rows now show checkboxes for toggled categories.
-- **Crop & Adjust:** Now opens properly in PSish, Xish, and NSWish as well as Deckish, Flixish, and Cartridge.
-
+- **Crop & Adjust & Artwork:** Applies across all views, uses readable button hints on light themes, and the artwork page follows Cartridge theme colors.
+- **Cartridge:** Full cart-art picker, `Download All` includes cart art (and asks before replacing), system apps never use or download custom cart art, transparency effects removed, PS Vita label offset adjusted, Deckish-style keyboard with proper contrast, and fixed a crash when switching to Cartridge.
+- **Boot & performance:** Cartridge uses the PSish boot animation with faster, lighter preloading, and PSVita Settings launches directly.
+- **Fonts & keyboard:** Real fonts rendered at every size for sharper text, plus a Shift key fix across all keyboards (Shift applies to one character; Caps stays on).
+- **Plugins:** `Return to Launcher`, `Vita Auto Launcher`, and `Black cover` (`ValCover`) are no longer bundled in the VPK. Their developers keep updating and improving them, so it makes more sense to use their latest releases directly. Selecting one in ModernFlow now opens the installed companion app. `Modernflow Return`, `AutoBoot`, and `BetterTrackPlug` are still bundled.
 See `CHANGELOG.md` for all releases.
 
 ## Install
 
-1. Copy `modernflow_v0.5.5.vpk` to the Vita (for example to `ux0:`).
+1. Copy `modernflow_v0.5.6.vpk` to the Vita (for example to `ux0:`).
 2. Open the file in VitaShell to install.
 
 The Vita must run HENkaku / h-encore. The app needs no other files.
@@ -53,21 +51,20 @@ The Vita must run HENkaku / h-encore. The app needs no other files.
 - **Emulators:** launched directly via `psgm:play` URI arguments (RetroArch, Emu4Vita++, DaedalusX64, Flycast, DSVita, Azahar, FAKE-08, ScummVM, and EasyRPG).
 - **PSP & PS1 games (Adrenaline):** ModernFlow bundles `RetroFlow Adrenaline Launcher.vpk` (Title ID `RETROLNCR`, from [jimbob4000/RetroFlow-Launcher](https://github.com/jimbob4000/RetroFlow-Launcher), MIT) so you can launch PSP and PS1 games without creating separate LiveArea bubbles for every game. ModernFlow writes the game path and Adrenaline settings to `boot.bin` and hands off to `RETROLNCR` → **Adrenaline** (`PSPEMUCFW`). You can install it from **Settings > Scanning & Emulators**, or when prompted on first PSP/PS1 launch.
 
-## How the Bundled Plugins work
+## How the Plugins Work
 
-ModernFlow bundles optional plugins that you can toggle from **Settings > Plugins**. Nothing is installed unless you turn it on and select **Apply and restart**.
+ModernFlow supports optional plugins from **Settings > Plugins**. Nothing is installed unless you turn it on and select **Apply and restart**.
 
 1. **Return-to-launcher plugins (choose one):**
-   - **Modernflow Return** — included with ModernFlow.
-   - **Return to Launcher** — by [jimbob4000](https://github.com/jimbob4000/Vita-Return-to-Launcher) (MIT).
-   - **Vita Auto Launcher** — by [Fanatiikon](https://github.com/Fanatiikon/vita-auto-launcher).
+   - **Modernflow Return** *(bundled)*: included with ModernFlow.
+   - **Return to Launcher** *(external app)*: by [jimbob4000](https://github.com/jimbob4000/Vita-Return-to-Launcher) (MIT). Not bundled in the VPK; selecting it opens the installed companion app.
+   - **Vita Auto Launcher** *(external app)*: by [Fanatiikon](https://github.com/Fanatiikon/vita-auto-launcher). Not bundled in the VPK; selecting it opens the installed companion app.
 
-   All three reopen ModernFlow (`MODFLWC01`) when you close a game, so only one can be active at a time. Enabling one pauses (comments out) the others in `config.txt` and restores them if you turn it back off.
+   All three reopen ModernFlow (`MODFLWC01`) when you close a game, so only one can be active at a time.
 2. **Companion & utility plugins:**
-   - **Launch on boot** — [AutoBoot](https://github.com/Rinnegatamante/AutoBoot) by Rinnegatamante. Sets `ux0:/data/AutoBoot/boot.cfg` to launch `MODFLWC01` on startup (backs up any existing `boot.cfg`).
-   - **Black cover** — [ValCover](https://github.com/Fanatiikon/vita-auto-launcher) by Fanatiikon. Optional black transition cover used with Vita Auto Launcher.
-   - **BetterTrackPlug** — by [FMudanyali](https://github.com/FMudanyali/BetterTrackPlug) (GPL-3.0). Tracks playtime across games.
-
+   - **Launch on boot** *(bundled)*: [AutoBoot](https://github.com/Rinnegatamante/AutoBoot) by Rinnegatamante. Sets `ux0:/data/AutoBoot/boot.cfg` to launch `MODFLWC01` on startup (backs up any existing `boot.cfg`).
+   - **Black cover** *(external app)*: [ValCover](https://github.com/Fanatiikon/vita-auto-launcher) by Fanatiikon. Not bundled in the VPK; managed via its companion app.
+   - **BetterTrackPlug** *(bundled)*: by [FMudanyali](https://github.com/FMudanyali/BetterTrackPlug) (GPL-3.0). Tracks playtime across games.
 ## Plugin Config Safety
 
 Before toggling plugins in `ux0:tai/config.txt` or `ur0:tai/config.txt`, ModernFlow writes a backup (`config.txt.bak_modernflow` / `config.txt.bak_modernflow_al`) and comments out conflicting auto-launch plugins.
@@ -149,8 +146,8 @@ ModernFlow is licensed under the **MIT License** ([LICENSE](LICENSE)).
 - **RetroFlow Adrenaline Launcher (`RETROLNCR`)** (`assets/payloads/RetroFlow Adrenaline Launcher.vpk`, `boot.bin`) — [jimbob4000](https://github.com/jimbob4000/RetroFlow-Launcher) | MIT License
 - **Adrenaline & `usbdevice.skprx`** (`assets/payloads/adrenaline/`) — [TheOfficialFloW](https://github.com/TheOfficialFloW/Adrenaline) | GPL-3.0
 - **Adrenaline Bubble Manager / AdrBubbleBooter** (`assets/payloads/abm/`: `adrbubblebooter*.suprx`, `bootconv.suprx`, `adrenaline_*.skprx/suprx`, `adrenaline.bin`, `menucolor.bin`) — [ONElua](https://github.com/ONElua/AdrenalineBubbleManager) & LMAN | GPL-3.0
-- **Return to Launcher** (`assets/payloads/return_to_launcher/return-to-launcher.suprx`) — [jimbob4000](https://github.com/jimbob4000/Vita-Return-to-Launcher) | MIT License (see [bundled LICENSE](assets/payloads/return_to_launcher/LICENSE))
-- **Vita Auto Launcher & ValCover** (`assets/payloads/plugins/VitaAutoLauncher.suprx`, `ValCover.skprx`) — [Fanatiikon](https://github.com/Fanatiikon/vita-auto-launcher) (v1.4.0) | Unmodified binary; all rights belong to the author (see [CREDITS.txt](assets/payloads/vita_auto_launcher/CREDITS.txt))
+- **Return to Launcher** *(external app, not bundled in VPK)* — [jimbob4000](https://github.com/jimbob4000/Vita-Return-to-Launcher) | MIT License
+- **Vita Auto Launcher & ValCover** *(external app, not bundled in VPK)* — [Fanatiikon](https://github.com/Fanatiikon/vita-auto-launcher) (v1.4.0) | All rights belong to the author
 - **BetterTrackPlug** (`assets/payloads/plugins/BetterTrackPlug.skprx`) — [FMudanyali](https://github.com/FMudanyali/BetterTrackPlug) | GPL-3.0
 - **AutoBoot** (`assets/payloads/plugins/AutoBoot.suprx`) — [Rinnegatamante](https://github.com/Rinnegatamante/AutoBoot) | GPL-3.0
 - **ModernflowReturn** (`assets/payloads/modernflow_return/ModernflowReturn.suprx`) — Eurycake | MIT License
