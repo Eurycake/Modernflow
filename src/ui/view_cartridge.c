@@ -778,7 +778,6 @@ void view_cartridge_draw(void) {
         g_ui.nsw_carousel_total = total;
         g_ui.nsw_carousel_item = p;
     }
-    if (is_cart && g_ui.nsw_focus != 1 && total > 0) ui_preload_nearby_art(def, g_app.selected_index, 2, false);
     bool virtual_selected = (!is_cart && total >= 1 && g_ui.nsw_carousel_item == total + 1 && p == total);
     int seq_total = (!is_cart && total >= 1) ? (total + 1) : total;
     int nav_p = virtual_selected ? (total + 1) : p;

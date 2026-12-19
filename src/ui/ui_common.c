@@ -1131,7 +1131,7 @@ void ui_category_preloader_tick(void) {
         preloader_reset_state();
     }
     if (s_pre_phase >= 7) return;
-    if (s_boot_wait && s_pre_phase >= 2 && s_pre_phase <= 5 && st != VIEW_CARTRIDGE) return;
+    if (s_boot_wait && s_pre_phase >= 2 && s_pre_phase <= 5) return;
     if (async_tex_pending_count() >= (async_tex_is_burst() ? 56 : 24)) return;
     size_t vram_used = async_tex_vram_used();
     size_t vram_max  = async_tex_vram_max();
@@ -1222,7 +1222,7 @@ static bool boot_preload_ready(void) {
     for (int i = 0; i < s_boot_must_cnt; i++) {
         if (async_tex_get_cached(s_boot_must[i]) == NULL && !async_tex_is_failed(s_boot_must[i])) return false;
     }
-    int need_phase = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 4 : 1;
+    int need_phase = 1;
     return s_pre_phase >= need_phase && async_tex_pending_count() == 0;
 }
 static void boot_preload_impl(bool block);
@@ -1290,9 +1290,8 @@ bool ui_boot_wait_update(void) {
     uint64_t now = sys_get_time_ms();
     if (!s_boot_anim_end && boot_anim_done()) s_boot_anim_end = now;
     bool min_shown = s_boot_anim_end != 0;
-    bool is_cart = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE);
-    bool timed_out = !is_cart && s_boot_anim_end && (now - s_boot_anim_end >= 2500) && ui_boot_must_ready();
-    if ((min_shown && boot_preload_ready()) || timed_out || (now - s_boot_wait_t0 > (is_cart ? 30000u : 5000u))) {
+    bool timed_out = s_boot_anim_end && (now - s_boot_anim_end >= 2500) && ui_boot_must_ready();
+    if ((min_shown && boot_preload_ready()) || timed_out || (now - s_boot_wait_t0 > 5000u)) {
         s_boot_wait = false;
         input_set_blocked(false);
         return false;

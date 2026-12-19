@@ -87,40 +87,80 @@ static int       s_top_tab_hit_cnt = 0;
 static bool hit_rect(const UiHitRect *r, float px, float py) {
     return (r->x1 > r->x0 && px >= r->x0 && px <= r->x1 && py >= r->y0 && py <= r->y1);
 }
-static int fx_build_top_tabs(UiGridTab *out, int max_tabs) {
-    if (!out || max_tabs <= 0) return 0;
-    int n = 0;
+typedef struct { int showcat; int kind; char label[64]; } FxTabDef;
+static FxTabDef s_fx_defs[80];
+static int s_fx_def_n = 0;
+static int s_fx_def_start = -2, s_fx_def_cols = -1;
+static void fx_make_tab_defs(void) {
     int start_sc = g_app.cfg.startCategory;
     if (start_sc < 0) start_sc = 0;
-    out[n].showcat = start_sc;
-    if (start_sc == 0) snprintf(out[n].label, sizeof(out[n].label), "All");
+    s_fx_def_start = g_app.cfg.startCategory;
+    s_fx_def_cols = g_app.collection_count;
+    int n = 0;
+    s_fx_defs[n].showcat = start_sc; s_fx_defs[n].kind = 0;
+    if (start_sc == 0) snprintf(s_fx_defs[n].label, sizeof(s_fx_defs[n].label), "All");
     else if (start_sc >= 51 && (start_sc - 51) < g_app.collection_count)
-        snprintf(out[n].label, sizeof(out[n].label), "%s", g_app.collections[start_sc - 51].display_name);
+        snprintf(s_fx_defs[n].label, sizeof(s_fx_defs[n].label), "%s", g_app.collections[start_sc - 51].display_name);
     else {
         const char *sl = cat_get_label(start_sc);
-        snprintf(out[n].label, sizeof(out[n].label), "%s", (sl && sl[0]) ? sl : "All");
+        snprintf(s_fx_defs[n].label, sizeof(s_fx_defs[n].label), "%s", (sl && sl[0]) ? sl : "All");
     }
-    GameList *sraw = cache_get_raw_category_list(start_sc);
-    out[n].count = sraw ? sraw->count : 0;
     n++;
     const int fixed_ids[3] = { 49, 2, 48 };
     const char *fixed_lbls[3] = { "Recents", "Homebrews", "Favorites" };
-    for (int i = 0; i < 3 && n < max_tabs; i++) {
+    for (int i = 0; i < 3; i++) {
         if (fixed_ids[i] == start_sc) continue;
-        if (!config_is_category_visible(fixed_ids[i])) continue;
-        out[n].showcat = fixed_ids[i];
-        snprintf(out[n].label, sizeof(out[n].label), "%s", fixed_lbls[i]);
-        GameList *raw = cache_get_raw_category_list(fixed_ids[i]);
-        out[n].count = raw ? raw->count : 0;
+        s_fx_defs[n].showcat = fixed_ids[i]; s_fx_defs[n].kind = 1;
+        snprintf(s_fx_defs[n].label, sizeof(s_fx_defs[n].label), "%s", fixed_lbls[i]);
         n++;
     }
-    UiGridTab rest[16];
-    int nr = ui_carousel_get_tabs(rest, 16);
-    for (int i = 0; i < nr && n < max_tabs; i++) {
-        int sc = rest[i].showcat;
-        if (sc == start_sc || sc == 49 || sc == 2 || sc == 48) continue;
-        out[n++] = rest[i];
+    for (int sc = 0; sc <= 47 && n < 78; sc++) {
+        if (sc == start_sc || sc == 2) continue;
+        s_fx_defs[n].showcat = sc; s_fx_defs[n].kind = 2;
+        snprintf(s_fx_defs[n].label, sizeof(s_fx_defs[n].label), "%s", cat_get_label(sc));
+        n++;
     }
+    for (int c = 0; c < g_app.collection_count && n < 80; c++) {
+        if (51 + c == start_sc) continue;
+        s_fx_defs[n].showcat = 51 + c; s_fx_defs[n].kind = 3;
+        snprintf(s_fx_defs[n].label, sizeof(s_fx_defs[n].label), "%s", g_app.collections[c].display_name);
+        n++;
+    }
+    s_fx_def_n = n;
+}
+static UiGridTab s_fx_vis[80];
+static int s_fx_vis_n = 0;
+static bool s_fx_vis_dirty = true;
+static unsigned s_fx_vis_rev = 0;
+static int s_fx_vis_games = -1;
+static int fx_build_top_tabs(UiGridTab *out, int max_tabs) {
+    if (!out || max_tabs <= 0) return 0;
+    if (s_fx_vis_dirty || s_fx_vis_rev != g_tab_vis_rev || s_fx_vis_games != g_app.all_games.count ||
+        s_fx_def_start != g_app.cfg.startCategory || s_fx_def_cols != g_app.collection_count || s_fx_def_n == 0) {
+        if (s_fx_def_start != g_app.cfg.startCategory || s_fx_def_cols != g_app.collection_count || s_fx_def_n == 0)
+            fx_make_tab_defs();
+        int n = 0;
+        for (int i = 0; i < s_fx_def_n && n < 80; i++) {
+            const FxTabDef *d = &s_fx_defs[i];
+            GameList *raw = cache_get_raw_category_list(d->showcat);
+            int cnt = raw ? raw->count : 0;
+            if (d->kind == 1 || d->kind == 2 || d->kind == 3) {
+                if (!config_is_category_visible(d->showcat)) continue;
+                if (d->kind == 2 && d->showcat != 0 && cnt == 0) continue;
+                if (d->kind == 3 && cnt == 0) continue;
+            }
+            s_fx_vis[n].showcat = d->showcat;
+            snprintf(s_fx_vis[n].label, sizeof(s_fx_vis[n].label), "%s", d->label);
+            s_fx_vis[n].count = cnt;
+            n++;
+        }
+        s_fx_vis_n = n;
+        s_fx_vis_dirty = false;
+        s_fx_vis_rev = g_tab_vis_rev;
+        s_fx_vis_games = g_app.all_games.count;
+    }
+    int n = s_fx_vis_n < max_tabs ? s_fx_vis_n : max_tabs;
+    memcpy(out, s_fx_vis, (size_t)n * sizeof(UiGridTab));
     return n;
 }
 static void fx_step_top_tab(int dir) {
@@ -155,6 +195,7 @@ static int fx_hmax(int total) {
     return h;
 }
 void view_flixish_reset(void) {
+    s_fx_vis_dirty = true;
     int total = g_app.active_view_list.count;
     int p = (total > 0) ? (g_app.selected_index + 1) : 1;
     g_ui.scroll = (float)p;
@@ -165,7 +206,7 @@ void view_flixish_reset(void) {
     g_ui.steam_focus = 0;
     g_ui.steam_hoff = 0.0f;
     g_ui.steam_ha = 0.0f;
-    g_ui.steam_tab = config_has_whats_new() ? 0 : 1;
+    g_ui.steam_tab = 1;
     g_ui.steam_rsel = 1;
     g_ui.steam_roff = 0;
     s_hero = true;
@@ -182,7 +223,6 @@ void view_flixish_reset(void) {
 }
 static int steam_get_tabs(int out_ids[5]) {
     int n = 0;
-    if (config_has_whats_new()) out_ids[n++] = 0;
     out_ids[n++] = 1;
     out_ids[n++] = 2;
     out_ids[n++] = 3;
@@ -190,7 +230,9 @@ static int steam_get_tabs(int out_ids[5]) {
     return n;
 }
 static void steam_ensure_valid_tab(void) {
-    if (g_ui.steam_tab == 0 && !config_has_whats_new()) {
+    g_ui.steam_focus = 0;
+    s_sec = 0;
+    if (g_ui.steam_tab == 0) {
         g_ui.steam_tab = 1;
         g_ui.steam_rsel = 1;
         g_ui.steam_roff = 0;
@@ -201,8 +243,8 @@ static void steam_ensure_valid_tab(void) {
 }
 static const GameList *get_secondary_list(int tab, GameList *scratch_list) {
     if (tab == 0) {
-        config_get_whats_new_games(scratch_list);
-        return scratch_list;
+        (void)scratch_list;
+        return config_get_whats_new_cached();
     } else if (tab == 2) {
         gamelist_clear(scratch_list);
         for (int i = 0; i < g_app.all_games.count; i++) {
@@ -221,7 +263,7 @@ static const GameList *get_secondary_list(int tab, GameList *scratch_list) {
     return &g_app.recently_played;
 }
 static void steam_set_tab(int t) {
-    if (t == 0 && !config_has_whats_new()) t = 1;
+    if (t == 0) t = 1;
     if (t < 0 || t > 4) t = 1;
     if (t != g_ui.steam_tab) {
         g_ui.steam_tab = t;
@@ -506,7 +548,7 @@ static void draw_deck_veil(void) {
     float oy = 272.0f - 145.0f * sc;
     ui_draw_zoom_tex(s_dkmask, ox, oy, sc / (float)DKM_S, black, true);
 }
-void view_flixish_draw(void) {
+static void view_flixish_draw_impl(void) {
     ui_common_begin_frame();
     steam_ensure_valid_tab();
     const GameList *def = &g_app.active_view_list;
@@ -1045,7 +1087,7 @@ static void steam_nav(int dir) {
     g_app.selected_index = np - 1;
     g_ui.prev_p = np;
 }
-void view_flixish_update(void) {
+static void view_flixish_update_impl(void) {
     {
         const InputState *iin = input_get();
         if (iin->buttons != 0 || iin->pressed != 0 ||
@@ -1118,12 +1160,10 @@ void view_flixish_update(void) {
     int total = def->count;
     steam_ensure_valid_tab();
     GameList scratch_fav; gamelist_init(&scratch_fav);
-    const GameList *sec_list = get_secondary_list(g_ui.steam_tab, &scratch_fav);
-    int sec_total = sec_list ? sec_list->count : 0;
-    bool scroller = (g_ui.steam_tab != 1 && sec_total > DK_RECENT_N);
-    int n = scroller ? DK_RECENT_N : (sec_total > DK_RECENT_N ? DK_RECENT_N : sec_total);
-    if (g_ui.steam_rsel > n) g_ui.steam_rsel = n;
-    if (g_ui.steam_rsel < 1) g_ui.steam_rsel = 1;
+    const GameList *sec_list = NULL;
+    int sec_total = 0;
+    bool scroller = false;
+    int n = 0;
     const InputState *in = input_get();
     if (in->touch_just_pressed) {
         g_ui.touch_down = true;
@@ -1145,9 +1185,8 @@ void view_flixish_update(void) {
         if (g_ui.touch_mode == 0 && g_ui.touch_moved) g_ui.touch_mode = (fabsf(dy) > fabsf(dx)) ? 2 : 1;
         if (g_ui.touch_mode == 2) {
             if (dy < -80.0f && g_ui.steam_focus == 0) {
-                if (s_hero) s_hero = false;
-                else { g_ui.steam_focus = 1; s_sec = (n > 0) ? 0 : 1; }
-                audio_play_click(); g_ui.touch_mode = 99;
+                if (s_hero) { s_hero = false; audio_play_click(); }
+                g_ui.touch_mode = 99;
             } else if (dy > 80.0f && g_ui.steam_focus == 1) {
                 g_ui.steam_focus = 0; audio_play_click(); g_ui.touch_mode = 99;
             } else if (dy > 80.0f && g_ui.steam_focus == 0 && !s_hero) {
@@ -1186,13 +1225,6 @@ void view_flixish_update(void) {
             if (hit_rect(&g_ui.pill_hits[3], tx, ty)) { audio_play_deck_tab(); ui_step_category(1); gamelist_free(&scratch_fav); return; }
             if (hit_rect(&g_ui.pill_hits[4], tx, ty)) { audio_play_deck_tab(); ui_step_category(-1); gamelist_free(&scratch_fav); return; }
             if (hit_rect(&g_ui.pill_hits[5], tx, ty)) { audio_play_deck_tab(); ui_grid_toggle_layout(false); gamelist_free(&scratch_fav); return; }
-            for (int ti = 0; ti < 5; ti++) {
-                if (g_ui.pill_hits[6 + ti].val >= 0 && hit_rect(&g_ui.pill_hits[6 + ti], tx, ty)) {
-                    steam_set_tab(g_ui.pill_hits[6 + ti].val);
-                    g_ui.steam_focus = 1; s_sec = 1; audio_play_deck_tab();
-                    gamelist_free(&scratch_fav); return;
-                }
-            }
             if (hit_rect(&g_ui.pill_hits[1], tx, ty)) {
                 if (g_ui.steam_focus == 1 && sec_list && g_ui.steam_rsel >= 1 && g_ui.steam_rsel <= sec_total) {
                     int idx = scroller ? (((g_ui.steam_roff + g_ui.steam_rsel - 1) % sec_total + sec_total) % sec_total) : (g_ui.steam_rsel - 1);
@@ -1202,18 +1234,6 @@ void view_flixish_update(void) {
                     launcher_launch_game(&def->items[g_app.selected_index]);
                 }
                 gamelist_free(&scratch_fav); return;
-            }
-            for (int i = 0; i < g_ui.recent_hit_count; i++) {
-                if (hit_rect(&g_ui.recent_hits[i], tx, ty)) {
-                    int r_i = g_ui.recent_hits[i].val;
-                    bool was = (g_ui.steam_focus == 1 && s_sec == 0 && g_ui.steam_rsel == r_i);
-                    g_ui.steam_focus = 1; s_sec = 0; g_ui.steam_rsel = r_i;
-                    if (was && sec_list) {
-                        int idx = scroller ? (((g_ui.steam_roff + r_i - 1) % sec_total + sec_total) % sec_total) : (r_i - 1);
-                        launch_or_details_sec(&sec_list->items[idx], false);
-                    } else audio_play_click();
-                    gamelist_free(&scratch_fav); return;
-                }
             }
             for (int i = 0; i < g_ui.tile_hit_count; i++) {
                 if (hit_rect(&g_ui.tile_hits[i], tx, ty)) {
@@ -1342,4 +1362,11 @@ void view_flixish_update(void) {
 }
 void view_flixish_boot_prebuild(void) {
     if (!s_dkmask) dk_mask_build();
+}
+
+void view_flixish_draw(void) {
+    view_flixish_draw_impl();
+}
+void view_flixish_update(void) {
+    view_flixish_update_impl();
 }

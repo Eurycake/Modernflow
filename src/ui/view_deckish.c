@@ -147,8 +147,8 @@ static void steam_ensure_valid_tab(void) {
 }
 static const GameList *get_secondary_list(int tab, GameList *scratch_list) {
     if (tab == 0) {
-        config_get_whats_new_games(scratch_list);
-        return scratch_list;
+        (void)scratch_list;
+        return config_get_whats_new_cached();
     } else if (tab == 2) {
         gamelist_clear(scratch_list);
         for (int i = 0; i < g_app.all_games.count; i++) {
@@ -557,7 +557,7 @@ static void draw_deck_veil(void) {
     if (!s_dkmask) { gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, black); return; }
     ui_draw_zoom_tex(s_dkmask, 480.0f + (DKM_X0 - 160.5f) * sc, 272.0f - 145.0f * sc, sc / (float)DKM_S, black, true);
 }
-void view_deckish_draw(void) {
+static void view_deckish_draw_impl(void) {
     ui_common_begin_frame();
     steam_ensure_valid_tab();
     const GameList *def = &g_app.active_view_list;
@@ -976,9 +976,7 @@ void view_deckish_draw(void) {
     int fav_cnt = s_cached_fav_cnt;
     int wn_cnt = 0;
     if (nt == 5) {
-        GameList wn_tmp; gamelist_init(&wn_tmp);
-        wn_cnt = config_get_whats_new_games(&wn_tmp);
-        gamelist_free(&wn_tmp);
+        wn_cnt = config_get_whats_new_cached()->count;
     }
     char fav_num[16], wn_num[16];
     snprintf(fav_num, sizeof(fav_num), "%d", fav_cnt);
@@ -1077,7 +1075,7 @@ static void steam_nav(int dir) {
     g_app.selected_index = np - 1;
     g_ui.prev_p = np;
 }
-void view_deckish_update(void) {
+static void view_deckish_update_impl(void) {
     if (g_ui.store_open) {
         if (input_pressed(SCE_CTRL_START) || input_cancel_pressed() ||
             input_pressed(SCE_CTRL_TRIANGLE) || input_pressed(SCE_CTRL_SQUARE)) {
@@ -1367,4 +1365,11 @@ void view_deckish_update(void) {
 }
 void view_deckish_boot_prebuild(void) {
     if (!s_dkmask) dk_mask_build();
+}
+
+void view_deckish_draw(void) {
+    view_deckish_draw_impl();
+}
+void view_deckish_update(void) {
+    view_deckish_update_impl();
 }
