@@ -192,6 +192,8 @@ void gamelist_init(GameList *gl);
 void gamelist_free(GameList *gl);
 void gamelist_clear(GameList *gl);
 GameEntry *gamelist_add(GameList *gl, const GameEntry *entry);
+const GameList *config_get_whats_new_cached(void);
+extern unsigned g_tab_vis_rev;
 void gamelist_remove_at(GameList *gl, int idx);
 #ifdef __cplusplus
 }

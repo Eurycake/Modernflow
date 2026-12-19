@@ -3,6 +3,7 @@
 #include "core/lang.h"
 #include "platform/vita_sys.h"
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
@@ -80,6 +81,12 @@ typedef struct {
 static CropMapItem *s_cartcrop_map = NULL; static int s_cartcrop_n = 0; static int s_cartcrop_cap = 0;
 typedef struct { char key[256]; int cover; int bg; int logo; int enlarged; int square; int cart; } ArtSrcItem;
 static ArtSrcItem *s_art_src = NULL; static int s_art_src_n = 0; static int s_art_src_cap = 0;
+static uint32_t s_lk_gen = 1;
+typedef struct { uint32_t gen; int style, app_type, kind; char name[96]; bool found; CartLabelCrop crop; } CropMemo;
+typedef struct { uint32_t gen; int style, kind; char name[96]; int val; } SrcMemo;
+static CropMemo s_crop_memo[64];
+static SrcMemo s_src_memo[64];
+static unsigned lk_hash(const char *n, int a, int b) { unsigned h = 2166136261u ^ (unsigned)a ^ ((unsigned)b << 8); while (*n) h = (h ^ (unsigned char)*n++) * 16777619u; return h & 63u; }
 void config_theme_defaults(AppConfig *cfg) {
     cfg->themeColor = 17;
     cfg->deckThemeColor = 14;
@@ -326,7 +333,9 @@ void config_load(void) {
     if (c->themeColor < 0 || c->themeColor >= MF_COLOR_WHEEL_COUNT) c->themeColor = 17;
     free(str);
 }
+unsigned g_tab_vis_rev = 0;
 void config_save(void) {
+    g_tab_vis_rev++;
     AppConfig *c = &g_app.cfg;
     FILE *fp = fopen(MF_DATA_DIR "/config.dat", "w");
     if (!fp) return;
@@ -708,7 +717,7 @@ static void cart_crop_clamp(CartLabelCrop *c) {
     if (c->art_src > 3) c->art_src = 0;
 }
 void config_load_cart_crops(void) {
-    s_cartcrop_n = 0;
+    s_cartcrop_n = 0; s_lk_gen++;
     size_t sz = 0;
     char *s = (char *)sys_read_file_all(MF_DATA_DIR "/cart_crops.dat", &sz);
     if (!s) return;
@@ -773,20 +782,34 @@ static void art_crop_key(const GameEntry *g, int crop_kind, char *out, size_t ma
 bool config_art_crop_get(const GameEntry *g, int crop_kind, CartLabelCrop *out) {
     if (out) { out->zoom = 1.0f; out->off_x = 0.0f; out->off_y = 0.0f; out->fit_fill = 0; out->art_src = 0; }
     if (!g || !out) return false;
+    int st = g_app.cfg.ps5ViewStyle;
+    CropMemo *m = &s_crop_memo[lk_hash(g->name, g->app_type, crop_kind)];
+    if (m->gen == s_lk_gen && m->style == st && m->app_type == g->app_type && m->kind == crop_kind && strcmp(m->name, g->name) == 0) {
+        if (m->found) *out = m->crop;
+        return m->found;
+    }
     char k[280];
     art_crop_key(g, crop_kind, k, sizeof(k));
+    bool found = false;
     for (int i = 0; i < s_cartcrop_n; i++) {
         if (strcmp(s_cartcrop_map[i].key, k) == 0) {
             *out = s_cartcrop_map[i].crop;
-            return true;
+            found = true;
+            break;
         }
     }
-    return false;
+    if (strlen(g->name) < sizeof(m->name)) {
+        m->gen = s_lk_gen; m->style = st; m->app_type = g->app_type; m->kind = crop_kind;
+        snprintf(m->name, sizeof(m->name), "%s", g->name);
+        m->found = found; if (found) m->crop = *out;
+    }
+    return found;
 }
 void config_art_crop_set(const GameEntry *g, int crop_kind, const CartLabelCrop *crop) {
     if (!g) return;
     CartLabelCrop c = crop ? *crop : (CartLabelCrop){ 1.0f, 0.0f, 0.0f, 0, 0 };
     cart_crop_clamp(&c);
+    s_lk_gen++;
     char k[280];
     art_crop_key(g, crop_kind, k, sizeof(k));
     bool found = false;
@@ -836,6 +859,7 @@ void config_load_hidden_categories(void) {
     free(txt);
 }
 void config_save_hidden_categories(void) {
+    g_tab_vis_rev++;
     FILE *fp = fopen(MF_DATA_DIR "/hidden_categories.lua", "w");
     if (!fp) return;
     fprintf(fp, "return\n{\n");
@@ -913,6 +937,7 @@ void config_load_hidden_collections(void) {
     free(txt);
 }
 void config_save_hidden_collections(void) {
+    g_tab_vis_rev++;
     FILE *fp = fopen(MF_DATA_DIR "/hidden_collections.lua", "w");
     if (!fp) return;
     fprintf(fp, "return\n{\n");
@@ -1371,6 +1396,16 @@ int config_get_whats_new_games(GameList *out) {
     }
     return out->count;
 }
+const GameList *config_get_whats_new_cached(void) {
+    static GameList cache;
+    static bool have = false;
+    static long sig = -1;
+    long ns = (long)s_new_n * 1000003L + (g_app.cfg.showHidden ? 1 : 0);
+    for (int t = 0; t < 48; t++) ns = ns * 31 + g_app.by_apptype[t].count + (long)(uintptr_t)g_app.by_apptype[t].items;
+    if (!have) { gamelist_init(&cache); have = true; sig = -1; }
+    if (ns != sig) { config_get_whats_new_games(&cache); if (cache.count > 20) cache.count = 20; sig = ns; }
+    return &cache;
+}
 bool config_is_game_new(const GameEntry *g) {
     if (!g || s_new_n <= 0) return false;
     char key[300];
@@ -1397,7 +1432,7 @@ void config_mark_game_seen(const GameEntry *g) {
     config_mark_game_seen_key(key);
 }
 void config_load_art_sources(void) {
-    s_art_src_n = 0;
+    s_art_src_n = 0; s_lk_gen++;
     size_t sz = 0;
     char *s = (char *)sys_read_file_all(MF_DATA_DIR "/art_sources.dat", &sz);
     if (!s) return;
@@ -1455,24 +1490,33 @@ static const char *art_scope_key(const char *game_id, char *buf, size_t n) {
 }
 int config_get_art_source(const char *game_id, int kind) {
     if (!game_id || !game_id[0]) return ART_SRC_AUTO;
+    int st = g_app.cfg.ps5ViewStyle;
+    SrcMemo *m = &s_src_memo[lk_hash(game_id, 0, kind)];
+    if (m->gen == s_lk_gen && m->style == st && m->kind == kind && strcmp(m->name, game_id) == 0) return m->val;
+    const char *orig = game_id;
     char scoped[256];
     game_id = art_scope_key(game_id, scoped, sizeof(scoped));
+    int val = ART_SRC_AUTO;
     for (int i = 0; i < s_art_src_n; i++) {
         if (strcmp(s_art_src[i].key, game_id) == 0) {
-            if (kind == 0) return s_art_src[i].cover;
-            if (kind == 1) return s_art_src[i].bg;
-            if (kind == 2) return s_art_src[i].logo;
-            if (kind == 3) return s_art_src[i].enlarged;
-            if (kind == 4) return s_art_src[i].square;
-            if (kind == 5) return s_art_src[i].cart;
-            return ART_SRC_AUTO;
+            if (kind == 0) val = s_art_src[i].cover;
+            else if (kind == 1) val = s_art_src[i].bg;
+            else if (kind == 2) val = s_art_src[i].logo;
+            else if (kind == 3) val = s_art_src[i].enlarged;
+            else if (kind == 4) val = s_art_src[i].square;
+            else if (kind == 5) val = s_art_src[i].cart;
+            break;
         }
     }
-    return ART_SRC_AUTO;
+    if (strlen(orig) < sizeof(m->name)) {
+        m->gen = s_lk_gen; m->style = st; m->kind = kind; m->val = val;
+        snprintf(m->name, sizeof(m->name), "%s", orig);
+    }
+    return val;
 }
 void config_set_art_source(const char *game_id, int kind, int src) {
     if (!game_id || !game_id[0] || kind < 0 || kind > 5) return;
-    if (src < 0 || src > 15) src = 0;
+    if (src < 0 || src > 15) src = 0; s_lk_gen++;
     char scoped[256];
     game_id = art_scope_key(game_id, scoped, sizeof(scoped));
     int idx = -1;
