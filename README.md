@@ -9,11 +9,11 @@ ModernFlow is a native launcher for the PlayStation Vita, written in C and inspi
 
 ## Screenshots
 
-| PSish | Deckish |
+| Cartridge | PSish |
 |---|---|
-| ![PSish](screenshots/psish.jpg) | ![Deckish](screenshots/deckish.jpg) |
-| **Flixish** | **Cartridge** |
-| ![Flixish](screenshots/flixish.jpg) | ![Cartridge](screenshots/cartridge.jpg) |
+| ![Cartridge](screenshots/cartridge.jpg) | ![PSish](screenshots/psish.jpg) |
+| **Deckish** | **Flixish** |
+| ![Deckish](screenshots/deckish.jpg) | ![Flixish](screenshots/flixish.jpg) |
 | **Xish** | **NSWish** |
 | ![Xish](screenshots/xish.jpg) | ![NSWish](screenshots/nswish.jpg) |
 
