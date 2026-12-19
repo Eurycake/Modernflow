@@ -1,26 +1,20 @@
-## What's New in v0.5.6
+## What's New in v0.5.7
 
-### Crop & Adjust / Artwork
-- Crop & Adjust now applies across all views, uses readable button hints on light themes, and the artwork page follows Cartridge theme colors.
+Fixes heavy stuttering and freezes on large game libraries.
 
 ### Cartridge
-- Full cart-art picker; `Download All` includes cart art and asks before replacing existing art.
-- System apps never use custom cart art or receive art downloads.
-- Removed transparency effects and adjusted the PS Vita label offset.
-- Keyboard uses the Deckish layout with proper contrast.
-- Fixed a crash when switching to the Cartridge theme.
+- Scrolling is smooth again. Per-tile crop and art-source lookups are cached instead of being rebuilt every frame, and preloading is back to the v0.5.5 behaviour.
 
-### Boot & Performance
-- Cartridge uses the PSish boot animation with faster, lighter preloading.
-- PSVita Settings launches directly.
+### Flixish
+- Fixed the freeze after a large scan. The "What's New" list was rebuilt several times per frame, so that tab is removed and Flixish now opens on Recents.
+- Removed the unused bottom row, which still rebuilt its list every frame.
+- Top category tabs are built once and only refreshed after a settings change, a theme or start-category change, or a rescan.
 
-### Text & Keyboards
-- Real fonts for every size so text is no longer blurry.
-- Fixed the Shift key on all keyboards (Shift applies to one character; Caps stays on).
-- General UI optimizations.
+### DECKish
+- "What's New" is cached and shows at most the 20 newest games. Older new games stay in your library.
 
-### Plugins
-- `Return to Launcher`, `Vita Auto Launcher`, and `Black cover` (`ValCover`) are no longer bundled in the VPK. Their developers keep updating and improving them, so it makes more sense to use their latest releases directly. Selecting one in ModernFlow now opens the installed companion app. `Modernflow Return`, `AutoBoot`, and `BetterTrackPlug` are still bundled.
+### Thanks
+Special thanks to u/No_Bar3550 for testing this on his PS Vita with his extensive game collection. His feedback made this fix possible.
 
 ### Install
-Copy `modernflow_v0.5.6.vpk` to your Vita (for example to `ux0:`) and install with VitaShell. Requires HENkaku / h-encore.
+Copy `modernflow_v0.5.7.vpk` to your Vita (for example to `ux0:`) and install with VitaShell. Requires HENkaku / h-encore.

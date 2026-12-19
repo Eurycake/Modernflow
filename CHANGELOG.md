@@ -1,3 +1,18 @@
+## v0.5.7 - 2026-12-19
+
+Fixes heavy stuttering and freezes on large game libraries.
+
+### Fixes
+- **Cartridge:** Scrolling is smooth again. Per-tile crop and art-source lookups are cached instead of being rebuilt every frame, and preloading is back to the v0.5.5 behaviour.
+- **Flixish:** Fixed the freeze after a large scan. The "What's New" list was rebuilt several times per frame, so that tab is removed and Flixish now opens on Recents.
+- **Flixish:** Removed the unused bottom row, which still rebuilt its list every frame.
+- **Flixish:** Top category tabs are built once and only refreshed after a settings change, a theme or start-category change, or a rescan.
+- **DECKish:** "What's New" is cached and shows at most the 20 newest games. Older new games stay in your library.
+
+Special thanks to u/No_Bar3550 for testing this on his PS Vita with his extensive game collection. His feedback made this fix possible.
+
+- Version bumped to `v0.5.7` (`00.57` in `param.sfo`).
+
 ## v0.5.6 - 2026-12-19
 
 ### Crop & Adjust / Artwork

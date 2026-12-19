@@ -54,7 +54,7 @@ $(BUILD_DIR)/eboot.bin: $(TARGET).velf
 	$(MAKE_FSELF) -a 0x2800000000000001 $< $@
 
 $(TARGET).velf: $(TARGET).elf
-	$(ELF_CREATE) $< $@
+	$(ELF_CREATE) $< $@ || { for pad in 1024 2048 3072 4096 6144 8192; do echo "const char mf_layout_pad[$$pad] __attribute__((used, section(\".rodata\"))) = {1};" > $(BUILD_DIR)/obj/pad.c && $(CC) $(CFLAGS) -c $(BUILD_DIR)/obj/pad.c -o $(BUILD_DIR)/obj/pad.o && $(CC) $(CFLAGS) $(OBJS) $(BUILD_DIR)/obj/pad.o $(LDFLAGS) $(LIBS) -o $(TARGET).elf && $(ELF_CREATE) $(TARGET).elf $@ && exit 0; done; exit 1; }
 
 $(TARGET).elf: $(OBJS)
 	@python -c "import os; os.makedirs('$(BUILD_DIR)', exist_ok=True)"

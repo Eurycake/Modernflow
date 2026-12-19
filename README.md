@@ -2,9 +2,9 @@
 
 ModernFlow is a native launcher for the PlayStation Vita, written in C and inspired by **RetroFlow Launcher** and **HexFlow Launcher**. It scans your games, displays them across six customizable view styles, and launches them directly.
 
-- Version: v0.5.6
+- Version: v0.5.7
 - Title ID: `MODFLWC01`
-- App version in the VPK: `00.56`
+- App version in the VPK: `00.57`
 - Language: C, built with VitaSDK
 
 ## Screenshots
@@ -29,18 +29,22 @@ ModernFlow is a native launcher for the PlayStation Vita, written in C and inspi
 You can change the view, the theme, the cover shape, the background and the
 plugins in the settings menu.
 
-## Changes in v0.5.6
+## Changes in v0.5.7
 
-- **Crop & Adjust & Artwork:** Applies across all views, uses readable button hints on light themes, and the artwork page follows Cartridge theme colors.
-- **Cartridge:** Full cart-art picker, `Download All` includes cart art (and asks before replacing), system apps never use or download custom cart art, transparency effects removed, PS Vita label offset adjusted, Deckish-style keyboard with proper contrast, and fixed a crash when switching to Cartridge.
-- **Boot & performance:** Cartridge uses the PSish boot animation with faster, lighter preloading, and PSVita Settings launches directly.
-- **Fonts & keyboard:** Real fonts rendered at every size for sharper text, plus a Shift key fix across all keyboards (Shift applies to one character; Caps stays on).
-- **Plugins:** `Return to Launcher`, `Vita Auto Launcher`, and `Black cover` (`ValCover`) are no longer bundled in the VPK. Their developers keep updating and improving them, so it makes more sense to use their latest releases directly. Selecting one in ModernFlow now opens the installed companion app. `Modernflow Return`, `AutoBoot`, and `BetterTrackPlug` are still bundled.
+Fixes heavy stuttering and freezes on large game libraries.
+
+- **Cartridge:** Scrolling is smooth again. Per-tile crop and art-source lookups are cached instead of being rebuilt every frame, and preloading is back to the v0.5.5 behaviour.
+- **Flixish:** Fixed the freeze after a large scan. The "What's New" list was rebuilt several times per frame, so that tab is removed and Flixish now opens on Recents.
+- **Flixish:** Removed the unused bottom row, which still rebuilt its list every frame.
+- **Flixish:** Top category tabs are built once and only refreshed after a settings change, a theme or start-category change, or a rescan.
+- **DECKish:** "What's New" is cached and shows at most the 20 newest games. Older new games stay in your library.
+
+Special thanks to u/No_Bar3550 for testing this on his PS Vita with his extensive game collection. His feedback made this fix possible.
 See `CHANGELOG.md` for all releases.
 
 ## Install
 
-1. Copy `modernflow_v0.5.6.vpk` to the Vita (for example to `ux0:`).
+1. Download `modernflow_v0.5.7.vpk` from the [Releases](https://github.com/Eurycake/Modernflow/releases) page and copy it to the Vita (for example to `ux0:`).
 2. Open the file in VitaShell to install.
 
 The Vita must run HENkaku / h-encore. The app needs no other files.
@@ -73,7 +77,7 @@ Before toggling plugins in `ux0:tai/config.txt` or `ur0:tai/config.txt`, ModernF
 
 You need:
 
-- VitaSDK (the scripts use `C:/vitasdk` by default, or set `VITASDK`)
+- VitaSDK (set the `VITASDK` environment variable to your SDK path)
 - Node.js, to pack the VPK
 
 Build `eboot.bin`:
