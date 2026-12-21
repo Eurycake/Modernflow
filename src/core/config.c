@@ -277,6 +277,7 @@ void config_load(void) {
     if (vcount >= 31 && vec[30] >= 0 && vec[30] <= MF_COLOR_WHEEL_COUNT) c->ps5PanelColor = vec[30];
     int tmp = 0;
     if (parse_named_int(str, "Swap_X_O_buttons", &tmp)) c->setSwap_X_O_buttons = tmp;
+    if (parse_named_int(str, "Debug_log", &tmp)) c->debugLog = tmp ? 1 : 0;
     if (parse_named_int(str, "View_style", &tmp) && tmp >= 0 && tmp < MF_VIEW_COUNT) c->ps5ViewStyle = tmp;
     if (parse_named_int(str, "DECKish_Color", &tmp) && tmp >= 0 && tmp < MF_COLOR_WHEEL_COUNT) c->deckThemeColor = tmp;
     if (parse_named_int(str, "Xish_Color", &tmp) && tmp >= 0 && tmp < MF_COLOR_WHEEL_COUNT) c->xishThemeColor = tmp;
@@ -415,6 +416,7 @@ void config_save(void) {
         "Flixish_BG_Source=%d \n" "Flixish_Wallpaper=%d \n" "Flixish_Cover_Shape=%d \n" "Flixish_Cover_Edge=%d \n"
         "Cartridge_Theme_Mode=%d \n" "Cartridge_Pattern=%d \n" "Cartridge_Pat_Opacity=%d \n" "Cartridge_Vignette=%d \n"
         "Show_Info_Main=%d \n"
+        "Debug_log=%d \n"
         "Startup_Collection=%s",
         c->setReflections, c->setSounds, c->themeColor, c->setBackground, c->setLanguage,
         c->showView, c->showHomebrews, c->startupScan, c->startCategory, c->showRecentlyPlayed,
@@ -438,6 +440,7 @@ void config_save(void) {
         c->viewBgMode[5], c->viewWall[5], c->viewCoverShape[5], c->viewCoverEdge[5],
         c->cartThemeMode, c->cartPattern, c->cartPatOpacity, c->cartVignette,
         c->showInfoInMain,
+        c->debugLog,
         c->startCategory_collection);
     fclose(fp);
 }
@@ -768,11 +771,13 @@ void config_save_cart_crops(void) {
 static void art_crop_key(const GameEntry *g, int crop_kind, char *out, size_t max_len) {
     char base[280];
     compat_key(g, base, sizeof(base));
-    if (crop_kind <= 0 && g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) {
-        char tmp[280];
+    char tmp[280];
+    if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE && crop_kind <= 0) {
         snprintf(tmp, sizeof(tmp), "C~%s", base);
-        snprintf(base, sizeof(base), "%s", tmp);
+    } else {
+        snprintf(tmp, sizeof(tmp), "V%d~%s", g_app.cfg.ps5ViewStyle, base);
     }
+    snprintf(base, sizeof(base), "%s", tmp);
     if (crop_kind <= 0 || crop_kind >= ART_CROP_COUNT) {
         snprintf(out, max_len, "%s", base);
     } else {
@@ -796,6 +801,22 @@ bool config_art_crop_get(const GameEntry *g, int crop_kind, CartLabelCrop *out) 
             *out = s_cartcrop_map[i].crop;
             found = true;
             break;
+        }
+    }
+    if (!found && st != VIEW_CARTRIDGE) {
+        char legacy_k[280];
+        compat_key(g, legacy_k, sizeof(legacy_k));
+        if (crop_kind > 0 && crop_kind < ART_CROP_COUNT) {
+            char tmp[280];
+            snprintf(tmp, sizeof(tmp), "%s#%d", legacy_k, crop_kind);
+            snprintf(legacy_k, sizeof(legacy_k), "%s", tmp);
+        }
+        for (int i = 0; i < s_cartcrop_n; i++) {
+            if (strcmp(s_cartcrop_map[i].key, legacy_k) == 0) {
+                *out = s_cartcrop_map[i].crop;
+                found = true;
+                break;
+            }
         }
     }
     if (strlen(g->name) < sizeof(m->name)) {
@@ -1484,8 +1505,11 @@ void config_save_art_sources(void) {
     fclose(fp);
 }
 static const char *art_scope_key(const char *game_id, char *buf, size_t n) {
-    if (g_app.cfg.ps5ViewStyle != VIEW_CARTRIDGE) return game_id;
-    snprintf(buf, n, "C~%s", game_id);
+    if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) {
+        snprintf(buf, n, "C~%s", game_id);
+    } else {
+        snprintf(buf, n, "V%d~%s", g_app.cfg.ps5ViewStyle, game_id);
+    }
     return buf;
 }
 int config_get_art_source(const char *game_id, int kind) {
@@ -1497,6 +1521,7 @@ int config_get_art_source(const char *game_id, int kind) {
     char scoped[256];
     game_id = art_scope_key(game_id, scoped, sizeof(scoped));
     int val = ART_SRC_AUTO;
+    bool hit = false;
     for (int i = 0; i < s_art_src_n; i++) {
         if (strcmp(s_art_src[i].key, game_id) == 0) {
             if (kind == 0) val = s_art_src[i].cover;
@@ -1505,7 +1530,21 @@ int config_get_art_source(const char *game_id, int kind) {
             else if (kind == 3) val = s_art_src[i].enlarged;
             else if (kind == 4) val = s_art_src[i].square;
             else if (kind == 5) val = s_art_src[i].cart;
+            hit = true;
             break;
+        }
+    }
+    if (!hit && st != VIEW_CARTRIDGE) {
+        for (int i = 0; i < s_art_src_n; i++) {
+            if (strcmp(s_art_src[i].key, orig) == 0) {
+                if (kind == 0) val = s_art_src[i].cover;
+                else if (kind == 1) val = s_art_src[i].bg;
+                else if (kind == 2) val = s_art_src[i].logo;
+                else if (kind == 3) val = s_art_src[i].enlarged;
+                else if (kind == 4) val = s_art_src[i].square;
+                else if (kind == 5) val = s_art_src[i].cart;
+                break;
+            }
         }
     }
     if (strlen(orig) < sizeof(m->name)) {

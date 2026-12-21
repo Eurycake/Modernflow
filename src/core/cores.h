@@ -6,7 +6,8 @@ extern "C" {
 #endif
 typedef enum {
     EMU_RETROARCH = 0,
-    EMU_EMU4VITA  = 1
+    EMU_EMU4VITA  = 1,
+    EMU_REBOX     = 2
 } EmulatorKind;
 typedef struct {
     const char *core_id;

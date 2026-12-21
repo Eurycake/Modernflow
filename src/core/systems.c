@@ -295,7 +295,8 @@ typedef struct {
     char key[64];
     char path[512];
 } RomDirOverride;
-static RomDirOverride s_rom_dirs[MF_MAX_SYSTEM_DEFS];
+#define MF_MAX_ROM_DIR_SLOTS (MF_MAX_SYSTEM_DEFS + 8)
+static RomDirOverride s_rom_dirs[MF_MAX_ROM_DIR_SLOTS];
 static int s_rom_dir_count = 0;
 void systems_init(void) {
     sys_reset_rom_dirs();
@@ -340,6 +341,11 @@ void sys_set_rom_dir(const char *rom_dir_key, const char *path) {
             snprintf(s_rom_dirs[i].path, 512, "%s", path);
             return;
         }
+    }
+    if (s_rom_dir_count < MF_MAX_ROM_DIR_SLOTS) {
+        snprintf(s_rom_dirs[s_rom_dir_count].key, 64, "%s", rom_dir_key);
+        snprintf(s_rom_dirs[s_rom_dir_count].path, 512, "%s", path);
+        s_rom_dir_count++;
     }
 }
 void sys_load_rom_dirs(void) {

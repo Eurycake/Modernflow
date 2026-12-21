@@ -72,6 +72,7 @@ static const CoreDef s_core_defs[] = {
     { "mame2000",                   "MAME 2000",             EMU_EMU4VITA,  "eboot_mame2000",             {"MAME_2000", NULL} },
     { "mame2003",                   "MAME 2003",             EMU_EMU4VITA,  "eboot_mame2003",             {"MAME_2003_PLUS", NULL} },
     { "mame2003_plus",              "MAME 2003 Plus",        EMU_EMU4VITA,  "eboot_mame2003_plus",        {"MAME_2003_PLUS", NULL} },
+    { "rebox",                      "ReBOX (Arcade)",        EMU_REBOX,     "rebox",                      {"FBA", "MAME_2003_PLUS", "MAME_2000", "NEOGEO", NULL} },
     { "mednafen_lynx",              "Beetle Lynx",           EMU_EMU4VITA,  "eboot_mednafen_lynx",        {"ATARI_LYNX", NULL} },
     { "mednafen_ngp",               "Mednafen NeoPop",       EMU_EMU4VITA,  "eboot_mednafen_ngp",         {"NGPC", NULL} },
     { "mednafen_pce_fast",          "Mednafen PCE Fast",     EMU_EMU4VITA,  "eboot_mednafen_pce_fast",    {"TG16", "TGCD", "PCE", "PCECD", NULL} },
@@ -362,8 +363,12 @@ const char *cores_resolve_launch_core_id(int app_type, const char *rom_path) {
 void cores_format_display_name(const char *system_id, const char *core_id, char *out, int max_len) {
     const CoreDef *c = core_find_by_id(core_id);
     if (!c) { snprintf(out, (size_t)max_len, "Unknown"); return; }
-    const char *src = (c->emulator == EMU_EMU4VITA) ? lang_get(LK_Core_source_emu4vita) : lang_get(LK_Core_source_retroarch);
-    if (!src || !src[0]) src = (c->emulator == EMU_EMU4VITA) ? " (Emu4Vita++)" : " (RetroArch)";
+    const char *src = (c->emulator == EMU_EMU4VITA) ? lang_get(LK_Core_source_emu4vita)
+                    : (c->emulator == EMU_REBOX)    ? ""
+                                                    : lang_get(LK_Core_source_retroarch);
+    if (c->emulator != EMU_REBOX && (!src || !src[0])) {
+        src = (c->emulator == EMU_EMU4VITA) ? " (Emu4Vita++)" : " (RetroArch)";
+    }
     const char *ra = cores_get_recommended(system_id, false);
     const char *e4 = cores_get_recommended(system_id, true);
     bool is_rec = (ra && strcmp(core_id, ra) == 0) || (e4 && strcmp(core_id, e4) == 0);

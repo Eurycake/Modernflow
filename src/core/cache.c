@@ -830,7 +830,7 @@ void cache_rebuild_active_list(void) {
     for (int i = 0; i < src->count; i++) {
         const GameEntry *g = &src->items[i];
         if (!g_app.cfg.showHidden && g->is_hidden) continue;
-        if (!g_app.cfg.showMissingCovers && !g->has_cover) continue;
+        if (g_app.current_category != 49 && !g_app.cfg.showMissingCovers && !g->has_cover) continue;
         if (g_app.cfg.filterGames == 1 && !g->is_favourite) continue;
         else if (g_app.cfg.filterGames == 2 && !g->is_hidden) continue;
         else if (g_app.cfg.filterGames == 3 && g->has_cover) continue;

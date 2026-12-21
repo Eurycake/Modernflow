@@ -125,6 +125,7 @@ typedef struct {
     int setPSPExtractBG;
     int setShowCores;
     int setScanCartridges;
+    int debugLog;
     int ps5PanelColor;
     int ps5ViewStyle;
     int deckThemeColor;

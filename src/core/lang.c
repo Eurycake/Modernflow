@@ -45,7 +45,7 @@ void lang_shutdown(void) {
 }
 bool lang_is_available(int lang_id) {
     if (lang_id < 0 || lang_id >= MF_LANG_COUNT) return false;
-    return lang_id != 10 && lang_id != 18;
+    return true;
 }
 bool lang_load(int lang_id) {
     if (!lang_is_available(lang_id)) lang_id = 0;
