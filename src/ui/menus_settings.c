@@ -9,6 +9,7 @@
 #include "core/cache.h"
 #include "core/lang.h"
 #include "core/plugins.h"
+#include "core/debug_log.h"
 #include "scanner/launcher.h"
 #include "scanner/steamgrid.h"
 #include "platform/vita_gfx.h"
@@ -71,7 +72,7 @@ static void rtl_cycle_delay(void) {
     snprintf(val, sizeof(val), "%d", rtl_delay_options[(idx + 1) % n]);
     rtl_config_set("return_delay_ms", val);
 }
-enum { PS_MFR = 0, PS_AB, PS_RTL, PS_VAL, PS_COVER, PS_TRK, PS_APPLY, PS_COUNT };
+enum { PS_MFR = 0, PS_AB, PS_RTL, PS_VAL, PS_COVER, PS_TRK, PS_APPLY, PS_CFG_RTL, PS_CFG_VAL, PS_COUNT };
 static const MfPluginId s_ps_id[6] = { MF_PLUGIN_MFRETURN, MF_PLUGIN_AUTOBOOT, MF_PLUGIN_RETURN,
                                        MF_PLUGIN_VAL, MF_PLUGIN_VALCOVER, MF_PLUGIN_TRACKPLUG };
 static const char *s_ps_name[6] = { "Modernflow Return", "AutoBoot", "Return to Launcher",
@@ -92,7 +93,7 @@ static bool str_icontains(const char *hay, const char *needle) {
 }
 static const char *find_plugin_app_id(int k) {
     static const char *rtl_ids[] = { "RTLCONFIG", NULL };
-    static const char *val_ids[] = { "PS5ITA001", "VALCONFIG", "VAUTOLNCR", NULL };
+    static const char *val_ids[] = { "VALC00001", NULL };
     const char **ids = (k == PS_RTL) ? rtl_ids : val_ids;
     for (int i = 0; ids[i]; i++) {
         if (sys_does_app_exist(ids[i])) return ids[i];
@@ -126,32 +127,62 @@ static bool ps_is_on(int k) {
 static void ps_load_want(void) {
     for (int k = 0; k < 6; k++) s_want[k] = ps_is_on(k);
 }
+static bool ps_ext_binary_installed(int k) {
+    const char *fname = (k == PS_RTL) ? "return-to-launcher.suprx"
+                      : (k == PS_VAL) ? "VitaAutoLauncher.suprx"
+                      : (k == PS_COVER) ? "ValCover.skprx" : NULL;
+    if (!fname) return true;
+    char p1[128], p2[128];
+    snprintf(p1, sizeof(p1), "ur0:tai/%s", fname);
+    snprintf(p2, sizeof(p2), "ux0:tai/%s", fname);
+    return sys_does_file_exist(p1) || sys_does_file_exist(p2);
+}
+static bool ps_can_toggle(int k) {
+    if (k < 0 || k >= 6) return false;
+    if (!ps_is_external(k)) return true;
+    return ps_ext_binary_installed(k) || ps_is_on(k);
+}
+static bool ps_is_selectable(int k) {
+    if (k >= 0 && k < 6) return ps_can_toggle(k);
+    if (k == PS_CFG_RTL) return find_plugin_app_id(PS_RTL) != NULL;
+    if (k == PS_CFG_VAL) return find_plugin_app_id(PS_VAL) != NULL;
+    return k == PS_APPLY;
+}
+static void ps_open_config_app(int k) {
+    const char *tid = find_plugin_app_id(k);
+    if (tid) {
+        s_plugin_msg[0] = '\0';
+        sys_launch_app(tid);
+    } else {
+        snprintf(s_plugin_msg, sizeof(s_plugin_msg), "%s app is not installed.",
+                 (k == PS_RTL) ? "Return to Launcher" : "Vita Auto Launcher");
+    }
+}
 static bool ps_pending(void) {
     for (int k = 0; k < 6; k++) {
-        if (ps_is_external(k)) continue;
+        if (!ps_can_toggle(k)) continue;
         if (s_want[k] != ps_is_on(k)) return true;
     }
     return false;
 }
 static void ps_toggle(int k) {
-    if (ps_is_external(k)) {
-        const char *tid = find_plugin_app_id(k);
-        if (tid) {
-            s_plugin_msg[0] = '\0';
-            sys_launch_app(tid);
-        } else {
-            snprintf(s_plugin_msg, sizeof(s_plugin_msg), "%s app is not installed.",
-                     (k == PS_RTL) ? "Return to Launcher" : "Vita Auto Launcher");
-        }
-        return;
+    if (k == PS_CFG_RTL) { ps_open_config_app(PS_RTL); return; }
+    if (k == PS_CFG_VAL) { ps_open_config_app(PS_VAL); return; }
+    if (!ps_can_toggle(k)) return;
+    bool next = !s_want[k];
+    s_want[k] = next;
+    if (next) {
+        if (k == PS_MFR) { s_want[PS_RTL] = false; s_want[PS_VAL] = false; }
+        else if (k == PS_RTL) { s_want[PS_MFR] = false; s_want[PS_VAL] = false; s_want[PS_AB] = false; }
+        else if (k == PS_VAL) { s_want[PS_MFR] = false; s_want[PS_RTL] = false; s_want[PS_AB] = false; }
+        else if (k == PS_AB)  { s_want[PS_RTL] = false; s_want[PS_VAL] = false; }
     }
-    s_want[k] = !s_want[k];
     s_plugin_msg[0] = '\0';
 }
 static void ps_change_list(bool on, char *out, size_t max) {
     out[0] = '\0';
     for (int k = 0; k < 6; k++) {
-        if (ps_is_external(k)) continue;
+        if (!ps_can_toggle(k)) continue;
         if (s_want[k] != on || ps_is_on(k) == on) continue;
         size_t n = strlen(out);
         snprintf(out + n, max - n, "%s%s", n ? ", " : "", s_ps_name[k]);
@@ -259,9 +290,11 @@ static const char *cover_edge_name(int e) {
     return lang_get(LK_Sharp);
 }
 static void refresh_browser_dir(void) {
+    debug_log_flush("dir_browse: %s", s_browser_path);
     sys_free_dir_list(s_browser_ents);
     s_browser_ents = NULL;
     s_browser_count = sys_list_dir(s_browser_path, &s_browser_ents);
+    debug_log_flush("dir_browse_done: %s (%d entries)", s_browser_path, s_browser_count);
 }
 static void build_rom_sys_list(void) {
     s_rom_cnt = 0;
@@ -343,13 +376,13 @@ static void plugins_apply_restart(void) {
         memcpy(want, s_want, sizeof(want));
         char err[128] = "", fail[128] = "";
         for (int k = 0; k < 6; k++) {
-            if (ps_is_external(k) || want[k] || !ps_is_on(k)) continue;
+            if (want[k] || !ps_is_on(k)) continue;
             err[0] = '\0';
             if (!ps_set(k, false, err, sizeof(err)) && !fail[0]) snprintf(fail, sizeof(fail), "%s: %s", s_ps_name[k], err[0] ? err : "error");
         }
         for (int i = 0; i < 6; i++) {
             int k = order_on[i];
-            if (ps_is_external(k) || !want[k] || ps_is_on(k)) continue;
+            if (!ps_can_toggle(k) || !want[k] || ps_is_on(k)) continue;
             err[0] = '\0';
             if (!ps_set(k, true, err, sizeof(err)) && !fail[0]) snprintf(fail, sizeof(fail), "%s: %s", s_ps_name[k], err[0] ? err : "error");
         }
@@ -475,6 +508,15 @@ static int copy_art(const char *from, const char *to) {
     }
     return done;
 }
+static const char *k_bak_files[] = {
+    "config.dat", "username.dat", "defaultapps.dat", "compat.dat",
+    "favorites.dat", "overrides.dat", "art_sources.dat", "cart_colors.dat",
+    "cart_crops.dat", "collections.lua", "hidden_categories.lua",
+    "hidden_collections.lua", "hidden_games.lua", "info_hidden.dat",
+    "nsw_pins.txt", "original_titles.dat", "renamed_games.lua",
+    "adrenaline_overrides.dat", "recently_played.lua", "steamgriddb_key.txt",
+    "rom_directories.lua", "Emulator cores global.lua", "Emulator cores override.lua"
+};
 static int bak_create_timestamped(void) {
     config_save();
     sys_create_dir_recursive(MF_BACKUP_ROOT);
@@ -490,17 +532,11 @@ static int bak_create_timestamped(void) {
         snprintf(dst, sizeof(dst), "%s/%s_%d", MF_BACKUP_ROOT, base, k);
     }
     sys_create_dir_recursive(dst);
-    static const char *files[] = {
-        "config.dat", "username.dat", "defaultapps.dat", "compat.dat",
-        "favorites.dat", "overrides.dat", "art_sources.dat", "hidden_categories.lua",
-        "hidden_collections.lua", "rom_directories.lua",
-        "Emulator cores global.lua", "Emulator cores override.lua"
-    };
     int count = 0;
-    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+    for (size_t i = 0; i < sizeof(k_bak_files) / sizeof(k_bak_files[0]); i++) {
         char sp[512], dp[512];
-        snprintf(sp, sizeof(sp), "%s/%s", MF_DATA_DIR, files[i]);
-        snprintf(dp, sizeof(dp), "%s/%s", dst, files[i]);
+        snprintf(sp, sizeof(sp), "%s/%s", MF_DATA_DIR, k_bak_files[i]);
+        snprintf(dp, sizeof(dp), "%s/%s", dst, k_bak_files[i]);
         if (sys_does_file_exist(sp) && sys_copy_file(sp, dp)) count++;
     }
     char wdst[300];
@@ -515,16 +551,10 @@ static bool bak_restore_entry(const BakEntry *b) {
     snprintf(cfg_p, sizeof(cfg_p), "%s/config.dat", b->path);
     if (!sys_does_file_exist(cfg_p)) return false;
     sys_create_dir_recursive(MF_DATA_DIR);
-    static const char *files[] = {
-        "config.dat", "username.dat", "defaultapps.dat", "compat.dat",
-        "favorites.dat", "overrides.dat", "art_sources.dat", "hidden_categories.lua",
-        "hidden_collections.lua", "rom_directories.lua",
-        "Emulator cores global.lua", "Emulator cores override.lua"
-    };
-    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+    for (size_t i = 0; i < sizeof(k_bak_files) / sizeof(k_bak_files[0]); i++) {
         char sp[512], dp[512];
-        snprintf(sp, sizeof(sp), "%s/%s", b->path, files[i]);
-        snprintf(dp, sizeof(dp), "%s/%s", MF_DATA_DIR, files[i]);
+        snprintf(sp, sizeof(sp), "%s/%s", b->path, k_bak_files[i]);
+        snprintf(dp, sizeof(dp), "%s/%s", MF_DATA_DIR, k_bak_files[i]);
         if (sys_does_file_exist(sp)) sys_copy_file(sp, dp);
     }
     char wsrc[300];
@@ -532,21 +562,16 @@ static bool bak_restore_entry(const BakEntry *b) {
     if (sys_does_dir_exist(wsrc)) copy_dir_flat(wsrc, MF_WALLPAPER_DIR);
     copy_art(b->path, MF_DATA_DIR);
     config_load_art_sources();
+    config_load_cart_crops();
     ui_invalidate_art_caches();
     return true;
 }
 static void bak_delete_entry(const BakEntry *b) {
     if (!b) return;
     if (b->legacy) {
-        static const char *files[] = {
-            "config.dat", "username.dat", "defaultapps.dat", "compat.dat",
-            "favorites.dat", "overrides.dat", "art_sources.dat", "hidden_categories.lua",
-            "hidden_collections.lua", "rom_directories.lua",
-            "Emulator cores global.lua", "Emulator cores override.lua"
-        };
-        for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        for (size_t i = 0; i < sizeof(k_bak_files) / sizeof(k_bak_files[0]); i++) {
             char fp[512];
-            snprintf(fp, sizeof(fp), "%s/%s", MF_BACKUP_ROOT, files[i]);
+            snprintf(fp, sizeof(fp), "%s/%s", MF_BACKUP_ROOT, k_bak_files[i]);
             if (sys_does_file_exist(fp)) sys_delete_file(fp);
         }
         char wdir[300];
@@ -573,14 +598,23 @@ static void dd_set_startup_cat(int sel, void *u) {
     (void)u;
     if (sel >= 1 && sel <= s_startcat_cnt) {
         g_app.cfg.startCategory = s_startcat_opts[sel - 1];
+        if (g_app.cfg.startCategory == 49) g_app.cfg.showRecentlyPlayed = 1;
+        config_save();
     }
 }
 static void open_startup_cat_dropdown(int menu_id, int row_idx) {
     MskinDdOpt opts[MSKIN_DD_MAX_OPTS];
     s_startcat_cnt = 0;
     int cur = 1;
+    if (s_startcat_cnt < MSKIN_DD_MAX_OPTS) {
+        int idx = s_startcat_cnt++;
+        s_startcat_opts[idx] = 50;
+        memset(&opts[idx], 0, sizeof(MskinDdOpt));
+        snprintf(opts[idx].label, sizeof(opts[idx].label), "%s", lang_get(LK_Last_Played_Game));
+        if (g_app.cfg.startCategory == 50) cur = idx + 1;
+    }
     for (int c = 0; c <= 49 && s_startcat_cnt < MSKIN_DD_MAX_OPTS; c++) {
-        if (c == 49 || c == 50 || !config_is_category_visible(c)) continue;
+        if (c == 50 || !config_is_category_visible(c)) continue;
         GameList *gl = cache_get_raw_category_list(c);
         if (c == 0 || (gl && gl->count > 0)) {
             int idx = s_startcat_cnt++;
@@ -616,8 +650,11 @@ static void dd_set_view_style(int sel, void *u) {
         g_app.show_menu = 0;
         menus_settings_reset(0);
         async_tex_bump_generation();
+        async_tex_clear_all();
+        ui_invalidate_art_caches();
+        ui_bg_request_crossfade();
         ui_views_reset_for_style_change();
-        ui_boot_preload();
+        ui_boot_preload_async();
     }
 }
 static int theme_rows(int st, int reset_item, int *vis) {
@@ -720,11 +757,43 @@ static void dd_toggle_def_store(const MskinDdOpt *opts, int count, void *u) {
     g_app.cfg.def_store_count = sc;
     config_save_default_apps();
 }
+static int s_dl_cat_opts[128];
+static int s_dl_cat_cnt = 0;
+static void dd_set_dl_cat(int sel, void *u) {
+    (void)u;
+    if (sel >= 1 && sel <= s_dl_cat_cnt) {
+        ui_download_missing_artwork_for_cat(s_dl_mode, s_dl_cat_opts[sel - 1]);
+    }
+}
 static void dd_set_dl_mode(int sel, void *u) {
     (void)u;
     if (sel >= 1 && sel <= 6) {
         s_dl_mode = (sel == 6) ? 6 : (sel - 1);
-        ui_download_all_missing_artwork(s_dl_mode);
+        MskinDdOpt opts[128];
+        memset(opts, 0, sizeof(opts));
+        s_dl_cat_cnt = 0;
+        int cur = 1;
+        s_dl_cat_opts[s_dl_cat_cnt] = 0;
+        snprintf(opts[s_dl_cat_cnt].label, sizeof(opts[0].label), "%s", lang_get(LK_All));
+        s_dl_cat_cnt++;
+        for (int c = 1; c <= 49 && s_dl_cat_cnt < 128; c++) {
+            GameList *raw = cache_get_raw_category_list(c);
+            if (!raw || raw->count <= 0) continue;
+            s_dl_cat_opts[s_dl_cat_cnt] = c;
+            snprintf(opts[s_dl_cat_cnt].label, sizeof(opts[0].label), "%s", cat_get_label(c));
+            if (c == g_app.current_category) cur = s_dl_cat_cnt + 1;
+            s_dl_cat_cnt++;
+        }
+        for (int ci = 0; ci < g_app.collection_count && s_dl_cat_cnt < 128; ci++) {
+            int cid = 51 + ci;
+            GameList *raw = cache_get_raw_category_list(cid);
+            if (!raw || raw->count <= 0) continue;
+            s_dl_cat_opts[s_dl_cat_cnt] = cid;
+            snprintf(opts[s_dl_cat_cnt].label, sizeof(opts[0].label), "%s", cat_get_label(cid));
+            if (cid == g_app.current_category) cur = s_dl_cat_cnt + 1;
+            s_dl_cat_cnt++;
+        }
+        mskin_dd_open(5, s_sel, opts, s_dl_cat_cnt, cur, false, false, dd_set_dl_cat, NULL, NULL);
     }
 }
 static void dd_sgdb_key_action(int sel, void *u) {
@@ -745,7 +814,8 @@ static void dd_sgdb_key_action(int sel, void *u) {
 }
 static void dd_set_rom_sys(int sel, void *u) {
     (void)u;
-    if (sel >= 1 && sel <= s_rom_cnt) s_rom_sys_idx = sel - 1;
+    if (sel == 1) s_rom_sys_idx = -1;
+    else if (sel >= 2 && sel <= s_rom_cnt + 1) s_rom_sys_idx = sel - 2;
 }
 static void dd_set_core_plat(int sel, void *u) {
     (void)u;
@@ -882,6 +952,10 @@ static void open_language_dd(int menu_id, int row_idx) {
         if (!lang_is_available(i)) continue;
         memset(&opts[s_lang_cnt], 0, sizeof(MskinDdOpt));
         snprintf(opts[s_lang_cnt].label, sizeof(opts[s_lang_cnt].label), "%s", lang_get_display_name(i));
+        if (i == 9 || i == 10 || i == 19) opts[s_lang_cnt].font_override = (uint8_t)(FONT_CJK_TC + 1);
+        else if (i == 18) opts[s_lang_cnt].font_override = (uint8_t)(FONT_CJK_SC + 1);
+        else if (i == 17) opts[s_lang_cnt].font_override = (uint8_t)(FONT_CJK_KR + 1);
+        else opts[s_lang_cnt].font_override = (uint8_t)(FONT_MAIN + 1);
         s_lang_ids[s_lang_cnt] = i;
         if (i == g_app.cfg.setLanguage) cur = s_lang_cnt + 1;
         s_lang_cnt++;
@@ -1410,12 +1484,14 @@ void menus_settings_update(void) {
             if (s_sel == 0) { back_to(6); return; }
             if (s_sel == 1 && s_rom_cnt > 0) {
                 MskinDdOpt opts[MSKIN_DD_MAX_OPTS];
-                int cnt = (s_rom_cnt < MSKIN_DD_MAX_OPTS) ? s_rom_cnt : MSKIN_DD_MAX_OPTS;
-                for (int i = 0; i < cnt; i++) {
-                    memset(&opts[i], 0, sizeof(MskinDdOpt));
-                    snprintf(opts[i].label, sizeof(opts[i].label), "%s", cat_get_label(apptype_to_showcat(s_rom_types[i])));
+                int cnt = (s_rom_cnt + 1 < MSKIN_DD_MAX_OPTS) ? (s_rom_cnt + 1) : MSKIN_DD_MAX_OPTS;
+                memset(&opts[0], 0, sizeof(MskinDdOpt));
+                snprintf(opts[0].label, sizeof(opts[0].label), "%s", lang_get(LK_Auto_Detect_Subfolders));
+                for (int i = 0; i + 1 < cnt; i++) {
+                    memset(&opts[i + 1], 0, sizeof(MskinDdOpt));
+                    snprintf(opts[i + 1].label, sizeof(opts[i + 1].label), "%s", cat_get_label(apptype_to_showcat(s_rom_types[i])));
                 }
-                mskin_dd_open(8, 1, opts, cnt, s_rom_sys_idx + 1, false, false, dd_set_rom_sys, NULL, NULL);
+                mskin_dd_open(8, 1, opts, cnt, s_rom_sys_idx + 2, false, false, dd_set_rom_sys, NULL, NULL);
                 return;
             }
             if (s_sel == 2) {
@@ -1471,7 +1547,11 @@ void menus_settings_update(void) {
         if (input_accept_pressed() || touched_row >= 0) {
             audio_play_click();
             if (s_sel == 0) {
-                if (s_rom_sys_idx >= 0 && s_rom_sys_idx < s_rom_cnt) {
+                if (s_rom_sys_idx == -1) {
+                    sys_set_rom_dir("AUTO_MIXED", s_browser_path);
+                    sys_save_rom_dirs();
+                    g_app.need_rescan = true;
+                } else if (s_rom_sys_idx >= 0 && s_rom_sys_idx < s_rom_cnt) {
                     const SystemDef *sd = sys_def_by_apptype(s_rom_types[s_rom_sys_idx]);
                     if (sd && sd->rom_dir_key) {
                         sys_set_rom_dir(sd->rom_dir_key, s_browser_path);
@@ -1538,7 +1618,7 @@ void menus_settings_update(void) {
         if (input_cancel_pressed() || input_accept_pressed() || touched_row >= 0) back_to(7);
     } else if (m == 19) {
         int o = page_has_back_row(19) ? 1 : 0;
-        int cnt = o + 7;
+        int cnt = o + 8;
         nav_list(cnt, 8);
         if (touched_row >= 0 && touched_row < cnt) s_sel = touched_row;
         if (input_cancel_pressed()) { config_save(); back_to(2); return; }
@@ -1571,6 +1651,8 @@ void menus_settings_update(void) {
                     g_app.show_menu = 32; menus_settings_reset(32); return;
                 case 6:
                     g_app.show_menu = 33; menus_settings_reset(33); return;
+                case 7:
+                    g_app.show_menu = 36; menus_settings_reset(36); return;
             }
             config_save();
             audio_play_click();
@@ -1688,42 +1770,43 @@ void menus_settings_update(void) {
             }
         }
     } else if (m == 32) {
-        static const int col_of[PS_COUNT] = { 0, 0, 1, 2, 2, -1, -1 };
-        static const int top_of[3] = { PS_MFR, PS_RTL, PS_VAL };
-        static const int bot_of[3] = { PS_AB, PS_RTL, PS_COVER };
-        if (s_sel < 0 || s_sel >= PS_COUNT) s_sel = PS_MFR;
+        static const int col_of[PS_COUNT] = { 0, 0, 1, 2, 2, -1, -1, 1, 2 };
+        static const int nav_order[PS_COUNT] = { PS_MFR, PS_AB, PS_RTL, PS_CFG_RTL, PS_VAL, PS_COVER, PS_CFG_VAL, PS_TRK, PS_APPLY };
+        if (s_sel < 0 || s_sel >= PS_COUNT || !ps_is_selectable(s_sel)) {
+            for (int i = 0; i < PS_COUNT; i++) {
+                if (ps_is_selectable(nav_order[i])) { s_sel = nav_order[i]; break; }
+            }
+        }
         int c = col_of[s_sel];
-        bool mv = true;
+        bool mv = false;
         if (input_repeated(SCE_CTRL_LEFT) && c > 0) {
-            bool bottom = (s_sel == bot_of[c] && s_sel != top_of[c]);
-            s_sel = bottom ? bot_of[c - 1] : top_of[c - 1];
+            int cands[3] = { (c == 1) ? PS_MFR : PS_RTL, (c == 1) ? PS_AB : PS_CFG_RTL, -1 };
+            for (int i = 0; i < 2; i++) if (cands[i] >= 0 && ps_is_selectable(cands[i])) { s_sel = cands[i]; mv = true; break; }
         } else if (input_repeated(SCE_CTRL_RIGHT) && c >= 0 && c < 2) {
-            bool bottom = (s_sel == bot_of[c] && s_sel != top_of[c]);
-            s_sel = bottom ? bot_of[c + 1] : top_of[c + 1];
+            int cands[3] = { (c == 0) ? PS_RTL : PS_VAL, (c == 0) ? PS_CFG_RTL : PS_COVER, (c == 0) ? -1 : PS_CFG_VAL };
+            for (int i = 0; i < 3; i++) if (cands[i] >= 0 && ps_is_selectable(cands[i])) { s_sel = cands[i]; mv = true; break; }
         } else if (input_repeated(SCE_CTRL_DOWN)) {
-            if (c >= 0 && s_sel == top_of[c] && top_of[c] != bot_of[c]) s_sel = bot_of[c];
-            else if (c >= 0) { s_card_last = s_sel; s_sel = PS_TRK; }
-            else if (s_sel == PS_TRK) s_sel = PS_APPLY;
-            else mv = false;
+            int idx = 0;
+            for (int i = 0; i < PS_COUNT; i++) if (nav_order[i] == s_sel) { idx = i; break; }
+            for (int i = idx + 1; i < PS_COUNT; i++) if (ps_is_selectable(nav_order[i])) { s_sel = nav_order[i]; mv = true; break; }
         } else if (input_repeated(SCE_CTRL_UP)) {
-            if (c >= 0 && s_sel == bot_of[c] && top_of[c] != bot_of[c]) s_sel = top_of[c];
-            else if (s_sel == PS_APPLY) s_sel = PS_TRK;
-            else if (s_sel == PS_TRK) s_sel = s_card_last;
-            else mv = false;
-        } else mv = false;
+            int idx = 0;
+            for (int i = 0; i < PS_COUNT; i++) if (nav_order[i] == s_sel) { idx = i; break; }
+            for (int i = idx - 1; i >= 0; i--) if (ps_is_selectable(nav_order[i])) { s_sel = nav_order[i]; mv = true; break; }
+        }
         if (mv) audio_play_click();
-        if (touched_row >= 0 && touched_row < PS_COUNT) s_sel = touched_row;
+        if (touched_row >= 0 && touched_row < PS_COUNT && ps_is_selectable(touched_row)) s_sel = touched_row;
         if (input_cancel_pressed()) {
             if (ps_pending() && !input_msg_confirm("Leave without applying the plugin changes?")) return;
             exit_plugins_menu(); return;
         }
-        if (input_pressed(SCE_CTRL_TRIANGLE) && s_sel == PS_RTL) {
+        if (input_pressed(SCE_CTRL_TRIANGLE) && (s_sel == PS_RTL || s_sel == PS_CFG_RTL)) {
             audio_play_click();
             g_app.show_menu = 35;
             menus_settings_reset(35);
             return;
         }
-        if (input_accept_pressed() || touched_row >= 0) {
+        if (input_accept_pressed() || (touched_row >= 0 && touched_row < PS_COUNT && ps_is_selectable(touched_row))) {
             audio_play_click();
             if (s_sel == PS_APPLY) { plugins_apply_restart(); return; }
             ps_toggle(s_sel);
@@ -1811,6 +1894,18 @@ void menus_settings_update(void) {
                 rtl_config_set("input_cancels", v ? "0" : "1"); plugins_sync_reboot_lock();
             } else if (rs == 6) {
                 rtl_cycle_delay(); plugins_sync_reboot_lock();
+            }
+        }
+    } else if (m == 36) {
+        nav_list(2, 8);
+        if (touched_row >= 0 && touched_row < 2) s_sel = touched_row;
+        if (input_cancel_pressed()) { config_save(); back_to(19); return; }
+        if (input_accept_pressed() || touched_row >= 0) {
+            audio_play_click();
+            if (s_sel == 0) { config_save(); back_to(19); return; }
+            if (s_sel == 1) {
+                debug_log_set_enabled(g_app.cfg.debugLog == 0);
+                config_save();
             }
         }
     } else if (m == 33) {
@@ -1911,7 +2006,8 @@ static void draw_menu3(bool is_preview, int sel) {
     int cnt = o + 7;
     mskin_begin_page(3, lang_get(LK_Page_Library_Categories), sel, cnt, s_menu2_last, is_preview);
     char start_lbl[96];
-    snprintf(start_lbl, sizeof(start_lbl), "%s", cat_get_label(g_app.cfg.startCategory));
+    snprintf(start_lbl, sizeof(start_lbl), "%s",
+             (g_app.cfg.startCategory == 50) ? lang_get(LK_Last_Played_Game) : cat_get_label(g_app.cfg.startCategory));
     int r = 0;
     if (o) {
         mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Back_Chevron), NULL, sel == r, NULL, false);
@@ -1950,28 +2046,28 @@ static void draw_menu4(bool is_preview, int sel, int scroll) {
         r++;
     }
     if (st == VIEW_CARTRIDGE) {
-        lbls[r] = "Theme Style: ";
+        lbls[r] = lang_get(LK_Theme_Style_colon);
         snprintf(vals[r], 128, "%s", view_style_name(st));
         is_dd[r] = true; r++;
-        lbls[r] = "Theme Mode: ";
+        lbls[r] = lang_get(LK_Theme_Mode_colon);
         snprintf(vals[r], 128, "%s", cart_theme_mode_name(g_app.cfg.cartThemeMode));
         is_dd[r] = true; r++;
-        lbls[r] = "Background Pattern: ";
+        lbls[r] = lang_get(LK_Background_Pattern_colon);
         snprintf(vals[r], 128, "%s", cart_pattern_name(g_app.cfg.cartPattern));
         is_dd[r] = true; r++;
-        lbls[r] = "Pattern Opacity: ";
+        lbls[r] = lang_get(LK_Pattern_Opacity_colon);
         snprintf(vals[r], 128, "%d%%", g_app.cfg.cartPatOpacity);
         is_dd[r] = true; r++;
-        lbls[r] = "Vignette: ";
+        lbls[r] = lang_get(LK_Vignette_colon);
         snprintf(vals[r], 128, "%d%%", g_app.cfg.cartVignette);
         is_dd[r] = true; r++;
-        lbls[r] = "Cartridge Size: ";
+        lbls[r] = lang_get(LK_Cartridge_Size_colon);
         snprintf(vals[r], 128, "%s", cover_size_name(g_app.cfg.coverSize[VIEW_CARTRIDGE]));
         is_dd[r] = true; r++;
-        lbls[r] = "Selected Cartridge Size: ";
+        lbls[r] = lang_get(LK_Selected_Cartridge_Size_colon);
         snprintf(vals[r], 128, "%s", focus_zoom_name(g_app.cfg.focusZoom[VIEW_CARTRIDGE]));
         is_dd[r] = true; r++;
-        lbls[r] = "Reset Theme: ";
+        lbls[r] = lang_get(LK_Reset_Theme_colon);
         snprintf(vals[r], 128, "%s", s_reset_armed ? "Press Select again to confirm" : "Select to reset");
         r++;
         cnt = r;
@@ -1986,13 +2082,13 @@ static void draw_menu4(bool is_preview, int sel, int scroll) {
         }
         return;
     }
-    lbls[r] = "Theme Style: ";
+    lbls[r] = lang_get(LK_Theme_Style_colon);
     snprintf(vals[r], 128, "%s", view_style_name(st));
     is_dd[r] = true; r++;
-    lbls[r] = "Background Mode: ";
+    lbls[r] = lang_get(LK_Background_Mode_colon);
     snprintf(vals[r], 128, "%s", g_app.cfg.viewBgMode[st] ? "Custom Background" : "Game Art");
     r++;
-    lbls[r] = "Background Transition: ";
+    lbls[r] = lang_get(LK_Background_Transition_colon);
     snprintf(vals[r], 128, "%s", bg_trans_name(g_app.cfg.bgTransition));
     is_dd[r] = true; r++;
     lbls[r] = lang_get(LK_Custom_Background_colon);
@@ -2004,10 +2100,10 @@ static void draw_menu4(bool is_preview, int sel, int scroll) {
     int tc = config_active_view_theme_color();
     snprintf(vals[r], 128, "%s", (tc >= 0 && tc < MF_COLOR_WHEEL_COUNT) ? COLOR_WHEEL_NAMES[tc] : "Grey");
     is_dd[r] = true; r++;
-    lbls[r] = "Panel Color: ";
+    lbls[r] = lang_get(LK_Panel_Color_colon);
     snprintf(vals[r], 128, "%s", panel_color_name(config_active_view_panel_color()));
     is_dd[r] = true; r++;
-    lbls[r] = "Highlight Color: ";
+    lbls[r] = lang_get(LK_Highlight_Color_colon);
     snprintf(vals[r], 128, "%s", ui_hl_label(config_active_view_highlight_color()));
     is_dd[r] = true; r++;
     lbls[r] = "Cover Shape: ";
@@ -2113,6 +2209,17 @@ static void draw_menu6(bool is_preview, int sel) {
         mskin_end_page(8, 0, cnt);
     }
 }
+static void settings_ink_colors(unsigned int *pri, unsigned int *mut) {
+    if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) {
+        CartThemePalette cp;
+        ui_cart_palette(&cp);
+        if (pri) *pri = cp.ink_primary;
+        if (mut) *mut = cp.ink_muted;
+    } else {
+        if (pri) *pri = gfx_rgba(255, 255, 255, 255);
+        if (mut) *mut = gfx_rgba(190, 196, 206, 255);
+    }
+}
 static void draw_menu12(bool is_preview, int sel) {
     int o = page_has_back_row(12) ? 1 : 0;
     bool mus = (g_app.cfg.setMusic != 0);
@@ -2138,7 +2245,7 @@ static void draw_menu12(bool is_preview, int sel) {
 static void draw_menu19(bool is_preview, int sel, int scroll) {
     (void)scroll;
     int o = page_has_back_row(19) ? 1 : 0;
-    int cnt = o + 7;
+    int cnt = o + 8;
     mskin_begin_page(19, lang_get(LK_Page_System_Preferences), sel, cnt, s_menu2_last, is_preview);
     int r = 0;
     if (o) {
@@ -2149,10 +2256,11 @@ static void draw_menu19(bool is_preview, int sel, int scroll) {
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Language_colon), lang_get_display_name(g_app.cfg.setLanguage), sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Time_colon), g_app.cfg.setTime ? lang_get(LK_Time_12hr) : lang_get(LK_Time_24hr), sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Swap_X_and_O_buttons_colon), on_off(g_app.cfg.setSwap_X_O_buttons), sel == r, NULL, false); r++;
-    mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Username:", g_app.cfg.username, sel == r, NULL, false); r++;
-    mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Default Apps", NULL, sel == r, NULL, false); r++;
-    mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Plugins", NULL, sel == r, NULL, false); r++;
-    mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Data & Backup", NULL, sel == r, NULL, false); r++;
+    mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Username_colon), g_app.cfg.username, sel == r, NULL, false); r++;
+    mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Default_Apps), NULL, sel == r, NULL, false); r++;
+    mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Plugins), NULL, sel == r, NULL, false); r++;
+    mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Data_and_Backup), NULL, sel == r, NULL, false); r++;
+    mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Debug_log), NULL, sel == r, NULL, false); r++;
     if (!is_preview) {
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
@@ -2248,9 +2356,12 @@ void menus_settings_draw(void) {
         draw_menu7(false, s_sel);
     } else if (m == 8) {
         mskin_begin_page(8, lang_get(LK_Game_directories), s_sel, 4, s_menu2_last, false);
-        const char *sname = "None";
+        const char *sname = lang_get(LK_Auto_Detect_Subfolders);
         const char *spath = "";
-        if (s_rom_sys_idx >= 0 && s_rom_sys_idx < s_rom_cnt) {
+        if (s_rom_sys_idx == -1) {
+            const char *ad = sys_get_rom_dir("AUTO_MIXED");
+            if (ad) spath = ad;
+        } else if (s_rom_sys_idx >= 0 && s_rom_sys_idx < s_rom_cnt) {
             int ap = s_rom_types[s_rom_sys_idx];
             const SystemDef *sd = sys_def_by_apptype(ap);
             sname = cat_get_label(apptype_to_showcat(ap));
@@ -2280,7 +2391,11 @@ void menus_settings_draw(void) {
         mskin_end_page(8, 0, 6);
     } else if (m == 10) {
         mskin_begin_page(10, lang_get(LK_Game_directories), s_sel, 2, s_menu2_last, false);
-        mskin_draw_row_text(78.0f, 94.0f, 20, gfx_rgba(160, 165, 175, 255), lang_get(LK_Directory_not_found));
+        {
+            float tx0, tx1; mskin_content_x(&tx0, &tx1);
+            unsigned int ip, im; settings_ink_colors(&ip, &im);
+            gfx_draw_text_clipped(tx0 + 8.0f, 94.0f, tx1 - tx0 - 16.0f, 18, im, lang_get(LK_Directory_not_found));
+        }
         mskin_draw_row(1, 139.0f, s_not_found_msg[0] ? s_not_found_msg : "...", NULL, true, NULL, false);
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_end_page(8, 0, 2);
@@ -2308,14 +2423,19 @@ void menus_settings_draw(void) {
         int gi = (m == 61) ? 7 : (m - 12);
         mskin_begin_page(m, lang_guide_heading(gi), 0, 1, s_menu2_last, false);
         mskin_draw_row(0, 92.0f, lang_get(LK_Back_Chevron), NULL, true, NULL, false);
-        float ytxt = 139.0f;
+        float hx0, hx1; mskin_content_x(&hx0, &hx1);
+        float hw = hx1 - hx0 - 16.0f;
+        if (hw < 180.0f) hw = 180.0f;
+        unsigned int hip, him; settings_ink_colors(&hip, &him);
+        float cy_off = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 30.0f : 0.0f;
+        float ytxt = 144.0f + cy_off;
         if (m == 18) {
-            snprintf(val, sizeof(val), "ModernFlow version v0.57 Native C  |  Sounds %s",
+            snprintf(val, sizeof(val), "ModernFlow v0.57 Native C  |  Sounds %s",
                      g_app.cfg.setSounds ? "On" : "Off");
-            mskin_draw_row_text(78.0f, 139.0f, 22, gfx_rgba(255, 255, 255, 255), val);
-            ytxt = 186.0f;
+            gfx_draw_text_clipped(hx0 + 8.0f, 144.0f + cy_off, hw, 18, hip, val);
+            ytxt = 178.0f + cy_off;
         }
-        gfx_draw_text_wrapped(78.0f, ytxt, 800.0f, 26.0f, 19, gfx_rgba(230, 234, 240, 255), lang_guide_content(gi), 12);
+        gfx_draw_text_wrapped(hx0 + 8.0f, ytxt, hw, 22.0f, 16, him, lang_guide_content(gi), 12);
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_end_page(8, 0, 1);
     } else if (m == 19) {
@@ -2341,7 +2461,11 @@ void menus_settings_draw(void) {
         mskin_draw_row(3, 233.0f, lang_get(LK_Reset_platform_core), NULL, s_sel == 3, NULL, false);
         mskin_draw_row(4, 280.0f, lang_get(LK_Reset_all_platform_cores), NULL, s_sel == 4, NULL, false);
         mskin_draw_row(5, 327.0f, lang_get(LK_Reset_all_game_overrides), NULL, s_sel == 5, NULL, false);
-        mskin_draw_row_text(78.0f, 421.0f, 20, gfx_rgba(170, 175, 185, 255), lang_get(LK_Star_Recommended_core));
+        {
+            float cx0, cx1; mskin_content_x(&cx0, &cx1);
+            unsigned int cip, cim; settings_ink_colors(&cip, &cim);
+            gfx_draw_text_clipped(cx0 + 8.0f, 421.0f, cx1 - cx0 - 16.0f, 16, cim, lang_get(LK_Star_Recommended_core));
+        }
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
         mskin_end_page(8, 0, 6);
@@ -2375,7 +2499,7 @@ void menus_settings_draw(void) {
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
         mskin_end_page(8, 0, cnt);
     } else if (m == 31) {
-        mskin_begin_page(31, "Default Apps", s_sel, 4, s_menu2_last, false);
+        mskin_begin_page(31, lang_get(LK_Default_Apps), s_sel, 4, s_menu2_last, false);
         char store_lbl[128], files_lbl[128], media_lbl[128];
         if (g_app.cfg.def_store_count == 0) snprintf(store_lbl, sizeof(store_lbl), "None");
         else if (g_app.cfg.def_store_count == 1) snprintf(store_lbl, sizeof(store_lbl), "%s", find_app_title_by_id(g_app.cfg.def_store[0]));
@@ -2448,13 +2572,13 @@ void menus_settings_draw(void) {
         unsigned int sel_bd      = is_cart ? cp.pill_bg : accent;
         int cr = is_xish ? 0 : (is_cart ? 10 : 8);
         int cr_outer = is_xish ? 0 : 12;
-        mskin_begin_page(32, "Plugins", s_sel, PS_COUNT, s_menu2_last, false);
+        mskin_begin_page(32, lang_get(LK_Plugins), s_sel, PS_COUNT, s_menu2_last, false);
         float x0, x1;
         mskin_content_x(&x0, &x1);
         const float gap = 10.0f;
         const float cy = is_cart ? 112.0f : 82.0f;
         const float colh = is_cart ? 196.0f : 222.0f;
-        const float subh = is_cart ? 68.0f : 80.0f;
+        const float subh = is_cart ? 54.0f : 62.0f;
         float cw = (x1 - x0 - 2.0f * gap) / 3.0f;
         for (int c = 0; c < 3; c++) {
             float cx = x0 + (float)c * (cw + gap);
@@ -2471,37 +2595,49 @@ void menus_settings_draw(void) {
             for (int i = 0; i < n; i++) {
                 int k = first + i;
                 float sx = cx + 8.0f, sy = cy + 48.0f + (float)i * (subh + 6.0f), sw = cw - 16.0f;
-                bool ext = ps_is_external(k);
-                bool on = s_want[k], sel = (s_sel == k);
-                bool app_ok = ext ? (find_plugin_app_id(k) != NULL) : true;
-                unsigned int bg = (is_cart && sel) ? card_sel_bg : (sel ? card_sel_bg : (on ? card_on_bg : card_bg));
+                bool can_tog = ps_can_toggle(k);
+                bool on = s_want[k] && can_tog;
+                bool sel = (s_sel == k) && can_tog;
+                unsigned int bg = sel ? card_sel_bg : (on ? card_on_bg : card_bg);
                 unsigned int bd = sel ? sel_bd : (on ? on_col : col_bd);
                 float bt = sel ? 2.0f : 1.0f;
                 gfx_draw_rounded_rect(sx - bt, sy - bt, sw + 2.0f * bt, subh + 2.0f * bt, (float)cr + bt, bd);
                 gfx_draw_rounded_rect(sx, sy, sw, subh, (float)cr, bg);
-                unsigned int tc = (is_cart && sel) ? cp.pill_text : (on ? on_col : ink_pri);
-                unsigned int dc = (is_cart && sel) ? ui_alpha_mul(cp.pill_text, 0.82f) : ink_mut;
-                if (ext) {
-                    const char *badge = on ? "Applied" : (app_ok ? "Available (Open App)" : "Not Installed");
-                    unsigned int bcol = (is_cart && sel) ? cp.pill_text : (on ? on_col : (app_ok ? accent : ink_dim));
-                    gfx_draw_text_clipped(sx + 10.0f, sy + 6.0f, sw - 20.0f, 15, tc, s_ps_name[k]);
-                    gfx_draw_text_wrapped(sx + 10.0f, sy + 24.0f, sw - 20.0f, 13.0f, 11, dc, sub_desc[k], 2);
-                    gfx_draw_text_clipped(sx + 10.0f, sy + subh - 16.0f, sw - 20.0f, 11, bcol, badge);
-                } else {
-                    float bx = sx + 8.0f, by = sy + 8.0f;
-                    unsigned int chk = (is_cart && sel) ? cp.pill_text : (on ? on_col : tc);
-                    gfx_draw_rounded_rect(bx, by, 16.0f, 16.0f, 3.0f, chk);
-                    gfx_draw_rounded_rect(bx + 2.0f, by + 2.0f, 12.0f, 12.0f, 2.0f, bg);
-                    if (on) for (int t = 0; t < 2; t++) {
-                        gfx_draw_line(bx + 3.5f, by + 8.0f + t, bx + 6.5f, by + 11.0f + t, chk);
-                        gfx_draw_line(bx + 6.5f, by + 11.0f + t, bx + 12.5f, by + 4.5f + t, chk);
-                    }
-                    const char *badge = on ? "Applied" : "Available";
-                    gfx_draw_text_clipped(sx + 32.0f, sy + 6.0f, sw - 40.0f, 15, tc, s_ps_name[k]);
-                    gfx_draw_text_wrapped(sx + 32.0f, sy + 24.0f, sw - 40.0f, 13.0f, 11, dc, sub_desc[k], 2);
-                    gfx_draw_text_clipped(sx + 32.0f, sy + subh - 16.0f, sw - 40.0f, 11, (is_cart && sel) ? cp.pill_text : (on ? on_col : accent), badge);
+                unsigned int tc = !can_tog ? ink_dim : ((is_cart && sel) ? cp.pill_text : (on ? on_col : ink_pri));
+                unsigned int dc = !can_tog ? ink_dim : ((is_cart && sel) ? ui_alpha_mul(cp.pill_text, 0.82f) : ink_mut);
+                float bx = sx + 8.0f, by = sy + 8.0f;
+                unsigned int chk = !can_tog ? ink_dim : ((is_cart && sel) ? cp.pill_text : (on ? on_col : tc));
+                gfx_draw_rounded_rect(bx, by, 16.0f, 16.0f, 3.0f, chk);
+                gfx_draw_rounded_rect(bx + 2.0f, by + 2.0f, 12.0f, 12.0f, 2.0f, bg);
+                if (on) for (int t = 0; t < 2; t++) {
+                    gfx_draw_line(bx + 3.5f, by + 8.0f + t, bx + 6.5f, by + 11.0f + t, chk);
+                    gfx_draw_line(bx + 6.5f, by + 11.0f + t, bx + 12.5f, by + 4.5f + t, chk);
                 }
-                mskin_add_hit((int)sx, (int)sy, (int)(sx + sw), (int)(sy + subh), k);
+                const char *badge = !can_tog ? lang_get(LK_Not_Installed) : (on ? lang_get(LK_Applied) : lang_get(LK_Available));
+                unsigned int bcol = !can_tog ? ink_dim : ((is_cart && sel) ? cp.pill_text : (on ? on_col : accent));
+                gfx_draw_text_clipped(sx + 32.0f, sy + 5.0f, sw - 40.0f, 14, tc, s_ps_name[k]);
+                gfx_draw_text_wrapped(sx + 32.0f, sy + 21.0f, sw - 40.0f, 12.0f, 10, dc, sub_desc[k], 1);
+                gfx_draw_text_clipped(sx + 32.0f, sy + subh - 15.0f, sw - 40.0f, 11, bcol, badge);
+                if (can_tog) mskin_add_hit((int)sx, (int)sy, (int)(sx + sw), (int)(sy + subh), k);
+            }
+            if (c == 1 || c == 2) {
+                int cfg_id = (c == 1) ? PS_CFG_RTL : PS_CFG_VAL;
+                bool has_app = (find_plugin_app_id((c == 1) ? PS_RTL : PS_VAL) != NULL);
+                bool csel = (s_sel == cfg_id) && has_app;
+                float cbx = cx + 8.0f, cbw = cw - 16.0f, cbh = 24.0f;
+                float cby = cy + colh - cbh - 8.0f;
+                unsigned int cbg = csel ? (is_cart ? cp.pill_bg : card_sel_bg) : card_bg;
+                unsigned int cbd = csel ? sel_bd : col_bd;
+                unsigned int cfg = !has_app ? ink_dim : ((is_cart && csel) ? cp.pill_text : ink_pri);
+                float cbt = csel ? 2.0f : 1.0f;
+                gfx_draw_rounded_rect(cbx - cbt, cby - cbt, cbw + 2.0f * cbt, cbh + 2.0f * cbt, (float)cr + cbt, cbd);
+                gfx_draw_rounded_rect(cbx, cby, cbw, cbh, (float)cr, cbg);
+                const char *clbl = has_app ? lang_get(LK_Configure_App) : lang_get(LK_App_Not_Installed);
+                int ctw = gfx_text_width(clbl, 12);
+                gfx_draw_text(floorf(cbx + (cbw - (float)ctw) * 0.5f + 0.5f),
+                              floorf(cby + (cbh - 12.0f * 1.15f) * 0.5f + 0.5f),
+                              12, cfg, clbl);
+                if (has_app) mskin_add_hit((int)cbx, (int)cby, (int)(cbx + cbw), (int)(cby + cbh), cfg_id);
             }
         }
         {
@@ -2574,27 +2710,56 @@ void menus_settings_draw(void) {
         mskin_draw_row(3, 233.0f, "Skip button", skip_lbl, s_sel == 3, NULL, dim);
         mskin_draw_row(4, 280.0f, "Touch or press cancels", rtl_get_int("input_cancels", 1) ? lang_get(LK_On) : lang_get(LK_Off), s_sel == 4, NULL, dim);
         mskin_draw_row(5, 327.0f, "Return delay", delay_lbl, s_sel == 5, NULL, dim);
-        if (s_plugin_msg[0]) {
-            gfx_draw_text_wrapped(78.0f, 420.0f, 804.0f, 20.0f, 17, gfx_rgba(255, 160, 120, 255), s_plugin_msg, 2);
-        } else {
-            gfx_draw_text(78.0f, 430.0f, 17, gfx_rgba(195, 202, 214, 255),
-                          lang_xo("Press X to change. Settings apply within 30 seconds."));
+        {
+            float rx0, rx1; mskin_content_x(&rx0, &rx1);
+            unsigned int rip, rim; settings_ink_colors(&rip, &rim);
+            if (s_plugin_msg[0]) {
+                gfx_draw_text_wrapped(rx0 + 8.0f, 420.0f, rx1 - rx0 - 16.0f, 20.0f, 15, gfx_rgba(235, 110, 75, 255), s_plugin_msg, 2);
+            } else {
+                gfx_draw_text_wrapped(rx0 + 8.0f, 426.0f, rx1 - rx0 - 16.0f, 20.0f, 15, rim,
+                                      lang_xo("Press X to change. Settings apply within 30 seconds."), 2);
+            }
         }
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
         mskin_end_page(8, 0, 6);
-    } else if (m == 33) {
-        mskin_begin_page(33, "Data & backup", s_sel, 4, s_menu2_last, false);
+    } else if (m == 36) {
+        mskin_begin_page(36, lang_get(LK_Debug_log), s_sel, 2, s_menu2_last, false);
         mskin_draw_row(0, 92.0f, lang_get(LK_Back_Chevron), NULL, s_sel == 0, NULL, false);
-        mskin_draw_row(1, 139.0f, "Back up theme & settings", NULL, s_sel == 1, NULL, false);
-        mskin_draw_row(2, 186.0f, "Restore theme & settings  >", NULL, s_sel == 2, NULL, false);
-        mskin_draw_row(3, 233.0f, s_data_confirm ? lang_xo("Press X again to DELETE ALL DATA") : "Delete all data and close",
+        mskin_draw_row(1, 139.0f, lang_get(LK_Debug_log_colon), on_off(g_app.cfg.debugLog), s_sel == 1, NULL, false);
+        float dx0, dx1; mskin_content_x(&dx0, &dx1);
+        float dw = dx1 - dx0 - 16.0f;
+        if (dw < 180.0f) dw = 180.0f;
+        unsigned int dip, dim; settings_ink_colors(&dip, &dim);
+        float dy_off = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 30.0f : 0.0f;
+        char log_line[160];
+        snprintf(log_line, sizeof(log_line), "%s%s", lang_get(LK_Log_file_prefix), MF_DEBUG_LOG_PATH);
+        gfx_draw_text_clipped(dx0 + 8.0f, 204.0f + dy_off, dw, 16, dip, log_line);
+        gfx_draw_text_wrapped(dx0 + 8.0f, 232.0f + dy_off, dw, 21.0f, 15, dim,
+                              lang_get(LK_Debug_log_note), 4);
+        mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
+        mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
+        mskin_end_page(8, 0, 2);
+    } else if (m == 33) {
+        mskin_begin_page(33, lang_get(LK_Data_and_Backup), s_sel, 4, s_menu2_last, false);
+        mskin_draw_row(0, 92.0f, lang_get(LK_Back_Chevron), NULL, s_sel == 0, NULL, false);
+        mskin_draw_row(1, 139.0f, lang_get(LK_Backup_theme_settings), NULL, s_sel == 1, NULL, false);
+        mskin_draw_row(2, 186.0f, lang_get(LK_Restore_theme_settings), NULL, s_sel == 2, NULL, false);
+        mskin_draw_row(3, 233.0f, s_data_confirm ? lang_xo("Press X again to DELETE ALL DATA") : lang_get(LK_Delete_all_data),
                        NULL, s_sel == 3, NULL, false);
-        gfx_draw_text(78.0f, 296.0f, 20, gfx_rgba(220, 224, 232, 255), "Data folder: " MF_DATA_DIR "/");
-        gfx_draw_text(78.0f, 322.0f, 20, gfx_rgba(190, 196, 206, 255), "The backup keeps your theme, colours, views, wallpapers and");
-        gfx_draw_text(78.0f, 346.0f, 20, gfx_rgba(190, 196, 206, 255), "hidden categories. It does not include the games list or covers.");
-        gfx_draw_text(78.0f, 370.0f, 20, gfx_rgba(190, 196, 206, 255), "Every backup is kept; 'Restore' lets you choose which one.");
-        if (s_data_msg[0]) gfx_draw_text(78.0f, 408.0f, 20, gfx_rgba(255, 255, 255, 255), s_data_msg);
+        float dx0, dx1; mskin_content_x(&dx0, &dx1);
+        float dw = dx1 - dx0 - 16.0f;
+        if (dw < 180.0f) dw = 180.0f;
+        unsigned int dip, dim; settings_ink_colors(&dip, &dim);
+        float dy_off = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 30.0f : 0.0f;
+        char df_line[160];
+        snprintf(df_line, sizeof(df_line), "%s%s/", lang_get(LK_Data_folder_prefix), MF_DATA_DIR);
+        gfx_draw_text_clipped(dx0 + 8.0f, 294.0f + dy_off, dw, 16, dip, df_line);
+        gfx_draw_text_wrapped(dx0 + 8.0f, 320.0f + dy_off, dw, 21.0f, 15, dim,
+                              lang_get(LK_Backup_desc), 4);
+        if (s_data_msg[0]) {
+            gfx_draw_text_wrapped(dx0 + 8.0f, 404.0f + dy_off, dw, 20.0f, 16, dip, s_data_msg, 2);
+        }
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
         mskin_end_page(8, 0, 4);
@@ -2609,7 +2774,10 @@ void menus_settings_draw(void) {
         }
         char cnt_str[32];
         snprintf(cnt_str, sizeof(cnt_str), "%d / %d", s_bak_sel, s_bak_count);
-        gfx_draw_text(800.0f, 45.0f, 20, gfx_rgba(220, 224, 232, 255), cnt_str);
+        float bx0, bx1; mskin_content_x(&bx0, &bx1);
+        unsigned int bip, bim; settings_ink_colors(&bip, &bim);
+        int ctw = gfx_text_width(cnt_str, 18);
+        gfx_draw_text(bx1 - (float)ctw, 45.0f, 18, bim, cnt_str);
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_add_footer(g_ui_assets.btn_x, "Restore");
         mskin_add_footer(g_ui_assets.btn_square, "Delete");

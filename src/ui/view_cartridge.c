@@ -477,12 +477,12 @@ static float s_ct_menu_hl_y = 74.0f;
 static const char *ct_menu_lbl(int idx) {
     switch (idx) {
         case 0: return lang_get(LK_Home);
-        case 1: return "Library";
+        case 1: return lang_get(LK_Library);
         case 2: return lang_get(LK_Store);
-        case 3: return "Files";
+        case 3: return lang_get(LK_Files);
         case 4: return lang_get(LK_Search);
         case 5: return lang_get(LK_Settings);
-        case 6: return "PS Vita";
+        case 6: return lang_get(LK_PS_Vita);
         case 7: return lang_get(LK_Exit);
         default: return "";
     }
@@ -674,14 +674,14 @@ static void draw_cart_info(const GameEntry *g, const char *sys, const char *play
     g_ui.pill_hits[1] = (UiHitRect){(int)(px - 6), 436, (int)(px + pw + 6), 482, 1};
     ui_ps5_round_rect(22.0f, 511.0f, 70.0f, 531.0f, 10, pal.pill_bg);
     gfx_draw_text_center(46.0f, GFX_TEXT_MID(521, 11), 11, pal.pill_text, "START");
-    gfx_draw_text(78, GFX_TEXT_MID(521, 14), 14, pal.ink_primary, "Menu");
+    gfx_draw_text(78, GFX_TEXT_MID(521, 14), 14, pal.ink_primary, lang_get(LK_Menu));
     g_ui.pill_hits[3] = (UiHitRect){18, 504, 130, 544, 3};
     ui_ps5_round_rect(142.0f, 511.0f, 198.0f, 531.0f, 10, pal.pill_bg);
     gfx_draw_text_center(170.0f, GFX_TEXT_MID(521, 11), 11, pal.pill_text, "SELECT");
     gfx_draw_text(206, GFX_TEXT_MID(521, 14), 14, pal.ink_primary, lang_get(LK_Search));
     g_ui.pill_hits[5] = (UiHitRect){138, 504, 270, 544, 5};
     if (g_ui_assets.btn_o) { gfx_draw_circle(776, 521, 8.5f, pal.pill_text); gfx_draw_image_scaled(g_ui_assets.btn_o, 766, 511, 20, 20, pal.pill_bg); }
-    gfx_draw_text(792, GFX_TEXT_MID(521, 14), 14, pal.ink_primary, "Library");
+    gfx_draw_text(792, GFX_TEXT_MID(521, 14), 14, pal.ink_primary, lang_get(LK_Library));
     g_ui.pill_hits[4] = (UiHitRect){760, 504, 854, 544, 4};
     if (g_ui_assets.btn_triangle) { gfx_draw_circle(878, 521, 8.5f, pal.pill_text); gfx_draw_image_scaled(g_ui_assets.btn_triangle, 868, 511, 20, 20, pal.pill_bg); }
     gfx_draw_text(894, GFX_TEXT_MID(521, 14), 14, pal.ink_primary, lang_get(LK_Details));
@@ -738,7 +738,7 @@ static void draw_cart_slide_menu(void) {
         bool sel = (s_ct_menu_sel == i);
         unsigned int fg = sel ? p.pill_text : p.ink_primary;
         draw_cart_menu_icon(i, px + 32.0f, ry + 9.0f, fg);
-        gfx_draw_text(px + 64.0f, GFX_TEXT_MID(ry + 21.0f, 16), 16, fg, ct_menu_lbl(i));
+        gfx_draw_text(px + 64.0f, GFX_TEXT_MID(ry + 21.0f, 22), 22, fg, ct_menu_lbl(i));
         unsigned int tc = sel ? p.pill_text : p.ink_muted;
         for (int k = 0; k <= 5; k++) {
             gfx_fill_rect(px + 282.0f + (float)k, ry + 15.0f + (float)k, 1.0f, 11.0f - 2.0f * (float)k, tc);

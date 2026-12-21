@@ -204,7 +204,7 @@ static int fx_grid_build_top_tabs(UiGridTab *out, int max_tabs) {
     if (!out || max_tabs <= 0) return 0;
     int nt_top = 0;
     int start_sc = g_app.cfg.startCategory;
-    if (start_sc < 0) start_sc = 0;
+    if (start_sc < 0 || start_sc == 50) start_sc = 0;
     out[nt_top].showcat = start_sc;
     if (start_sc == 0) snprintf(out[nt_top].label, sizeof(out[nt_top].label), "All");
     else if (start_sc >= 51 && (start_sc - 51) < g_app.collection_count)
@@ -916,10 +916,10 @@ static void draw_dk_grid_footer(const GameList *def, int total) {
         float p4w = (float)gfx_text_width("START", 12) + 16.0f;
         float p5w = 24.0f;
         float l1w = (float)gfx_text_width("Showcase", 13);
-        float l2w = (float)gfx_text_width("Category", 13);
-        float l3w = (float)gfx_text_width("Search", 13);
-        float l4w = (float)gfx_text_width("Menu", 13);
-        float l5w = (float)gfx_text_width("Details", 13);
+        float l2w = (float)gfx_text_width(lang_get(LK_Category), 13);
+        float l3w = (float)gfx_text_width(lang_get(LK_Search), 13);
+        float l4w = (float)gfx_text_width(lang_get(LK_Menu), 13);
+        float l5w = (float)gfx_text_width(lang_get(LK_Details), 13);
         float g1 = 8.0f, g2 = 18.0f;
         float tot = (p1w + g1 + l1w) + g2 + (p2w + g1 + l2w) + g2 + (p3w + g1 + l3w) + g2 + (p4w + g1 + l4w) + g2 + (p5w + g1 + l5w);
         float hx = floorf((SCREEN_W - tot) * 0.5f);
@@ -932,15 +932,15 @@ static void draw_dk_grid_footer(const GameList *def, int total) {
         gfx_draw_text_center(hx + p2w * 0.5f, py + 5.0f, 12, white, "L / R");
         g_ui.pill_hits[4] = (UiHitRect){(int)(hx - 2), (int)fy, (int)(hx + p2w * 0.5f), 544, 4};
         g_ui.pill_hits[3] = (UiHitRect){(int)(hx + p2w * 0.5f), (int)fy, (int)(hx + p2w + 2), 544, 3};
-        gfx_draw_text(hx + p2w + g1, ty, 13, lbl_col, "Category");
+        gfx_draw_text(hx + p2w + g1, ty, 13, lbl_col, lang_get(LK_Category));
         hx += p2w + g1 + l2w + g2;
         ui_ps5_round_rect(hx, py, hx + p3w, py + ph, 6, pill_bg);
         gfx_draw_text_center(hx + p3w * 0.5f, py + 5.0f, 12, white, "SELECT");
-        gfx_draw_text(hx + p3w + g1, ty, 13, lbl_col, "Search");
+        gfx_draw_text(hx + p3w + g1, ty, 13, lbl_col, lang_get(LK_Search));
         hx += p3w + g1 + l3w + g2;
         ui_ps5_round_rect(hx, py, hx + p4w, py + ph, 6, pill_bg);
         gfx_draw_text_center(hx + p4w * 0.5f, py + 5.0f, 12, white, "START");
-        gfx_draw_text(hx + p4w + g1, ty, 13, lbl_col, "Menu");
+        gfx_draw_text(hx + p4w + g1, ty, 13, lbl_col, lang_get(LK_Menu));
         g_ui.top_store_hit = (UiHitRect){(int)(hx - 4), (int)fy, (int)(hx + p4w + g1 + l4w + 4), 544, 1};
         hx += p4w + g1 + l4w + g2;
         ui_ps5_round_rect(hx, py, hx + p5w, py + ph, 12, pill_bg);
@@ -1530,7 +1530,7 @@ static void draw_cart_grid(const GameList *def) {
     CartThemePalette p; ui_cart_palette(&p);
     gfx_fill_rect(0.0f, 0.0f, 960.0f, 544.0f, p.backdrop);
     ui_ps5_round_rect(92.0f, 54.0f, 868.0f, 490.0f, 22, p.surface_bg);
-    gfx_draw_text(114.0f, 75.0f, 14, p.ink_muted, "LIBRARY");
+    gfx_draw_text(114.0f, 75.0f, 14, p.ink_muted, lang_get(LK_Library));
     if (g_ui_assets.btn_o) { gfx_draw_circle(786.0f, 84.0f, 8.5f, p.pill_text); gfx_draw_image_scaled(g_ui_assets.btn_o, 776.0f, 74.0f, 20.0f, 20.0f, p.pill_bg); }
     gfx_draw_text(802.0f, 75.0f, 14, p.ink_primary, lang_get(LK_Close));
     gfx_fill_rect(114.0f, 98.0f, 732.0f, 1.0f, p.surface_border);

@@ -362,6 +362,7 @@ bool ui_download_game_extra_wallpapers(GameEntry *g);
 bool ui_download_game_logo(GameEntry *g);
 bool ui_download_game_cart(GameEntry *g);
 void ui_download_all_missing_artwork(int mode);
+void ui_download_missing_artwork_for_cat(int mode, int cat);
 bool ui_ensure_sgdb_api_key(void);
 void ui_purge_all_artwork(void);
 void ui_render_scan_progress(int done, int total, const char *status_text);

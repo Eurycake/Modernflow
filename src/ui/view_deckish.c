@@ -262,9 +262,9 @@ static void draw_store_menu_icon(int idx, float x, float y, unsigned int col) {
 static const char *store_menu_lbl(int idx) {
     switch (idx) {
         case 0: return lang_get(LK_Home);
-        case 1: return "Library";
+        case 1: return lang_get(LK_Library);
         case 2: return lang_get(LK_Store);
-        case 3: return "Files";
+        case 3: return lang_get(LK_Files);
         case 4: return lang_get(LK_Search);
         case 5: return lang_get(LK_Settings);
         case 6: return "PSVita Settings";

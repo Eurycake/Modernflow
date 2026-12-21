@@ -210,8 +210,8 @@ static void draw_dk_sidebar(int sidx, bool main_focused) {
                 ui_ps5_round_rect(114.0f, ry, 342.0f, ry + 34.0f, 17, p.surface_alt);
             }
             char fitted[128];
-            gfx_fit_text(fitted, sizeof(fitted), labels[i], 15, 206.0f);
-            gfx_draw_text(130.0f, GFX_TEXT_MID(ry + 17.0f, 15), 15, on ? p.pill_text : p.ink_primary, fitted);
+            gfx_fit_text(fitted, sizeof(fitted), labels[i], 19, 206.0f);
+            gfx_draw_text(130.0f, GFX_TEXT_MID(ry + 17.0f, 19), 19, on ? p.pill_text : p.ink_primary, fitted);
             if (g_mskin.side_hit_count < 12) {
                 g_mskin.side_hits[g_mskin.side_hit_count].x0 = 114;
                 g_mskin.side_hits[g_mskin.side_hit_count].x1 = 342;
@@ -267,10 +267,10 @@ static void draw_dk_sidebar(int sidx, bool main_focused) {
             }
         }
         char fitted[128];
-        gfx_fit_text(fitted, sizeof(fitted), labels[i], is_fx ? 17 : 20, DK_SIDE_W - 68.0f);
+        gfx_fit_text(fitted, sizeof(fitted), labels[i], 20, DK_SIDE_W - 68.0f);
         unsigned int tcol = is_fx ? ((i == sidx) ? gfx_rgba(255, 255, 255, 255) : gfx_rgba(205, 210, 222, 235))
                                   : gfx_rgba(255, 255, 255, 255);
-        gfx_draw_text(54.0f, is_fx ? (y + 13.0f) : (y + 2.0f), is_fx ? 17 : 20, tcol, fitted);
+        gfx_draw_text(54.0f, is_fx ? (y + 11.0f) : (y + 2.0f), 20, tcol, fitted);
         if (is_fx) {
             gfx_fill_rect(16.0f, y + 48.0f, DK_SIDE_W - 32.0f, 1.0f, gfx_rgba(32, 36, 46, 180));
         } else if (i == 3 || i == 5) {
@@ -384,7 +384,11 @@ void mskin_begin_page(int menu_id, const char *title, int sel, int count, int me
     float cy0 = 80.0f, cy1 = 482.0f;
     if (st == VIEW_XISH) { cy0 = 76.0f; cy1 = 482.0f; }
     else if (st == VIEW_NSWISH) { cy0 = 72.0f; cy1 = 482.0f; }
-    else if (st == VIEW_CARTRIDGE) { cy0 = 82.0f; cy1 = 468.0f; }
+    else if (st == VIEW_CARTRIDGE) {
+        int sidx = (menu_id == 2) ? menu2_sel : mskin_side_row_for_menu(menu_id);
+        cy0 = (sidx >= 0) ? 82.0f : 112.0f;
+        cy1 = 468.0f;
+    }
     else if ((st == VIEW_DECKISH || st == VIEW_FLIXISH)) { cy0 = 80.0f; cy1 = 486.0f; }
     else { cy0 = 80.0f; cy1 = 484.0f; }
     if (!is_preview) {
@@ -403,12 +407,14 @@ void mskin_begin_page(int menu_id, const char *title, int sel, int count, int me
     g_mskin.content_y0 = cy0;
     g_mskin.content_y1 = cy1;
     if (!is_preview && count > 0 && (kind == MSK_SIDE || kind == MSK_DEEP || (kind == MSK_MAIN && !mskin_is_sidebar_style()))) {
-        float base_y = 82.0f;
+        bool cart_no_side = (st == VIEW_CARTRIDGE) && (menu_id != 2) && (mskin_side_row_for_menu(menu_id) < 0);
+        float base_y = cart_no_side ? 112.0f : 82.0f;
         float y0 = base_y + (float)sel * 47.0f;
         float y1 = y0 + 47.0f;
-        float max_scroll = fmaxf(0.0f, (base_y + (float)count * 47.0f) - (cy1 - 2.0f));
+        float bot_lim = cy1 - 8.0f;
+        float max_scroll = fmaxf(0.0f, (base_y + (float)count * 47.0f) - bot_lim);
         float tgt = s_smooth_scroll;
-        if (y1 - tgt > cy1 - 2.0f) tgt = y1 - (cy1 - 2.0f);
+        if (y1 - tgt > bot_lim) tgt = y1 - bot_lim;
         if (y0 - tgt < cy0 + 2.0f) tgt = y0 - (cy0 + 2.0f);
         if (tgt < 0.0f) tgt = 0.0f;
         if (tgt > max_scroll) tgt = max_scroll;
@@ -455,7 +461,7 @@ void mskin_begin_page(int menu_id, const char *title, int sel, int count, int me
             gfx_draw_text(116.0f, 72.0f, 20, p.ink_primary, title);
             gfx_fill_rect(116.0f, 102.0f, 728.0f, 1.0f, p.surface_border);
         }
-        g_mskin.shift_x = (kind == MSK_SIDE || kind == MSK_DEEP) ? 300.0f : 40.0f;
+        g_mskin.shift_x = (sidx >= 0) ? 300.0f : 56.0f;
     } else if ((st == VIEW_DECKISH || st == VIEW_FLIXISH)) {
         gfx_fill_rect(0.0f, 0.0f, 960.0f, 544.0f,
                       ((st == VIEW_FLIXISH || st == VIEW_CARTRIDGE)) ? gfx_rgba(18, 20, 26, 255) : gfx_rgba(14, 16, 20, 255));
@@ -526,13 +532,15 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
     int st = g_app.cfg.ps5ViewStyle;
     MskinKind kind = g_mskin.is_preview ? MSK_SIDE : mskin_kind_for_menu(g_mskin.menu_id);
     float yy = abs_y - g_mskin.scroll;
+    bool cart_side = (st != VIEW_CARTRIDGE) || (g_mskin.menu_id == 2) || (mskin_side_row_for_menu(g_mskin.menu_id) >= 0);
+    if (st == VIEW_CARTRIDGE && !cart_side) yy += 30.0f;
     float press_inset = (selected && !g_mskin.is_preview && input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) ? 10.0f : 0.0f;
     float sh = g_mskin.shift_x;
     float y_box0 = yy - 10.0f;
     float y_box1 = y_box0 + 47.0f;
     float hy0 = y_box0, hy1 = y_box1;
     if (selected && !g_mskin.is_preview) {
-        float tgt_abs = abs_y - 10.0f;
+        float tgt_abs = abs_y + ((st == VIEW_CARTRIDGE && !cart_side) ? 30.0f : 0.0f) - 10.0f;
         if (s_row_hl_y < 0.0f) s_row_hl_y = tgt_abs;
         else {
             float hd = tgt_abs - s_row_hl_y;
@@ -553,11 +561,11 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
     }
     if (y_box1 <= cy0 || y_box0 >= cy1) return;
     if (!g_mskin.is_preview && g_mskin.row_hit_count < 64 && row_idx >= 0) {
-        float hx0 = (st == VIEW_CARTRIDGE) ? 372.0f
+        float hx0 = (st == VIEW_CARTRIDGE) ? (cart_side ? 372.0f : 116.0f)
                   : (st == VIEW_NSWISH && kind == MSK_SIDE) ? 350.0f
                   : (st == VIEW_XISH && kind == MSK_SIDE) ? XS_TX0
                   : ((st == VIEW_DECKISH || st == VIEW_FLIXISH) && kind == MSK_SIDE) ? (DK_SIDE_W + 8.0f) : 60.0f;
-        float hx1 = (st == VIEW_CARTRIDGE) ? 836.0f : ((st == VIEW_XISH) ? XS_TX1 : (st == VIEW_NSWISH ? 896.0f : 900.0f));
+        float hx1 = (st == VIEW_CARTRIDGE) ? (cart_side ? 836.0f : 844.0f) : ((st == VIEW_XISH) ? XS_TX1 : (st == VIEW_NSWISH ? 896.0f : 900.0f));
         float hy0 = fmaxf(cy0, y_box0);
         float hy1 = fminf(cy1, y_box1);
         if (hy1 > hy0 + 4.0f) {
@@ -579,7 +587,8 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
     gfx_set_clip(0, (int)cy0, 960, (int)(cy1 - cy0));
     if (st == VIEW_CARTRIDGE) {
         CartThemePalette p; ui_cart_palette(&p);
-        float bx0 = 372.0f, bx1 = 836.0f;
+        float bx0 = cart_side ? 372.0f : 116.0f;
+        float bx1 = cart_side ? 836.0f : 844.0f;
         bool on = (selected && !g_mskin.is_preview);
         if (on) {
             float g_ry = hy0 + 4.0f;
@@ -587,7 +596,7 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
         }
         float ry = yy - 6.0f;
         unsigned int ink = on ? p.pill_text : (dimmed ? ui_alpha_mul(p.ink_muted, 0.65f) : p.ink_primary);
-        gfx_draw_text_clipped(bx0 + 18.0f, GFX_TEXT_MID(ry + 19.0f, 16), 240.0f, 16, ink, lbl_clean);
+        gfx_draw_text_clipped(bx0 + 18.0f, GFX_TEXT_MID(ry + 19.0f, 20), cart_side ? 240.0f : 440.0f, 20, ink, lbl_clean);
         if (icon) {
             gfx_draw_image_scaled(icon, bx1 - 42.0f, ry + 8.0f, 22.0f, 22.0f, ink | 0xFF000000U);
         }
@@ -595,7 +604,7 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
             float vx = 640.0f;
             ui_ps5_round_rect(vx, ry + 3.0f, bx1 - 6.0f, ry + 35.0f, 16, on ? ui_alpha_mul(p.pill_text, 0.16f) : p.surface_border);
             if (!on) ui_ps5_round_rect(vx + 1.0f, ry + 4.0f, bx1 - 7.0f, ry + 34.0f, 15, p.surface_alt);
-            gfx_draw_text_clipped(vx + 16.0f, GFX_TEXT_MID(ry + 19.0f, 15), (bx1 - 46.0f) - vx, 15, ink, value);
+            gfx_draw_text_clipped(vx + 16.0f, GFX_TEXT_MID(ry + 19.0f, 18), (bx1 - 46.0f) - vx, 18, ink, value);
             if (is_dd) mskin_draw_dropdown_caret(bx1 - 28.0f, ry + 17.0f, ink);
         }
     } else if (st == VIEW_PSISH) {
@@ -768,12 +777,6 @@ static vita2d_texture *fh_inv_tex(vita2d_texture *t) {
 void mskin_draw_footer_hints(const MskinFooterItem *items, int count, bool dk_style) {
     float xr = 924.0f;
     unsigned int col = dk_style ? gfx_rgba(240, 244, 250, 255) : gfx_rgba(245, 248, 255, 255);
-    bool inv = false;
-    if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) {
-        CartThemePalette cp; ui_cart_palette(&cp);
-        col = cp.ink_primary;
-        inv = ((col & 0xFF) * 299 + ((col >> 8) & 0xFF) * 587 + ((col >> 16) & 0xFF) * 114) / 1000 < 128;
-    }
     for (int i = 0; i < count; i++) {
         if (!items[i].label || !items[i].label[0]) continue;
         bool pressed = ui_hint_is_pressed(items[i].icon);
@@ -791,8 +794,9 @@ void mskin_draw_footer_hints(const MskinFooterItem *items, int count, bool dk_st
             float iy = 508.0f + (20.0f - ih) * 0.5f + 1.0f + dy;
             float dw = iw * sc, dh = ih * sc;
             vita2d_texture *ic = (vita2d_texture *)items[i].icon;
-            if (inv) ic = fh_inv_tex(ic);
-            gfx_draw_image_scaled(ic, tx - 8.0f - iw + (iw - dw) * 0.5f, iy + (ih - dh) * 0.5f, dw, dh, inv ? 0xFFFFFFFFu : col);
+            float icx = tx - 8.0f - iw + (iw - dw) * 0.5f;
+            float icy = iy + (ih - dh) * 0.5f;
+            gfx_draw_image_scaled(ic, icx, icy, dw, dh, col);
         }
         xr = tx - 8.0f - iw - 32.0f;
     }
@@ -847,8 +851,9 @@ void mskin_end_page(int visible_rows_ps5, int scroll_idx_ps5, int total_rows_ps5
     float cy1 = g_mskin.content_y1;
     float vis_h = cy1 - cy0;
     float total_h = (float)tot * 47.0f;
-    float base_y = 82.0f;
-    float max_scroll = (base_y + total_h) - (cy1 - 2.0f);
+    bool cart_no_side = (st == VIEW_CARTRIDGE) && (g_mskin.menu_id != 2) && (mskin_side_row_for_menu(g_mskin.menu_id) < 0);
+    float base_y = cart_no_side ? 112.0f : 82.0f;
+    float max_scroll = (base_y + total_h) - (cy1 - 8.0f);
     if (tot > 0 && max_scroll > 2.0f && vis_h > 40.0f) {
         float track_y = cy0 + 4.0f;
         float track_h = vis_h - 8.0f;
@@ -1529,7 +1534,12 @@ void mskin_dd_draw(void) {
                 }
             }
             if (selected && st == VIEW_CARTRIDGE) { CartThemePalette p; ui_cart_palette(&p); item_col = p.pill_text; }
-            gfx_draw_text(tx, st == VIEW_CARTRIDGE ? GFX_TEXT_MID(y + rowH * 0.5f, 21) : y + 7.0f, 21, ui_alpha_mul(item_col, row_stagger), fitted);
+            float ty_txt = st == VIEW_CARTRIDGE ? GFX_TEXT_MID(y + rowH * 0.5f, 21) : y + 7.0f;
+            if (o->font_override > 0) {
+                gfx_draw_text_font((MfFontId)(o->font_override - 1), tx, ty_txt, 21, ui_alpha_mul(item_col, row_stagger), fitted);
+            } else {
+                gfx_draw_text(tx, ty_txt, 21, ui_alpha_mul(item_col, row_stagger), fitted);
+            }
             if (s_dd.multi) {
                 float bx = x1b - 40.0f;
                 float by = y + (rowH - 22.0f) * 0.5f;

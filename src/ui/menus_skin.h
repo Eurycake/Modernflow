@@ -76,6 +76,7 @@ typedef struct {
     bool has_rgb;
     bool checked;
     bool none;
+    uint8_t font_override;
 } MskinDdOpt;
 typedef void (*MskinDdCommitFn)(int selected_idx_1based, void *user);
 typedef void (*MskinDdToggleFn)(const MskinDdOpt *opts, int count, void *user);

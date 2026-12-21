@@ -42,7 +42,6 @@
 #define DK_RECENT_N   6
 #define DK_HMAX       3
 #define DK_PAGE_DROP  208.0f
-#define DK_ROW_DROP   208.0f
 #define STORE_PANEL_W 300.0f
 static float s_hz = 1.0f;
 static bool  s_hero = true;
@@ -93,7 +92,7 @@ static int s_fx_def_n = 0;
 static int s_fx_def_start = -2, s_fx_def_cols = -1;
 static void fx_make_tab_defs(void) {
     int start_sc = g_app.cfg.startCategory;
-    if (start_sc < 0) start_sc = 0;
+    if (start_sc < 0 || start_sc == 50) start_sc = 0;
     s_fx_def_start = g_app.cfg.startCategory;
     s_fx_def_cols = g_app.collection_count;
     int n = 0;
@@ -333,9 +332,9 @@ static void draw_store_menu_icon(int idx, float x, float y, unsigned int col) {
 static const char *store_menu_lbl(int idx) {
     switch (idx) {
         case 0: return lang_get(LK_Home);
-        case 1: return "Library";
+        case 1: return lang_get(LK_Library);
         case 2: return lang_get(LK_Store);
-        case 3: return "Files";
+        case 3: return lang_get(LK_Files);
         case 4: return lang_get(LK_Search);
         case 5: return lang_get(LK_Settings);
         case 6: return "PSVita Settings";
@@ -425,7 +424,7 @@ static void draw_store_overlay_and_footer(void) {
             unsigned int col = sel ? white : gfx_rgba(205, 210, 222, 235);
             unsigned int icol = sel ? acc : ui_steam_accent(220);
             draw_store_menu_icon(i, px + 18.0f, y1 + 5.0f, icol);
-            gfx_draw_text(px + 66.0f, y1 + 7.0f, 16, col, store_menu_lbl(i));
+            gfx_draw_text(px + 66.0f, y1 + 4.0f, 22, col, store_menu_lbl(i));
             gfx_draw_text_clipped(px + 66.0f, y1 + 27.0f, STORE_PANEL_W - 92.0f, 11, gfx_rgba(130, 138, 154, 225), s_sub[i]);
             gfx_fill_rect(px + 16.0f, y1 + 52.0f, STORE_PANEL_W - 32.0f, 1.0f, gfx_rgba(32, 36, 46, 180));
             s_store_items[i] = (UiHitRect){(int)px, (int)y1, (int)(px + STORE_PANEL_W), (int)(y1 + 50), i};
@@ -457,9 +456,9 @@ static void draw_store_overlay_and_footer(void) {
             float p3w = (float)gfx_text_width("SELECT", 12) + 16.0f;
             float p4w = (float)gfx_text_width("START", 12) + 16.0f;
             float l1w = (float)gfx_text_width("Grid", 13);
-            float l2w = (float)gfx_text_width("Category", 13);
-            float l3w = (float)gfx_text_width("Search", 13);
-            float l4w = (float)gfx_text_width("Menu", 13);
+            float l2w = (float)gfx_text_width(lang_get(LK_Category), 13);
+            float l3w = (float)gfx_text_width(lang_get(LK_Search), 13);
+            float l4w = (float)gfx_text_width(lang_get(LK_Menu), 13);
             float g1 = 8.0f, g2 = 20.0f;
             float tot = (p1w + g1 + l1w) + g2 + (p2w + g1 + l2w) + g2 + (p3w + g1 + l3w) + g2 + (p4w + g1 + l4w);
             float hx = floorf((SCREEN_W - tot) * 0.5f);
@@ -472,15 +471,15 @@ static void draw_store_overlay_and_footer(void) {
             gfx_draw_text_center(hx + p2w * 0.5f, py + 5.0f, 12, white, "L / R");
             g_ui.pill_hits[4] = (UiHitRect){(int)(hx - 2), (int)BAR_Y, (int)(hx + p2w * 0.5f), 544, 4};
             g_ui.pill_hits[3] = (UiHitRect){(int)(hx + p2w * 0.5f), (int)BAR_Y, (int)(hx + p2w + 2), 544, 3};
-            gfx_draw_text(hx + p2w + g1, ty, 13, lbl_col, "Category");
+            gfx_draw_text(hx + p2w + g1, ty, 13, lbl_col, lang_get(LK_Category));
             hx += p2w + g1 + l2w + g2;
             ui_ps5_round_rect(hx, py, hx + p3w, py + ph, 6, pill_bg);
             gfx_draw_text_center(hx + p3w * 0.5f, py + 5.0f, 12, white, "SELECT");
-            gfx_draw_text(hx + p3w + g1, ty, 13, lbl_col, "Search");
+            gfx_draw_text(hx + p3w + g1, ty, 13, lbl_col, lang_get(LK_Search));
             hx += p3w + g1 + l3w + g2;
             ui_ps5_round_rect(hx, py, hx + p4w, py + ph, 6, pill_bg);
             gfx_draw_text_center(hx + p4w * 0.5f, py + 5.0f, 12, white, "START");
-            gfx_draw_text(hx + p4w + g1, ty, 13, lbl_col, "Menu");
+            gfx_draw_text(hx + p4w + g1, ty, 13, lbl_col, lang_get(LK_Menu));
             g_ui.top_store_hit = (UiHitRect){(int)(hx - 4), (int)BAR_Y, (int)(hx + p4w + g1 + l4w + 4), 544, 1};
         }
     }

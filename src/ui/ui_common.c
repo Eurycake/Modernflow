@@ -1047,7 +1047,6 @@ void ui_preload_nearby_art(const GameList *list, int sel_idx, int cover_shape, b
 #undef PRE_COVER
 }
 static bool preloader_cat_selectable(int sc) {
-    if (sc == 49) return false;
     if (!config_is_category_visible(sc)) return false;
     if (sc == 0) return true;
     GameList *gl = cache_get_raw_category_list(sc);
@@ -1176,8 +1175,10 @@ void ui_category_preloader_tick(void) {
         if (is_current) {
             int max_g = is_bg_phase ? ((list->count < 10) ? list->count : 10) : list->count;
             limit = max_g * 2;
+            if (!is_bg_phase && limit > 128) limit = 128;
         } else {
             limit = list->count;
+            if ((s_pre_phase == 2 || s_pre_phase == 3) && limit > 64) limit = 64;
         }
         if (s_pre_phase == 6 && limit > 12) limit = 12;
         if (s_pre_cursor >= limit) {
@@ -2685,7 +2686,6 @@ void ui_fling_tick(int seq_total) {
     }
 }
 static bool is_category_selectable_now(int sc) {
-    if (sc == 49) return false;
     if (!config_is_category_visible(sc)) return false;
     if (sc == 0) return true;
     GameList *gl = cache_get_raw_category_list(sc);
@@ -3263,7 +3263,7 @@ void ui_dl_progress_end(void) {
     net_set_progress_cb(NULL);
     sgdb_set_stage_cb(NULL);
 }
-void ui_download_all_missing_artwork(int mode) {
+void ui_download_missing_artwork_for_cat(int mode, int cat) {
     bool lost = false;
     if (!net_is_wifi_enabled()) {
         ui_no_connection_popup();
@@ -3275,12 +3275,21 @@ void ui_download_all_missing_artwork(int mode) {
         input_msg_alert(lang_get(LK_Download_no_key_note));
         return;
     }
+    GameList *cat_list = (cat > 0) ? cache_get_raw_category_list(cat) : NULL;
+    if (cat > 0 && (!cat_list || cat_list->count <= 0)) {
+        input_msg_alert("No games in this category.");
+        return;
+    }
     bool cart_replace = false;
     if (mode == 0 || mode == 6)
         cart_replace = cart_replace_confirm("Games that already have cart art will be\nre-downloaded and their cart art replaced.\nReplace existing cart art?");
     net_clear_last_error();
     int total = 0;
-    for (int t = 0; t < 48; t++) total += g_app.by_apptype[t].count;
+    if (cat > 0) {
+        total = cat_list->count;
+    } else {
+        for (int t = 0; t < 48; t++) total += g_app.by_apptype[t].count;
+    }
     int done_i = 0;
     int got = 0;
     bool cancelled = false;
@@ -3288,9 +3297,11 @@ void ui_download_all_missing_artwork(int mode) {
     uint32_t cancel_btn = g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CROSS : SCE_CTRL_CIRCLE;
     net_clear_cancel();
     ui_dl_set_cancelable(true);
-    for (int t = 0; t < 48 && !cancelled; t++) {
-        for (int i = 0; i < g_app.by_apptype[t].count; i++) {
-            GameEntry *g = &g_app.by_apptype[t].items[i];
+    int nlists = (cat > 0) ? 1 : 48;
+    for (int t = 0; t < nlists && !cancelled; t++) {
+        GameList *lst = (cat > 0) ? cat_list : &g_app.by_apptype[t];
+        for (int i = 0; i < lst->count; i++) {
+            GameEntry *g = &lst->items[i];
             ui_dl_progress_item(done_i++, total, g->apptitle);
             input_update(g_app.cfg.setSwap_X_O_buttons != 0);
             if (s_dl_cancelled || input_cancel_pressed() || input_held(cancel_btn)) { cancelled = true; break; }
@@ -3355,6 +3366,9 @@ void ui_download_all_missing_artwork(int mode) {
     }
     if (lost) ui_no_connection_popup();
     else input_msg_alert(msg);
+}
+void ui_download_all_missing_artwork(int mode) {
+    ui_download_missing_artwork_for_cat(mode, 0);
 }
 void ui_purge_all_artwork(void) {
     ui_invalidate_logo_cache();
@@ -3551,11 +3565,18 @@ void ui_show_initial_boot_splash(void) {
     ui_ps5_round_rect(px - 1.0f, py - 1.0f, px + pw + 1.0f, py + ph + 1.0f, 17, gfx_rgba(255, 255, 255, 58));
     ui_ps5_round_rect(px, py, px + pw, py + ph, 16, gfx_rgba(14, 19, 32, 232));
     draw_8dot_spinner(SCREEN_W * 0.5f, py + 36.0f, 13.0f, 3.0f);
-    gfx_draw_text_center(SCREEN_W * 0.5f, py + 62.0f, 23, gfx_rgba(255, 255, 255, 255), lang_get(LK_Setting_up));
-    gfx_draw_text_center(SCREEN_W * 0.5f, py + 94.0f, 16, gfx_rgba(196, 212, 236, 255), lang_get(LK_Preparing_scan));
-    gfx_fill_rect(px + 32.0f, py + 128.0f, pw - 64.0f, 1.0f, gfx_rgba(255, 255, 255, 24));
-    gfx_draw_text_center(SCREEN_W * 0.5f, py + 148.0f, 15, gfx_rgba(164, 184, 214, 255),
-                         lang_get(LK_Runs_once_note));
+    {
+        const char *t1 = lang_get(LK_Setting_up);
+        const char *t2 = lang_get(LK_Preparing_scan);
+        const char *t3 = lang_get(LK_Runs_once_note);
+        if (!t1 || !t1[0]) t1 = "Setting up ModernFlow...";
+        if (!t2 || !t2[0]) t2 = "Preparing to scan your games. Please wait...";
+        if (!t3 || !t3[0]) t3 = "This only runs once on first launch.";
+        gfx_draw_text_center(SCREEN_W * 0.5f, py + 62.0f, 23, gfx_rgba(255, 255, 255, 255), t1);
+        gfx_draw_text_center(SCREEN_W * 0.5f, py + 94.0f, 16, gfx_rgba(196, 212, 236, 255), t2);
+        gfx_fill_rect(px + 32.0f, py + 128.0f, pw - 64.0f, 1.0f, gfx_rgba(255, 255, 255, 24));
+        gfx_draw_text_center(SCREEN_W * 0.5f, py + 148.0f, 15, gfx_rgba(164, 184, 214, 255), t3);
+    }
     gfx_end_frame();
     sys_sleep_ms(70);
     }
@@ -3691,6 +3712,36 @@ void ui_no_connection_popup(void) {
     int sel = 0;
     ui_themed_popup("No Connection", "No internet connection.\nCheck your Wi-Fi and try again.", ok_row, 1, &sel);
 }
+static void draw_cancel_hint_inline(float y) {
+    const char *clbl = lang_get(LK_Hold_O_cancel_save);
+    if (!clbl || !clbl[0]) clbl = "Hold O to Cancel & Save Progress";
+    const char *tok = strstr(clbl, " O ");
+    const float icon_sz = 18.0f;
+    const float gap = 6.0f;
+    const unsigned int col = gfx_rgba(196, 212, 236, 255);
+    if (tok && g_ui_assets.btn_o) {
+        size_t pre_len = (size_t)(tok - clbl);
+        if (pre_len > 127) pre_len = 127;
+        char pre[128];
+        memcpy(pre, clbl, pre_len);
+        pre[pre_len] = '\0';
+        const char *suf = tok + 3;
+        float w_pre = (float)gfx_text_width(pre, 15);
+        float w_suf = (float)gfx_text_width(suf, 15);
+        float total_w = w_pre + gap + icon_sz + gap + w_suf;
+        float x = SCREEN_W * 0.5f - total_w * 0.5f;
+        gfx_draw_text(x, y, 15, col, pre);
+        gfx_draw_image_scaled(g_ui_assets.btn_o, x + w_pre + gap, y - 1.0f, icon_sz, icon_sz, 0xFFFFFFFFU);
+        gfx_draw_text(x + w_pre + gap + icon_sz + gap, y, 15, col, suf);
+    } else {
+        float tw = (float)gfx_text_width(clbl, 15);
+        float tx = SCREEN_W * 0.5f - tw * 0.5f + 12.0f;
+        if (g_ui_assets.btn_o) {
+            gfx_draw_image_scaled(g_ui_assets.btn_o, tx - 24.0f, y - 1.0f, icon_sz, icon_sz, 0xFFFFFFFFU);
+        }
+        gfx_draw_text(tx, y, 15, col, clbl);
+    }
+}
 void ui_render_scan_progress(int done, int total, const char *status_text) {
     gfx_begin_frame();
     if (s_initial_setup_mode) {
@@ -3726,8 +3777,12 @@ void ui_render_scan_progress(int done, int total, const char *status_text) {
             snprintf(pc, sizeof(pc), "%d%%", (int)(frac * 100.0f));
             gfx_draw_text(px + pw - 72.0f, py + 22.0f, 17, gfx_rgba(255, 255, 255, 255), pc);
         }
-        gfx_draw_text_center(SCREEN_W * 0.5f, py + 156.0f, 15, gfx_rgba(164, 184, 214, 255),
-                             lang_get(LK_Runs_once_note));
+        if (s_dl_progress_cancelable) {
+            draw_cancel_hint_inline(py + 156.0f);
+        } else {
+            gfx_draw_text_center(SCREEN_W * 0.5f, py + 156.0f, 15, gfx_rgba(164, 184, 214, 255),
+                                 lang_get(LK_Runs_once_note));
+        }
     } else {
         draw_8dot_spinner(px + 42.0f, py + 38.0f, 11.0f, 2.6f);
         gfx_draw_text(px + 70.0f, py + 22.0f, 21, ui_text_primary(), "ModernFlow");
@@ -3745,13 +3800,7 @@ void ui_render_scan_progress(int done, int total, const char *status_text) {
             gfx_draw_text(px + pw - 72.0f, py + 22.0f, 17, ui_text_primary(), pc);
         }
         if (s_dl_progress_cancelable) {
-            const char *clbl = lang_get(LK_Hold_O_cancel_save);
-            float tw = (float)gfx_text_width(clbl, 15);
-            float tx = SCREEN_W * 0.5f - tw * 0.5f + 12.0f;
-            if (g_ui_assets.btn_o) {
-                gfx_draw_image_scaled(g_ui_assets.btn_o, tx - 24.0f, py + 118.0f, 18.0f, 18.0f, 0xFFFFFFFFU);
-            }
-            gfx_draw_text(tx, py + 118.0f, 15, gfx_rgba(196, 212, 236, 255), clbl);
+            draw_cancel_hint_inline(py + 118.0f);
         }
     }
     gfx_end_frame();

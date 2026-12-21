@@ -314,10 +314,21 @@ static int get_circle_items(int *out_cats, int max_cats, int *out_cur) {
     int n = 0;
     out_cats[n++] = -3;
     int cur = 0;
-    for (int c = 0; c <= 49 && n < max_cats - 1; c++) {
-        if (c == 49 || !config_is_category_visible(c)) continue;
+    if (n < max_cats - 1 && config_is_category_visible(0)) {
+        if (g_app.current_category == 0) cur = n;
+        out_cats[n++] = 0;
+    }
+    if (n < max_cats - 1 && (config_is_category_visible(49) || g_app.current_category == 49)) {
+        GameList *rec = cache_get_raw_category_list(49);
+        if ((rec && rec->count > 0) || g_app.current_category == 49) {
+            if (g_app.current_category == 49) cur = n;
+            out_cats[n++] = 49;
+        }
+    }
+    for (int c = 1; c <= 48 && n < max_cats - 1; c++) {
+        if (!config_is_category_visible(c)) continue;
         GameList *raw = cache_get_raw_category_list(c);
-        if (c != 0 && (!raw || raw->count == 0)) continue;
+        if (!raw || raw->count == 0) continue;
         if (c == g_app.current_category) cur = n;
         out_cats[n++] = c;
     }
@@ -328,6 +339,25 @@ static int get_circle_items(int *out_cats, int max_cats, int *out_cur) {
     out_cats[n++] = -1;
     *out_cur = cur;
     return n;
+}
+static void nsw_step_circle_category(int dir) {
+    int cats[64], cur_c = 0;
+    int cn = get_circle_items(cats, 64, &cur_c);
+    int real_cats[64], real_idx[64], rn = 0, rcur = -1;
+    for (int i = 0; i < cn; i++) {
+        if (cats[i] < 0) continue;
+        if (i == cur_c) rcur = rn;
+        real_cats[rn] = cats[i];
+        real_idx[rn] = i;
+        rn++;
+    }
+    if (rn <= 1) return;
+    if (rcur < 0) rcur = 0;
+    int next = (rcur + dir) % rn;
+    if (next < 0) next += rn;
+    ui_select_category(real_cats[next]);
+    g_ui.nsw_csel = real_idx[next];
+    audio_play_click();
 }
 void ui_nsw_draw_card_icon(float x, float y) {
     static vita2d_texture *tex;
@@ -1010,8 +1040,8 @@ void view_nswish_draw(void) {
                             float sc = fminf(inner / (float)iw, inner / (float)ih);
                             float dw = floorf((float)iw * sc + 0.5f), dh = floorf((float)ih * sc + 0.5f);
                             unsigned int tcol = white;
-                            if (c != -1 && i == 1) tcol = gfx_rgba(240, 100, 70, 255);
-                            else if (c != -1 && i == 2) tcol = gfx_rgba(44, 150, 230, 255);
+                            if (c == 0) tcol = gfx_rgba(240, 100, 70, 255);
+                            else if (c == 1) tcol = gfx_rgba(44, 150, 230, 255);
                             gfx_draw_image_scaled(ic, cxp + floorf((csz - dw) * 0.5f), cyp + floorf((csz - dh) * 0.5f), dw, dh, tcol);
                         }
                     }
@@ -1168,7 +1198,7 @@ void view_nswish_update(void) {
     if (input_pressed(SCE_CTRL_START))  { audio_play_click(); g_app.show_menu = 2; return; }
     if (input_pressed(SCE_CTRL_SELECT)) { ui_open_search(); return; }
     if (is_cart && input_pressed(SCE_CTRL_SQUARE)) {
-        ui_step_category(input_held(SCE_CTRL_DOWN) ? -1 : 1);
+        nsw_step_circle_category(input_held(SCE_CTRL_DOWN) ? -1 : 1);
         return;
     }
     if (input_cancel_pressed() && ui_clear_search()) return;
@@ -1300,8 +1330,8 @@ void view_nswish_update(void) {
                 else if (total > 0) { audio_play_click(); g_app.show_menu = 1; }
                 return;
             }
-            if (hit_rect(&g_ui.pill_hits[3], tx, ty)) { ui_step_category(is_cart ? 1 : -1); return; }
-            if (!is_cart && hit_rect(&g_ui.pill_hits[4], tx, ty)) { ui_step_category(1); return; }
+            if (hit_rect(&g_ui.pill_hits[3], tx, ty)) { nsw_step_circle_category(is_cart ? 1 : -1); return; }
+            if (!is_cart && hit_rect(&g_ui.pill_hits[4], tx, ty)) { nsw_step_circle_category(1); return; }
             for (int i = 0; i < g_ui.recent_hit_count; i++) {
                 if (hit_rect(&g_ui.recent_hits[i], tx, ty)) {
                     int ri = g_ui.recent_hits[i].val;
@@ -1353,8 +1383,8 @@ void view_nswish_update(void) {
         if (input_pressed(SCE_CTRL_LTRIGGER)) { ui_jump_alpha(-1); return; }
         if (input_pressed(SCE_CTRL_RTRIGGER)) { ui_jump_alpha(1); return; }
     } else {
-        if (input_pressed(SCE_CTRL_LTRIGGER)) { ui_step_category(-1); return; }
-        if (input_pressed(SCE_CTRL_RTRIGGER)) { ui_step_category(1); return; }
+        if (input_pressed(SCE_CTRL_LTRIGGER)) { nsw_step_circle_category(-1); return; }
+        if (input_pressed(SCE_CTRL_RTRIGGER)) { nsw_step_circle_category(1); return; }
     }
     if (input_pressed(SCE_CTRL_SQUARE)) { ui_open_search(); return; }
     if (!is_cart && g_ui.nsw_focus == 2) {

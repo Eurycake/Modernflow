@@ -279,7 +279,7 @@ static void draw_ps5_top_overlay(void) {
     unsigned int fp = ui_fade_color(gfx_rgba(255, 255, 255, 55), he);
     const char *title = cat_get_label(g_app.current_category);
     const char *lab   = lang_get(LK_Store);
-    const char *flab  = "Files";
+    const char *flab  = lang_get(LK_Files);
     int tw = gfx_text_width(title, 22);
     int sw = gfx_text_width(lab, 22);
     int fw2 = gfx_text_width(flab, 22);
