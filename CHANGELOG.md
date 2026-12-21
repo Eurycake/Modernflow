@@ -1,3 +1,49 @@
+## v0.6.0 - 2026-12-21
+
+Bumped from `v0.5.7` to `v0.6.0` because this release introduces major new features and redesigns alongside stability fixes, not just a minor patch.
+
+### What's New
+- **ReBOX arcade & core switching:**
+  - Added direct arcade ROM launching into [ReBOX](https://github.com/Reyanon/ReBOX/releases) (v1.2.0+) via `ux0:data/rebox/rbx_game` for FBA, MAME 2003+, MAME 2000, and Neo Geo.
+  - Added a `Core:` option inside each game's Details menu under the `Category` tab across all themes, with a themed popup to apply the core to **This game only** or the **Whole category**.
+- **Auto-detect ROM folders:**
+  - Added **Auto-Detect (All Subfolders)** as the first option in **Game directories**. Pick a single root folder and ModernFlow scans up to 4 subfolders deep and categorizes ROMs automatically.
+- **Artwork downloads & per-theme artwork:**
+  - Added **per-category artwork download** — after selecting an artwork type in Settings, choose **All** or any non-empty console category, Favorites, Recently Played, or Collection.
+  - Added a two-field themed **Download Artwork** popup with an editable **Search Name** and fuzzy-matched **Game System** field using the theme's keyboard and palette.
+  - Added per-theme scoping for Portrait, Background, and Enlarged artwork with a themed **This theme only / All themes** modal.
+- **Recents everywhere & Last Played startup:**
+  - Enabled **Recently Played** across all 6 themes and in **Startup Category**.
+  - Added **Last Played Game** to **Startup Category** to reopen directly on the last game you played.
+- **Built-in debug log:**
+  - Added a dedicated **Debug log** page under **System Preferences** (`ux0:/data/ModernFlow/debug_log.txt`, off by default, themed for light/dark mode) to capture scans, folder browsing, frame spikes, and GPU stalls.
+- **Plugins page redesign:**
+  - Added direct ON/OFF toggles for installed plugins with `ur0:/ux0:tai/` detection, dimmed/skipped uninstalled entries, mutual exclusion across return-to-launcher plugins, and separate **Configure App** buttons.
+- **Languages:**
+  - Re-enabled **Traditional Chinese** (`CN_T`) and **Simplified Chinese** (`CN_S`), and added 42 new localized menu labels across all 22 `.mfl` language packs.
+
+### Fixes
+- **Stability & performance:**
+  - Lowered the texture cache budget (`88 MB` to `48 MB`) and capped active cover preloading (`128`) for safer memory headroom and fewer out-of-memory crashes.
+  - Replaced `memmove()` in `async_tex_preload()` with an `O(1)` FIFO ring queue to reduce stuttering on large libraries.
+  - Added live progress reporting and debug log breadcrumbs to PSP/PS1, all ROM category scanners, and Auto-Detect scanning, plus tightened CSO offset-table limits (`2,000,000` to `524,288` blocks).
+  - Fixed **Auto-Detect** ROM folder saving/loading (`AUTO_MIXED`), enabled subfolder scanning (up to 4 levels deep) across all ROM categories, and added content/header validation for `.md` (Genesis/Mega Drive), `.col` (ColecoVision), `.vec` (Vectrex), and `.zip` archives plus arcade database lookup so non-ROM files are skipped without hardcoded paths.
+  - Made **Uninstall** on non-Vita/PSM games (ROMs, PSP, PS1, etc.) remove only the launcher entry without deleting files from storage.
+  - Fixed the blank first-boot splash box (missing text before language loading) and added an inline **O** cancel hint during initial setup artwork downloads.
+- **Languages & fonts:**
+  - Fixed blank language names in the dropdown (such as **한국어**) with per-option font rendering.
+  - Kept English text and keyboard keys sharp via `FONT_MAIN` when Japanese, Chinese, or Korean is active.
+  - Matched **Flixish** and **Cartridge** font sizes (Settings sidebar, Cartridge rows, START menu list, Game Details) closer to **PSish** and **DECKish**.
+- **Themes & UI layout:**
+  - General UI, alignment, scrolling, and light/dark readability improvements across themes and settings menus.
+- **Artwork & plugins:**
+  - Fixed renamed games pulling wrong SteamGridDB artwork (no fallback to Title ID DB or `param.sfo`).
+  - Fixed LaunchBox disc/cartridge platform matching with expanded card parsing and platform verification.
+  - Restored full asset preloading when switching themes.
+  - Fixed **Vita Auto Launcher** detection (`VALC00001`).
+
+- Version bumped to `v0.6.0` (`00.60` in `param.sfo`).
+
 ## v0.5.7 - 2026-12-19
 
 Fixes heavy stuttering and freezes on large game libraries.

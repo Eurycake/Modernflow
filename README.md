@@ -2,9 +2,9 @@
 
 ModernFlow is a native launcher for the PlayStation Vita, written in C and inspired by **RetroFlow Launcher** and **HexFlow Launcher**. It scans your games, displays them across six customizable view styles, and launches them directly.
 
-- Version: v0.5.7
+- Version: v0.6.0
 - Title ID: `MODFLWC01`
-- App version in the VPK: `00.57`
+- App version in the VPK: `00.60`
 - Language: C, built with VitaSDK
 
 ## Screenshots
@@ -29,22 +29,21 @@ ModernFlow is a native launcher for the PlayStation Vita, written in C and inspi
 You can change the view, the theme, the cover shape, the background and the
 plugins in the settings menu.
 
-## Changes in v0.5.7
+## Changes in v0.6.0
 
-Fixes heavy stuttering and freezes on large game libraries.
+Bumped from `v0.5.7` to `v0.6.0` because this release introduces major new features and redesigns alongside stability fixes, not just a minor patch.
 
-- **Cartridge:** Scrolling is smooth again. Per-tile crop and art-source lookups are cached instead of being rebuilt every frame, and preloading is back to the v0.5.5 behaviour.
-- **Flixish:** Fixed the freeze after a large scan. The "What's New" list was rebuilt several times per frame, so that tab is removed and Flixish now opens on Recents.
-- **Flixish:** Removed the unused bottom row, which still rebuilt its list every frame.
-- **Flixish:** Top category tabs are built once and only refreshed after a settings change, a theme or start-category change, or a rescan.
-- **DECKish:** "What's New" is cached and shows at most the 20 newest games. Older new games stay in your library.
+- **ReBOX & core switching:** Launch arcade games straight into [ReBOX](https://github.com/Reyanon/ReBOX/releases) (v1.2.0+), switch cores inside Game Details (`Category` tab) per game or per category, and auto-detect ROM subfolders from a single root folder.
+- **Artwork & themes:** Download missing artwork per category or for all games, use the new two-field themed **Download Artwork** popup (name + fuzzy system search), scope artwork to one theme or all themes, and enjoy fixed SteamGridDB/LaunchBox matching and full preload on theme switch.
+- **Recents, UI & Plugins:** **Recents** works on every theme with a new **Last Played Game** startup option, redesigned **Plugins** page with native ON/OFF toggles (`VALC00001` detection) and **Configure App** buttons, plus general UI and light/dark readability improvements across themes and settings.
+- **Languages & fonts:** Re-enabled Traditional and Simplified Chinese, added 42 menu strings across all 22 languages, fixed blank dropdown names, kept English/keyboard text sharp in CJK modes, and matched Flixish/Cartridge font sizes to PSish/DECKish.
+- **Debug log & stability:** Added an opt-in **Debug log** page under **System Preferences** (`ux0:/data/ModernFlow/debug_log.txt`), fixed out-of-memory crashes (`48 MB` texture cache, smaller CJK font cache), reduced large-library stutter with an `O(1)` preload ring queue, added live progress reporting and smarter content-based ROM detection across scans (with tighter CSO limits), kept ROM files safe on uninstall, and fixed the first-boot splash text and inline **O** cancel hint.
 
-Special thanks to u/No_Bar3550 for testing this on his PS Vita with his extensive game collection. His feedback made this fix possible.
-See `CHANGELOG.md` for all releases.
+See `CHANGELOG.md` for full details and all releases.
 
 ## Install
 
-1. Download `modernflow_v0.5.7.vpk` from the [Releases](https://github.com/Eurycake/Modernflow/releases) page and copy it to the Vita (for example to `ux0:`).
+1. Download `modernflow_v0.6.0.vpk` from the [Releases](https://github.com/Eurycake/Modernflow/releases) page and copy it to the Vita (for example to `ux0:`).
 2. Open the file in VitaShell to install.
 
 The Vita must run HENkaku / h-encore. The app needs no other files.
@@ -52,7 +51,7 @@ The Vita must run HENkaku / h-encore. The app needs no other files.
 ## How Launching Works
 
 - **PS Vita games & apps:** launched directly by Title ID.
-- **Emulators:** launched directly via `psgm:play` URI arguments (RetroArch, Emu4Vita++, DaedalusX64, Flycast, DSVita, Azahar, FAKE-08, ScummVM, and EasyRPG).
+- **Emulators:** launched directly via `psgm:play` URI arguments ([RetroArch](https://github.com/libretro/RetroArch), [Emu4Vita++](https://github.com/noword/Emu4VitaPlus), [DaedalusX64](https://github.com/Rinnegatamante/DaedalusX64-vitaGL), [Flycast](https://github.com/Rinnegatamante/flycast-vita), [DSVita](https://github.com/Grarak/DSVita), [Azahar](https://github.com/Grarak/azahar), [FAKE-08](https://github.com/jtothebell/fake-08), [ScummVM](https://github.com/scummvm/scummvm), and [EasyRPG](https://github.com/EasyRPG/Player)), or via `ux0:data/rebox/rbx_game` for [ReBOX](https://github.com/Reyanon/ReBOX/releases).
 - **PSP & PS1 games (Adrenaline):** ModernFlow bundles `RetroFlow Adrenaline Launcher.vpk` (Title ID `RETROLNCR`, from [jimbob4000/RetroFlow-Launcher](https://github.com/jimbob4000/RetroFlow-Launcher), MIT) so you can launch PSP and PS1 games without creating separate LiveArea bubbles for every game. ModernFlow writes the game path and Adrenaline settings to `boot.bin` and hands off to `RETROLNCR` → **Adrenaline** (`PSPEMUCFW`). You can install it from **Settings > Scanning & Emulators**, or when prompted on first PSP/PS1 launch.
 
 ## How the Plugins Work
@@ -155,6 +154,18 @@ ModernFlow is licensed under the **MIT License** ([LICENSE](LICENSE)).
 - **BetterTrackPlug** (`assets/payloads/plugins/BetterTrackPlug.skprx`) — [FMudanyali](https://github.com/FMudanyali/BetterTrackPlug) | GPL-3.0
 - **AutoBoot** (`assets/payloads/plugins/AutoBoot.suprx`) — [Rinnegatamante](https://github.com/Rinnegatamante/AutoBoot) | GPL-3.0
 - **ModernflowReturn** (`assets/payloads/modernflow_return/ModernflowReturn.suprx`) — Eurycake | MIT License
+
+### Supported External Emulators *(not bundled in VPK)*
+- **[RetroArch](https://github.com/libretro/RetroArch)** — libretro
+- **[Emu4Vita++](https://github.com/noword/Emu4VitaPlus)** — noword
+- **[ReBOX](https://github.com/Reyanon/ReBOX)** — Reyanon *(special thanks for adding `rbx_game` launch support)*
+- **[DaedalusX64-vitaGL](https://github.com/Rinnegatamante/DaedalusX64-vitaGL)** — Rinnegatamante
+- **[Flycast Vita](https://github.com/Rinnegatamante/flycast-vita)** — Rinnegatamante
+- **[DSVita](https://github.com/Grarak/DSVita)** — Grarak
+- **[Azahar](https://github.com/Grarak/azahar)** — Grarak
+- **[FAKE-08](https://github.com/jtothebell/fake-08)** — jtothebell
+- **[ScummVM](https://github.com/scummvm/scummvm)** — ScummVM Team
+- **[EasyRPG Player](https://github.com/EasyRPG/Player)** — EasyRPG Team
 
 ### Bundled Assets, Fonts, Audio & Artwork Sources
 - **Original 3D Cartridges & Discs** (`assets/cart_25d/`, `assets/meshes/`) — All 3D cartridge and UMD disc models, front/back/side/bottom textures, and label cutouts were custom-made specifically for ModernFlow ([Eurycake](https://github.com/Eurycake/Modernflow)) | MIT License
