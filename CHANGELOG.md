@@ -1,3 +1,12 @@
+## v0.6.1 - 2026-12-21
+
+Hotfix release for `v0.6.0`.
+
+### Fixes
+- **Startup Category:** Fixed **Startup Category** (such as **Recently Played**) resetting back to **All** on launch when unplayed games remained in `new_games.dat`. Newly added games now only trigger startup focus on the scan they are added, and non-`All` startup categories are never overridden.
+
+- Version bumped to `v0.6.1` (`00.61` in `param.sfo`).
+
 ## v0.6.0 - 2026-12-21
 
 Bumped from `v0.5.7` to `v0.6.0` because this release introduces major new features and redesigns alongside stability fixes, not just a minor patch.

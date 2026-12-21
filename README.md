@@ -2,9 +2,9 @@
 
 ModernFlow is a native launcher for the PlayStation Vita, written in C and inspired by **RetroFlow Launcher** and **HexFlow Launcher**. It scans your games, displays them across six customizable view styles, and launches them directly.
 
-- Version: v0.6.0
+- Version: v0.6.1
 - Title ID: `MODFLWC01`
-- App version in the VPK: `00.60`
+- App version in the VPK: `00.61`
 - Language: C, built with VitaSDK
 
 ## Screenshots
@@ -29,6 +29,10 @@ ModernFlow is a native launcher for the PlayStation Vita, written in C and inspi
 You can change the view, the theme, the cover shape, the background and the
 plugins in the settings menu.
 
+## Changes in v0.6.1
+
+- **Startup Category hotfix:** Fixed **Startup Category** (such as **Recently Played**) resetting back to **All** on boot when unplayed games remained in `new_games.dat`.
+
 ## Changes in v0.6.0
 
 Bumped from `v0.5.7` to `v0.6.0` because this release introduces major new features and redesigns alongside stability fixes, not just a minor patch.
@@ -43,7 +47,7 @@ See `CHANGELOG.md` for full details and all releases.
 
 ## Install
 
-1. Download `modernflow_v0.6.0.vpk` from the [Releases](https://github.com/Eurycake/Modernflow/releases) page and copy it to the Vita (for example to `ux0:`).
+1. Download `modernflow_v0.6.1.vpk` from the [Releases](https://github.com/Eurycake/Modernflow/releases) page and copy it to the Vita (for example to `ux0:`).
 2. Open the file in VitaShell to install.
 
 The Vita must run HENkaku / h-encore. The app needs no other files.
