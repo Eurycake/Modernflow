@@ -3880,6 +3880,7 @@ bool ui_focus_game_by_new_key(const char *new_key) {
         g_ui.lib = false;
         return true;
     }
+    if (g_app.cfg.startCategory != 0) return false;
     int game_cat = -1;
     for (int t = 0; t < 48 && game_cat < 0; t++) {
         if (find_new_key_in_list(&g_app.by_apptype[t], new_key) >= 0) {
