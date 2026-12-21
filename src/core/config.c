@@ -1384,9 +1384,8 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
     if (known_dirty) save_str_key_file(MF_DATA_DIR "/known_games.dat", s_known_keys, s_known_n);
     if (new_dirty)   save_str_key_file(MF_DATA_DIR "/new_games.dat",   s_new_keys,   s_new_n);
     if (wn_dirty)    save_whats_new_file();
-    const char *pick = first_fresh[0] ? first_fresh : (s_new_n > 0 ? s_new_keys[s_new_n - 1] : "");
-    if (pick[0]) {
-        if (out_first_new_key && max_len > 0) snprintf(out_first_new_key, max_len, "%s", pick);
+    if (first_fresh[0]) {
+        if (out_first_new_key && max_len > 0) snprintf(out_first_new_key, max_len, "%s", first_fresh);
         return true;
     }
     return false;
