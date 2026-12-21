@@ -1,4 +1,5 @@
 #include "scanner/steamgrid.h"
+#include "core/cache.h"
 #include "core/systems.h"
 #include "platform/vita_net.h"
 #include "platform/vita_sys.h"
@@ -465,11 +466,28 @@ static int try_sgdb_with_variants(const char *raw_title, const char *api_key, bo
     }
     return 0;
 }
+static char s_search_override[256];
+static char s_platform_override[128];
+static bool s_platform_override_active = false;
+void sgdb_set_search_override(const char *title) {
+    if (title && title[0]) {
+        snprintf(s_search_override, sizeof(s_search_override), "%s", title);
+        trim_ws(s_search_override);
+    } else {
+        s_search_override[0] = '\0';
+    }
+}
 static int sgdb_find_game_id(const GameEntry *g, const char *api_key) {
     if (!g) return 0;
     bool official_id = is_official_ps_title_id(g->name);
-    bool strict_hb = !official_id && (g->app_type == 0 || g->app_type == 42);
-    bool vita_era = (g->app_type == 1);
+    bool strict_hb = !official_id && (g->app_type == 0 || g->app_type == 42) && !s_platform_override_active;
+    bool vita_era = (g->app_type == 1) && !s_platform_override_active;
+    if (s_search_override[0]) {
+        return try_sgdb_with_variants(s_search_override, api_key, strict_hb, vita_era);
+    }
+    if (cache_original_title(g) && g->apptitle[0]) {
+        return try_sgdb_with_variants(g->apptitle, api_key, strict_hb, vita_era);
+    }
     if (official_id) {
         char official_name[256];
         if (lookup_title_by_appid(g->name, official_name, sizeof(official_name))) {
@@ -977,11 +995,223 @@ static void lb_slugify(const char *src, char *out, size_t max_len) {
     if (j > 0 && out[j - 1] == '-') j--;
     out[j] = '\0';
 }
+static const char *lb_platform_for_apptype(int app_type) {
+    switch (app_type) {
+        case 1:  return "Sony Playstation Vita";
+        case 2:  return "Sony PSP";
+        case 3:  return "Sony Playstation";
+        case 5:  return "Nintendo 64";
+        case 6:  return "Super Nintendo Entertainment System";
+        case 7:  return "Nintendo Entertainment System";
+        case 8:  return "Nintendo Game Boy Advance";
+        case 9:  return "Nintendo Game Boy Color";
+        case 10: return "Nintendo Game Boy";
+        case 11: return "Sega Dreamcast";
+        case 12: return "Sega CD";
+        case 13: return "Sega 32X";
+        case 14: return "Sega Genesis";
+        case 15: return "Sega Master System";
+        case 16: return "Sega Game Gear";
+        case 17: return "NEC TurboGrafx-16";
+        case 18: return "NEC TurboGrafx-CD";
+        case 19: return "PC Engine";
+        case 20: return "PC Engine CD";
+        case 21: return "Commodore Amiga";
+        case 22: return "Commodore 64";
+        case 23: return "WonderSwan Color";
+        case 24: return "WonderSwan";
+        case 25: return "Microsoft MSX2";
+        case 26: return "Microsoft MSX";
+        case 27: return "Sinclair ZX Spectrum";
+        case 28: return "Atari 7800";
+        case 29: return "Atari 5200";
+        case 30: return "Atari 2600";
+        default: return NULL;
+    }
+}
+const char *sgdb_platform_short_name(int app_type) {
+    switch (app_type) {
+        case 1:  return "PS Vita";
+        case 2:  return "PSP";
+        case 3:  return "PS1";
+        case 5:  return "N64";
+        case 6:  return "SNES";
+        case 7:  return "NES";
+        case 8:  return "GBA";
+        case 9:  return "GBC";
+        case 10: return "GB";
+        case 11: return "Dreamcast";
+        case 12: return "Sega CD";
+        case 13: return "32X";
+        case 14: return "Genesis";
+        case 15: return "Master System";
+        case 16: return "Game Gear";
+        case 17: return "TurboGrafx-16";
+        case 18: return "TurboGrafx-CD";
+        case 19: return "PC Engine";
+        case 20: return "PC Engine CD";
+        case 21: return "Amiga";
+        case 22: return "C64";
+        case 23: return "WonderSwan Color";
+        case 24: return "WonderSwan";
+        case 25: return "MSX2";
+        case 26: return "MSX";
+        case 27: return "ZX Spectrum";
+        case 28: return "Atari 7800";
+        case 29: return "Atari 5200";
+        case 30: return "Atari 2600";
+        default: return "";
+    }
+}
+const char *sgdb_resolve_platform_fuzzy(const char *input) {
+    if (!input || !input[0]) return NULL;
+    char q[128];
+    size_t j = 0;
+    for (size_t i = 0; input[i] && j + 1 < sizeof(q); i++) {
+        unsigned char c = (unsigned char)input[i];
+        if (isalnum(c)) q[j++] = (char)tolower(c);
+    }
+    q[j] = '\0';
+    if (!q[0]) return NULL;
+    static const struct { const char *alias; const char *plat; } k_map[] = {
+        { "vita", "Sony Playstation Vita" },
+        { "psvita", "Sony Playstation Vita" },
+        { "psv", "Sony Playstation Vita" },
+        { "psp", "Sony PSP" },
+        { "ps1", "Sony Playstation" },
+        { "psx", "Sony Playstation" },
+        { "psone", "Sony Playstation" },
+        { "playstation", "Sony Playstation" },
+        { "ps2", "Sony Playstation 2" },
+        { "playstation2", "Sony Playstation 2" },
+        { "ps3", "Sony Playstation 3" },
+        { "playstation3", "Sony Playstation 3" },
+        { "ps4", "Sony Playstation 4" },
+        { "xbox", "Microsoft Xbox" },
+        { "xbox360", "Microsoft Xbox 360" },
+        { "x360", "Microsoft Xbox 360" },
+        { "360", "Microsoft Xbox 360" },
+        { "n64", "Nintendo 64" },
+        { "nintendo64", "Nintendo 64" },
+        { "snes", "Super Nintendo Entertainment System" },
+        { "sfc", "Super Nintendo Entertainment System" },
+        { "supernintendo", "Super Nintendo Entertainment System" },
+        { "nes", "Nintendo Entertainment System" },
+        { "fc", "Nintendo Entertainment System" },
+        { "famicom", "Nintendo Entertainment System" },
+        { "gba", "Nintendo Game Boy Advance" },
+        { "gameboyadvance", "Nintendo Game Boy Advance" },
+        { "gbc", "Nintendo Game Boy Color" },
+        { "gameboycolor", "Nintendo Game Boy Color" },
+        { "gb", "Nintendo Game Boy" },
+        { "gameboy", "Nintendo Game Boy" },
+        { "nds", "Nintendo DS" },
+        { "ds", "Nintendo DS" },
+        { "nintendods", "Nintendo DS" },
+        { "3ds", "Nintendo 3DS" },
+        { "n3ds", "Nintendo 3DS" },
+        { "gc", "Nintendo GameCube" },
+        { "ngc", "Nintendo GameCube" },
+        { "gamecube", "Nintendo GameCube" },
+        { "wii", "Nintendo Wii" },
+        { "switch", "Nintendo Switch" },
+        { "dc", "Sega Dreamcast" },
+        { "dreamcast", "Sega Dreamcast" },
+        { "saturn", "Sega Saturn" },
+        { "segasaturn", "Sega Saturn" },
+        { "segacd", "Sega CD" },
+        { "megacd", "Sega CD" },
+        { "scd", "Sega CD" },
+        { "32x", "Sega 32X" },
+        { "genesis", "Sega Genesis" },
+        { "md", "Sega Genesis" },
+        { "megadrive", "Sega Genesis" },
+        { "sms", "Sega Master System" },
+        { "mastersystem", "Sega Master System" },
+        { "gg", "Sega Game Gear" },
+        { "gamegear", "Sega Game Gear" },
+        { "tg16", "NEC TurboGrafx-16" },
+        { "turbografx", "NEC TurboGrafx-16" },
+        { "turbografx16", "NEC TurboGrafx-16" },
+        { "tgcd", "NEC TurboGrafx-CD" },
+        { "turbografxcd", "NEC TurboGrafx-CD" },
+        { "pce", "PC Engine" },
+        { "pcengine", "PC Engine" },
+        { "pcecd", "PC Engine CD" },
+        { "pcenginecd", "PC Engine CD" },
+        { "neogeo", "SNK Neo Geo" },
+        { "ng", "SNK Neo Geo" },
+        { "arcade", "Arcade" },
+        { "mame", "Arcade" },
+        { "fba", "Arcade" },
+        { "amiga", "Commodore Amiga" },
+        { "c64", "Commodore 64" },
+        { "commodore64", "Commodore 64" },
+        { "wsc", "WonderSwan Color" },
+        { "wonderswancolor", "WonderSwan Color" },
+        { "wswan", "WonderSwan" },
+        { "wonderswan", "WonderSwan" },
+        { "msx2", "Microsoft MSX2" },
+        { "msx", "Microsoft MSX" },
+        { "zx", "Sinclair ZX Spectrum" },
+        { "zxspectrum", "Sinclair ZX Spectrum" },
+        { "spectrum", "Sinclair ZX Spectrum" },
+        { "atari7800", "Atari 7800" },
+        { "7800", "Atari 7800" },
+        { "atari5200", "Atari 5200" },
+        { "5200", "Atari 5200" },
+        { "atari2600", "Atari 2600" },
+        { "2600", "Atari 2600" },
+        { "pc", "Windows" },
+        { "win", "Windows" },
+        { "windows", "Windows" },
+        { "dos", "MS-DOS" },
+        { "msdos", "MS-DOS" },
+        { "android", "Android" },
+        { NULL, NULL }
+    };
+    for (int i = 0; k_map[i].alias; i++) {
+        if (strcmp(q, k_map[i].alias) == 0) return k_map[i].plat;
+    }
+    for (int i = 0; k_map[i].alias; i++) {
+        char pn[96]; size_t k = 0;
+        for (size_t c = 0; k_map[i].plat[c] && k + 1 < sizeof(pn); c++) {
+            unsigned char ch = (unsigned char)k_map[i].plat[c];
+            if (isalnum(ch)) pn[k++] = (char)tolower(ch);
+        }
+        pn[k] = '\0';
+        if (strstr(pn, q) || strstr(q, k_map[i].alias)) return k_map[i].plat;
+    }
+    return NULL;
+}
+void sgdb_set_platform_override(const char *platform_text, bool active) {
+    s_platform_override_active = active;
+    if (active && platform_text && platform_text[0]) {
+        const char *resolved = sgdb_resolve_platform_fuzzy(platform_text);
+        if (resolved) snprintf(s_platform_override, sizeof(s_platform_override), "%s", resolved);
+        else snprintf(s_platform_override, sizeof(s_platform_override), "%s", platform_text);
+        trim_ws(s_platform_override);
+    } else {
+        s_platform_override[0] = '\0';
+    }
+}
+static bool lb_html_has_platform(const char *start, const char *end, const char *plat) {
+    if (!start || !plat || !plat[0]) return false;
+    size_t plen = strlen(plat);
+    for (const char *s = start; s < end && *s; s++) {
+        if (strncasecmp(s, plat, plen) == 0) return true;
+    }
+    return false;
+}
 bool sgdb_download_cart_art(GameEntry *g) {
     if (g && (g->app_type == 39 || g->app_type == 42)) return false;
     if (!g || !g->cover_path_local[0]) return false;
     if (!net_is_wifi_enabled()) return false;
-    const char *raw_title = g->apptitle[0] ? g->apptitle : (g->name_title_search[0] ? g->name_title_search : g->name);
+    const char *raw_title = s_search_override[0] ? s_search_override
+                          : (g->apptitle[0] ? g->apptitle : (g->name_title_search[0] ? g->name_title_search : g->name));
+    const char *want_plat = (s_platform_override_active && s_platform_override[0])
+                          ? s_platform_override
+                          : lb_platform_for_apptype(g->app_type);
     char cleaned[256];
     clean_search_title(raw_title, cleaned, sizeof(cleaned));
     if (!cleaned[0]) snprintf(cleaned, sizeof(cleaned), "%s", raw_title);
@@ -1008,11 +1238,11 @@ bool sgdb_download_cart_art(GameEntry *g) {
     if (!search_html) return false;
     char target_slug[128];
     lb_slugify(cleaned, target_slug, sizeof(target_slug));
-    char links[10][192];
+    char links[16][192];
     int nlinks = 0;
-    int scores[10];
+    int scores[16];
     const char *p = search_html;
-    while ((p = strstr(p, "href=\"/games/details/")) != NULL && nlinks < 10) {
+    while ((p = strstr(p, "href=\"/games/details/")) != NULL && nlinks < 16) {
         p += 6;
         const char *q = strchr(p, '"');
         if (!q) break;
@@ -1029,6 +1259,12 @@ bool sgdb_download_cart_art(GameEntry *g) {
                 int sc = 0;
                 if (target_slug[0] && strcmp(slug, target_slug) == 0) sc += 100;
                 else if (target_slug[0] && strstr(slug, target_slug) != NULL) sc += 40;
+                if (want_plat) {
+                    const char *card_end = q + 2500;
+                    const char *next_a = strstr(q, "href=\"/games/details/");
+                    if (next_a && next_a < card_end) card_end = next_a;
+                    if (lb_html_has_platform(q, card_end, want_plat)) sc += 200;
+                }
                 if (strstr(slug, "-recomp") || strstr(slug, "-hack") || strstr(slug, "-beta") || strstr(slug, "-demo")) sc -= 50;
                 snprintf(links[nlinks], sizeof(links[nlinks]), "%s", cand);
                 scores[nlinks] = sc;
@@ -1051,7 +1287,8 @@ bool sgdb_download_cart_art(GameEntry *g) {
     const char *m1 = prefer_disc ? "Disc" : "Cart - Front";
     const char *m2 = prefer_disc ? "Cart - Front" : "Disc";
     char img_file[96] = "";
-    int max_check = (nlinks < 5) ? nlinks : 5;
+    char fallback_img[96] = "";
+    int max_check = (nlinks < 8) ? nlinks : 8;
     for (int i = 0; i < max_check; i++) {
         if (net_is_cancelled()) return false;
         stage("Cartridge Art", 1, 3);
@@ -1059,11 +1296,21 @@ bool sgdb_download_cart_art(GameEntry *g) {
         snprintf(det_url, sizeof(det_url), "https://gamesdb.launchbox-app.com%s", links[i]);
         char *det_html = net_http_get_string(det_url, NULL, NULL);
         if (!det_html) continue;
-        bool ok = lb_extract_media_file(det_html, m1, img_file, sizeof(img_file)) ||
-                  lb_extract_media_file(det_html, m2, img_file, sizeof(img_file));
+        bool plat_ok = !want_plat || lb_html_has_platform(det_html, det_html + strlen(det_html), want_plat);
+        char found[96] = "";
+        bool ok = lb_extract_media_file(det_html, m1, found, sizeof(found)) ||
+                  lb_extract_media_file(det_html, m2, found, sizeof(found));
         free(det_html);
-        if (ok) break;
+        if (ok && found[0]) {
+            if (plat_ok) {
+                snprintf(img_file, sizeof(img_file), "%s", found);
+                break;
+            } else if (!fallback_img[0]) {
+                snprintf(fallback_img, sizeof(fallback_img), "%s", found);
+            }
+        }
     }
+    if (!img_file[0] && fallback_img[0]) snprintf(img_file, sizeof(img_file), "%s", fallback_img);
     if (!img_file[0]) return false;
     sys_create_dir_recursive(g->cover_path_local);
     char san[256];

@@ -233,8 +233,21 @@ static void derive_tid_from_path(const GameEntry *g, char *out, size_t max_len) 
     const char *seg = slash ? (slash + 1) : g->game_path;
     snprintf(out, max_len, "%s", seg);
 }
+static bool is_emulator_title_id(const char *tid) {
+    if (!tid || !tid[0]) return false;
+    static const char *k_emus[] = {
+        "RETROVITA", "RBOX00001", "EMU4VPLUS", "DEDALOX64",
+        "FLYCASTDC", "DSVITA000", "AZAHARPSV", "VSCU00001",
+        "EASYRPG01", "RETROLNCR", "PSPEMUCFW", NULL
+    };
+    for (int i = 0; k_emus[i]; i++) {
+        if (strcasecmp(tid, k_emus[i]) == 0) return true;
+    }
+    return false;
+}
 static void save_last_launched(const GameEntry *g) {
     if (!g) return;
+    if ((g->app_type == 0 || g->app_type == 1) && is_emulator_title_id(g->name)) return;
     FILE *fp = fopen(LAST_LAUNCHED_FILE, "w");
     if (!fp) return;
     fprintf(fp, "%d\t%d\t%s\t%s\n", g_app.current_category, g->app_type, g->name, g->game_path);
@@ -294,11 +307,25 @@ bool launcher_restore_last_launched(void) {
     } else {
         return false;
     }
+    if ((app_type == 0 || app_type == 1) && is_emulator_title_id(name)) {
+        name[0] = '\0'; gpath[0] = '\0';
+        for (int ri = 0; ri < g_app.recently_played.count; ri++) {
+            const GameEntry *r = &g_app.recently_played.items[ri];
+            if ((r->app_type == 0 || r->app_type == 1) && is_emulator_title_id(r->name)) continue;
+            app_type = r->app_type;
+            snprintf(name, sizeof(name), "%s", r->name);
+            snprintf(gpath, sizeof(gpath), "%s", r->game_path);
+            break;
+        }
+    }
     if (!name[0] && !gpath[0]) return false;
     int idx = find_game_in_list(&g_app.active_view_list, app_type, name, gpath);
     if (idx >= 0) {
         g_app.selected_index = idx;
         return true;
+    }
+    if (g_app.cfg.startCategory != 50) {
+        return false;
     }
     if (saved_cat >= 0 && saved_cat != g_app.current_category &&
         (saved_cat < 51 || (saved_cat - 51 < g_app.collection_count)) &&
@@ -446,6 +473,24 @@ bool launcher_launch_game(const GameEntry *g) {
     }
     const char *core_id = cores_resolve_launch_core_id(t, g->game_path);
     const CoreDef *cd = core_find_by_id(core_id);
+    if (cd && cd->emulator == EMU_REBOX) {
+        if (!ensure_emulator("RBOX00001", "ReBOX (RBOX00001) is not installed.")) return false;
+        const char *base = strrchr(g->game_path, '/');
+        base = base ? (base + 1) : g->game_path;
+        char setname[120];
+        snprintf(setname, sizeof(setname), "%s", base);
+        char *dot = strrchr(setname, '.');
+        if (dot) *dot = '\0';
+        sys_create_dir_recursive("ux0:data/rebox");
+        FILE *rfp = fopen("ux0:data/rebox/rbx_game", "wb");
+        if (!rfp) {
+            return finish_launch_res(false, "ReBOX (could not write rbx_game)", false);
+        }
+        fprintf(rfp, "%s\n", setname);
+        fclose(rfp);
+        record_game_launch(g);
+        return finish_launch_res(sys_launch_app("RBOX00001"), "ReBOX", true);
+    }
     if (cd && cd->emulator == EMU_EMU4VITA) {
         if (!ensure_emulator("EMU4VPLUS", lang_get(LK_Emulator_not_installed_Emu4Vita))) return false;
         const char *cf = cd->core_file;

@@ -2,6 +2,7 @@
 #include "scanner/crc.h"
 #include "core/systems.h"
 #include "core/config.h"
+#include "core/debug_log.h"
 #include "core/cache.h"
 #include "platform/vita_sys.h"
 #include "platform/vita_db.h"
@@ -46,7 +47,21 @@ static void strip_region_tags(const char *src, char *out, size_t max_len) {
     out[j] = '\0';
     if (!out[0]) snprintf(out, max_len, "%s", src);
 }
+static bool is_doc_md_file(const char *fn) {
+    const char *ext = strrchr(fn, '.');
+    if (!ext || strcasecmp(ext, ".md") != 0) return false;
+    static const char *docs[] = {
+        "readme.md", "changelog.md", "changes.md", "license.md", "licence.md",
+        "history.md", "notes.md", "credits.md", "faq.md", "contributing.md",
+        "install.md", "todo.md", "guide.md", "manual.md", "info.md", "docs.md"
+    };
+    for (size_t i = 0; i < sizeof(docs) / sizeof(docs[0]); i++) {
+        if (strcasecmp(fn, docs[i]) == 0) return true;
+    }
+    return false;
+}
 static bool is_excluded_rom_ext(const char *fn) {
+    if (is_doc_md_file(fn)) return true;
     static const char *excl[] = {
         ".sav", ".srm", ".eep", ".fla", ".rtc", ".dsv",
         ".st0", ".st1", ".st2", ".sta", ".state", ".sgm",
@@ -54,7 +69,10 @@ static bool is_excluded_rom_ext(const char *fn) {
         ".qs0", ".qs1", ".qs2", ".bsv", ".mpk", ".sra",
         ".mcr", ".mem", ".mc", ".mcd", ".vmp", ".vmu",
         ".vms", ".dci", ".nv", ".nvm", ".nvram", ".hi",
-        ".sna", ".szx", ".replay", ".cfg"
+        ".sna", ".szx", ".replay", ".cfg",
+        ".txt", ".nfo", ".diz", ".xml", ".json", ".ini",
+        ".log", ".url", ".lnk", ".pdf", ".doc", ".docx",
+        ".rtf", ".htm", ".html", ".db", ".lua", ".sh", ".bat"
     };
     const char *ext = strrchr(fn, '.');
     if (!ext) return false;
@@ -256,7 +274,8 @@ static bool iso_open(IsoReader *r, const char *path) {
             return false;
         }
         uint64_t nblk64 = total_bytes / blk_sz;
-        if (nblk64 == 0 || nblk64 > 2000000ULL) {
+        if (nblk64 == 0 || nblk64 > 524288ULL) {
+            debug_log_flush("cso_rejected: %s (nblk=%llu blk=%u)", path, (unsigned long long)nblk64, blk_sz);
             fclose(r->fp); r->fp = NULL;
             return false;
         }
@@ -411,10 +430,18 @@ static bool normalize_amiga_version(const char *stem, char *out, size_t max_len)
     snprintf(out, max_len, "%s", stem);
     return false;
 }
-static void scan_psp_dir(const char *dir_path, bool is_iso_dir) {
+static void scan_psp_dir(const char *dir_path, bool is_iso_dir, ScanProgressCb progress_cb, int step, int total_steps) {
+    if (!sys_does_dir_exist(dir_path)) return;
+    debug_log_flush("scan_psp_dir: %s (iso=%d)", dir_path, is_iso_dir ? 1 : 0);
     DirEntryInfo *ents = NULL;
     int n = sys_list_dir(dir_path, &ents);
+    debug_log_flush("scan_psp_dir_count: %s (%d)", dir_path, n);
     for (int i = 0; i < n; i++) {
+        if (progress_cb && (i & 3) == 0) {
+            char msg[128];
+            snprintf(msg, sizeof(msg), "PSP/PS1 (%d/%d): %s", i + 1, n, ents[i].name);
+            progress_cb(step * 1000 + (n > 0 ? i * 1000 / n : 0), total_steps * 1000, msg);
+        }
         if (ents[i].name[0] == '.') continue;
         char full[512];
         snprintf(full, sizeof(full), "%s/%s", dir_path, ents[i].name);
@@ -503,16 +530,31 @@ static bool ext_allowed_by_sysdef(const SystemDef *sd, const char *fn) {
     }
     return false;
 }
-static void scan_rom_dir_recursive(const SystemDef *sd, const char *dir_path, int depth, DbHandle *sql_db) {
+static bool auto_skip_dir_name(const char *name);
+static void scan_rom_dir_recursive(const SystemDef *sd, const char *dir_path, int depth, DbHandle *sql_db,
+                                   ScanProgressCb progress_cb, int step, int total_steps) {
+    debug_log_flush("scan_rom_dir: %s (d=%d)", dir_path, depth);
     DirEntryInfo *ents = NULL;
     int n = sys_list_dir(dir_path, &ents);
+    debug_log_flush("scan_rom_dir_count: %s (%d)", dir_path, n);
+    int max_depth = sd->scan_depth > 4 ? sd->scan_depth : 4;
     for (int i = 0; i < n; i++) {
+        if (progress_cb && (i & 7) == 0) {
+            char msg[128];
+            const char *lbl = sd->cover_folder ? sd->cover_folder : "ROM";
+            if (depth == 0) {
+                snprintf(msg, sizeof(msg), "%s (%d/%d): %s", lbl, i + 1, n, ents[i].name);
+            } else {
+                snprintf(msg, sizeof(msg), "%s: %s", lbl, ents[i].name);
+            }
+            progress_cb(step * 1000 + (depth == 0 && n > 0 ? i * 1000 / n : 0), total_steps * 1000, msg);
+        }
         if (ents[i].name[0] == '.' || strcmp(ents[i].name, "Thumbs.db") == 0) continue;
         char full[512];
         snprintf(full, sizeof(full), "%s/%s", dir_path, ents[i].name);
         if (ents[i].is_dir) {
-            if (depth < sd->scan_depth) {
-                scan_rom_dir_recursive(sd, full, depth + 1, sql_db);
+            if (depth < max_depth && !auto_skip_dir_name(ents[i].name)) {
+                scan_rom_dir_recursive(sd, full, depth + 1, sql_db, progress_cb, step, total_steps);
             }
             continue;
         }
@@ -690,9 +732,288 @@ static int cmp_entry_title(const void *a, const void *b) {
     const GameEntry *gb = (const GameEntry *)b;
     return strcasecmp(ga->apptitle, gb->apptitle);
 }
+static bool path_already_scanned(const char *path) {
+    if (!path || !path[0]) return true;
+    for (int t = 0; t < 48; t++) {
+        const GameList *gl = &g_app.by_apptype[t];
+        for (int i = 0; i < gl->count; i++) {
+            if (strcasecmp(gl->items[i].game_path, path) == 0) return true;
+        }
+    }
+    return false;
+}
+static bool auto_skip_dir_name(const char *name) {
+    static const char *skip[] = {
+        "covers", "backgrounds", "bios", "save", "saves", "states",
+        "cheats", "thumbnails", "system", "cache", "config", "ModernFlow",
+        "gamelist", "screenshots", "logs", "temp", NULL
+    };
+    for (int i = 0; skip[i]; i++) if (strcasecmp(name, skip[i]) == 0) return true;
+    return false;
+}
+static bool is_valid_megadrive_rom(const char *path) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return false;
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    if (sz < 32768L) { fclose(fp); return false; }
+    uint8_t buf[0x120];
+    fseek(fp, 0, SEEK_SET);
+    size_t got = fread(buf, 1, sizeof(buf), fp);
+    fclose(fp);
+    if (got < 0x110) return false;
+    /* Standard Genesis/Mega Drive header has "SEGA" at 0x100 (or SMD magic AA BB at 0x08). */
+    if (memcmp(buf + 0x100, "SEGA", 4) == 0 || memcmp(buf + 0x101, "SEGA", 4) == 0) return true;
+    if (buf[8] == 0xAA && buf[9] == 0xBB) return true;
+    return false;
+}
+static bool is_valid_coleco_rom(const char *path) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return false;
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    if (sz < 4096L || sz > 1048576L) { fclose(fp); return false; }
+    uint8_t hdr[2] = {0, 0};
+    fseek(fp, 0, SEEK_SET);
+    size_t got = fread(hdr, 1, 2, fp);
+    fclose(fp);
+    if (got != 2) return false;
+    return (hdr[0] == 0xAA && hdr[1] == 0x55) || (hdr[0] == 0x55 && hdr[1] == 0xAA);
+}
+static bool is_valid_vectrex_rom(const char *path) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return false;
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    if (sz < 2048L || sz > 262144L) { fclose(fp); return false; }
+    uint8_t hdr[8] = {0};
+    fseek(fp, 0, SEEK_SET);
+    size_t got = fread(hdr, 1, 6, fp);
+    fclose(fp);
+    if (got != 6) return false;
+    return memcmp(hdr, "g GCE ", 6) == 0;
+}
+static bool is_non_rom_zip_entry(const char *name) {
+    const char *ext = strrchr(name, '.');
+    if (!ext) return false;
+    static const char *bad[] = {
+        ".json", ".xml", ".png", ".jpg", ".jpeg", ".svg", ".bmp", ".gif",
+        ".ttf", ".otf", ".css", ".html", ".htm", ".lua", ".ini", ".cfg",
+        ".txt", ".md", ".pdf", ".so", ".suprx", ".skprx", ".vpk", ".py",
+        ".js", ".sh", ".bat", ".exe", ".dll", ".wav", ".ogg", ".mp3", NULL
+    };
+    for (int i = 0; bad[i]; i++) {
+        if (strcasecmp(ext, bad[i]) == 0) return true;
+    }
+    return false;
+}
+static bool is_likely_rom_zip(const char *path) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return false;
+    fseek(fp, 0, SEEK_END);
+    long fsz = ftell(fp);
+    if (fsz < 22L) { fclose(fp); return false; }
+    long tail_len = fsz < 65558L ? fsz : 65558L;
+    uint8_t *tail = (uint8_t *)malloc((size_t)tail_len);
+    if (!tail) { fclose(fp); return false; }
+    fseek(fp, fsz - tail_len, SEEK_SET);
+    size_t got = fread(tail, 1, (size_t)tail_len, fp);
+    long eocd = -1;
+    for (long i = (long)got - 22L; i >= 0; i--) {
+        if (tail[i] == 0x50 && tail[i + 1] == 0x4B && tail[i + 2] == 0x05 && tail[i + 3] == 0x06) {
+            eocd = i;
+            break;
+        }
+    }
+    if (eocd < 0) { free(tail); fclose(fp); return false; }
+    uint16_t entries = (uint16_t)(tail[eocd + 10] | (tail[eocd + 11] << 8));
+    uint32_t cd_off  = rd_le32(tail + eocd + 16);
+    free(tail);
+    if (entries == 0 || (long)cd_off >= fsz) { fclose(fp); return false; }
+    fseek(fp, (long)cd_off, SEEK_SET);
+    int limit = entries > 32 ? 32 : (int)entries;
+    int rom_like = 0;
+    bool ok = true;
+    for (int i = 0; i < limit; i++) {
+        uint8_t ch[46];
+        if (fread(ch, 1, 46, fp) != 46) { ok = false; break; }
+        if (ch[0] != 0x50 || ch[1] != 0x4B || ch[2] != 0x01 || ch[3] != 0x02) { ok = false; break; }
+        uint16_t nlen = (uint16_t)(ch[28] | (ch[29] << 8));
+        uint16_t elen = (uint16_t)(ch[30] | (ch[31] << 8));
+        uint16_t clen = (uint16_t)(ch[32] | (ch[33] << 8));
+        char fname[256];
+        uint16_t rlen = nlen < 255 ? nlen : 255;
+        if (rlen > 0 && fread(fname, 1, rlen, fp) != rlen) { ok = false; break; }
+        fname[rlen] = '\0';
+        long skip = (long)(nlen - rlen) + (long)elen + (long)clen;
+        if (skip > 0 && fseek(fp, skip, SEEK_CUR) != 0) { ok = false; break; }
+        if (rlen > 0 && fname[rlen - 1] != '/') {
+            if (!is_non_rom_zip_entry(fname)) rom_like++;
+        }
+    }
+    fclose(fp);
+    return ok && rom_like > 0;
+}
+static DbHandle *s_auto_arc_dbs[4] = { NULL, NULL, NULL, NULL };
+static const int s_auto_arc_types[4] = { 37, 34, 35, 36 };
+static const char *s_auto_arc_files[4] = {
+    "neogeo.db", "fba_2012.db", "mame_2003_plus.db", "mame_2000.db"
+};
+static int lookup_arcade_zip_db(const char *filename) {
+    char stem[256];
+    strip_ext(filename, stem, sizeof(stem));
+    if (!stem[0] || strcasecmp(stem, "neogeo") == 0) return -1;
+    char title[256];
+    for (int i = 0; i < 4; i++) {
+        if (!s_auto_arc_dbs[i]) continue;
+        if (db_query_single_string(s_auto_arc_dbs[i], "SELECT title FROM games WHERE filename = ?", stem, title, sizeof(title))) {
+            if (str_contains_ci_local(title, "bios")) return -1;
+            return s_auto_arc_types[i];
+        }
+    }
+    return -1;
+}
+static int auto_detect_apptype(const char *full_path, const char *filename) {
+    if (is_excluded_rom_ext(filename)) return -1;
+    const char *ext = strrchr(filename, '.');
+    if (!ext) return -1;
+    /* Unique console extensions */
+    if (strcasecmp(ext, ".gba") == 0) return 8;
+    if (strcasecmp(ext, ".gbc") == 0) return 9;
+    if (strcasecmp(ext, ".gb") == 0)  return 10;
+    if (strcasecmp(ext, ".sfc") == 0 || strcasecmp(ext, ".smc") == 0) return 6;
+    if (strcasecmp(ext, ".nes") == 0 || strcasecmp(ext, ".fds") == 0) return 7;
+    if (strcasecmp(ext, ".n64") == 0 || strcasecmp(ext, ".z64") == 0 || strcasecmp(ext, ".v64") == 0) return 5;
+    if (strcasecmp(ext, ".gen") == 0 || strcasecmp(ext, ".smd") == 0) return 14;
+    if (strcasecmp(ext, ".32x") == 0) return 13;
+    if (strcasecmp(ext, ".sms") == 0) return 15;
+    if (strcasecmp(ext, ".gg") == 0)  return 16;
+    if (strcasecmp(ext, ".pce") == 0) return 19;
+    if (strcasecmp(ext, ".wsc") == 0) return 23;
+    if (strcasecmp(ext, ".ws") == 0)  return 24;
+    if (strcasecmp(ext, ".gdi") == 0 || strcasecmp(ext, ".cdi") == 0) return 11;
+    if (strcasecmp(ext, ".a78") == 0) return 28;
+    if (strcasecmp(ext, ".a52") == 0) return 29;
+    if (strcasecmp(ext, ".a26") == 0) return 30;
+    if (strcasecmp(ext, ".adf") == 0) return 21;
+    if (strcasecmp(ext, ".d64") == 0 || strcasecmp(ext, ".t64") == 0 || strcasecmp(ext, ".prg") == 0) return 22;
+    if (strcasecmp(ext, ".mx2") == 0) return 25;
+    if (strcasecmp(ext, ".mx1") == 0) return 26;
+    if (strcasecmp(ext, ".tzx") == 0 || strcasecmp(ext, ".tap") == 0 || strcasecmp(ext, ".z80") == 0) return 27;
+    if (strcasecmp(ext, ".nds") == 0) return 43;
+    if (strcasecmp(ext, ".3ds") == 0 || strcasecmp(ext, ".cia") == 0) return 47;
+    if (strcasecmp(ext, ".lnx") == 0) return 31;
+    if (strcasecmp(ext, ".ngc") == 0 || strcasecmp(ext, ".ngp") == 0) return 38;
+    /* Lowercase path for folder-hint matching */
+    char lp[512];
+    size_t i = 0;
+    for (; full_path[i] && i + 1 < sizeof(lp); i++) lp[i] = (char)tolower((unsigned char)full_path[i]);
+    lp[i] = '\0';
+    if (strcasecmp(ext, ".md") == 0) {
+        return is_valid_megadrive_rom(full_path) ? 14 : -1;
+    }
+    if (strcasecmp(ext, ".col") == 0) {
+        return is_valid_coleco_rom(full_path) ? 32 : -1;
+    }
+    if (strcasecmp(ext, ".vec") == 0) {
+        return is_valid_vectrex_rom(full_path) ? 33 : -1;
+    }
+    if (strcasecmp(ext, ".zip") == 0) {
+        int guess = -1;
+        if (strstr(lp, "neogeo") || strstr(lp, "neo geo")) guess = 37;
+        else if (strstr(lp, "mame2000") || strstr(lp, "mame 2000")) guess = 36;
+        else if (strstr(lp, "mame"))      guess = 35;
+        else if (strstr(lp, "fba") || strstr(lp, "cps") || strstr(lp, "arcade")) guess = 34;
+        else if (strstr(lp, "/gba"))      guess = 8;
+        else if (strstr(lp, "/gbc"))      guess = 9;
+        else if (strstr(lp, "/gb/") || strstr(lp, "game boy/")) guess = 10;
+        else if (strstr(lp, "snes") || strstr(lp, "super nintendo")) guess = 6;
+        else if (strstr(lp, "/nes") || strstr(lp, "nintendo entertainment")) guess = 7;
+        else if (strstr(lp, "n64") || strstr(lp, "nintendo 64")) guess = 5;
+        else if (strstr(lp, "genesis") || strstr(lp, "mega drive") || strstr(lp, "megadrive")) guess = 14;
+        else if (strstr(lp, "master system") || strstr(lp, "/sms")) guess = 15;
+        else if (strstr(lp, "game gear") || strstr(lp, "/gg")) guess = 16;
+        else if (strstr(lp, "turbografx cd") || strstr(lp, "tgcd")) guess = 18;
+        else if (strstr(lp, "turbografx") || strstr(lp, "tg16")) guess = 17;
+        else if (strstr(lp, "pc engine") || strstr(lp, "/pce")) guess = 19;
+        if (!is_likely_rom_zip(full_path)) return -1;
+        if (guess < 0) guess = lookup_arcade_zip_db(filename);
+        return guess;
+    }
+    if (strcasecmp(ext, ".chd") == 0 || strcasecmp(ext, ".cue") == 0 ||
+        strcasecmp(ext, ".pbp") == 0 || strcasecmp(ext, ".iso") == 0 || strcasecmp(ext, ".cso") == 0) {
+        if (strstr(lp, "dreamcast") || strstr(lp, "/dc/")) return 11;
+        if (strstr(lp, "sega cd") || strstr(lp, "mega-cd") || strstr(lp, "megacd")) return 12;
+        if (strstr(lp, "turbografx cd") || strstr(lp, "tgcd")) return 18;
+        if (strstr(lp, "pc engine cd") || strstr(lp, "pcecd")) return 20;
+        if (strstr(lp, "ps1") || strstr(lp, "psx") || strstr(lp, "playstation")) return 3;
+        if (strstr(lp, "psp")) return 2;
+    }
+    return -1;
+}
+static void auto_scan_dir_rec(const char *dir_path, int depth, ScanProgressCb progress_cb, int step, int total_steps) {
+    if (depth > 4 || !dir_path || !sys_does_dir_exist(dir_path)) return;
+    debug_log_flush("scan_auto_dir: %s (d=%d)", dir_path, depth);
+    DirEntryInfo *ents = NULL;
+    int n = sys_list_dir(dir_path, &ents);
+    debug_log_flush("scan_auto_dir_count: %s (%d)", dir_path, n);
+    for (int i = 0; i < n; i++) {
+        if (ents[i].name[0] == '.') continue;
+        char full[512];
+        snprintf(full, sizeof(full), "%s/%s", dir_path, ents[i].name);
+        if (ents[i].is_dir) {
+            if (!auto_skip_dir_name(ents[i].name)) {
+                auto_scan_dir_rec(full, depth + 1, progress_cb, step, total_steps);
+            }
+            continue;
+        }
+        int at = auto_detect_apptype(full, ents[i].name);
+        if (at < 0 || at >= 48) continue;
+        if (path_already_scanned(full)) continue;
+        if (progress_cb && (i & 3) == 0) {
+            char msg[128];
+            snprintf(msg, sizeof(msg), "Auto-scan: %s", ents[i].name);
+            progress_cb(step * 1000, total_steps * 1000, msg);
+        }
+        GameEntry g;
+        memset(&g, 0, sizeof(g));
+        char stem[256];
+        strip_ext(ents[i].name, stem, sizeof(stem));
+        snprintf(g.name, sizeof(g.name), "%s", stem);
+        strip_region_tags(stem, g.apptitle, sizeof(g.apptitle));
+        if (!g.apptitle[0]) snprintf(g.apptitle, sizeof(g.apptitle), "%s", stem);
+        snprintf(g.name_title_search, sizeof(g.name_title_search), "%s", g.apptitle);
+        snprintf(g.game_path, sizeof(g.game_path), "%s", full);
+        g.app_type_default = at;
+        int ov = config_get_override_apptype(g.name);
+        g.app_type = (ov >= 0 && ov < 48) ? ov : at;
+        scanner_resolve_artwork_paths(&g);
+        gamelist_add(&g_app.by_apptype[g.app_type], &g);
+    }
+    sys_free_dir_list(ents);
+}
+static void scan_auto_rom_roots(ScanProgressCb progress_cb, int step, int total_steps) {
+    const char *auto_dir = sys_get_rom_dir("AUTO_MIXED");
+    if (!auto_dir || !auto_dir[0] || !sys_does_dir_exist(auto_dir)) return;
+    for (int i = 0; i < 4; i++) {
+        char dbp[512];
+        snprintf(dbp, sizeof(dbp), "%s/%s", MF_DATABASES_DIR, s_auto_arc_files[i]);
+        if (!sys_does_file_exist(dbp)) {
+            snprintf(dbp, sizeof(dbp), "app0:/addons/%s", s_auto_arc_files[i]);
+        }
+        s_auto_arc_dbs[i] = db_open_readonly(dbp);
+    }
+    auto_scan_dir_rec(auto_dir, 0, progress_cb, step, total_steps);
+    for (int i = 0; i < 4; i++) {
+        if (s_auto_arc_dbs[i]) {
+            db_close(s_auto_arc_dbs[i]);
+            s_auto_arc_dbs[i] = NULL;
+        }
+    }
+}
 void scanner_run_full_scan(ScanProgressCb progress_cb) {
     for (int i = 0; i < 48; i++) gamelist_clear(&g_app.by_apptype[i]);
-    int total_steps = sys_def_count() + 2;
+    int total_steps = sys_def_count() + 3;
     int step = 0;
     if (progress_cb) progress_cb(step * 1000, total_steps * 1000, "Scanning PS Vita apps...");
     scan_vita_apps(progress_cb, step, total_steps);
@@ -704,8 +1025,8 @@ void scanner_run_full_scan(ScanProgressCb progress_cb) {
             char iso[128], game[128];
             snprintf(iso, sizeof(iso), "%s:/pspemu/ISO", parts[p]);
             snprintf(game, sizeof(game), "%s:/pspemu/PSP/GAME", parts[p]);
-            scan_psp_dir(iso, true);
-            scan_psp_dir(game, false);
+            scan_psp_dir(iso, true, progress_cb, step, total_steps);
+            scan_psp_dir(game, false, progress_cb, step, total_steps);
         }
     } else {
         int idx = g_app.cfg.Adrenaline_roms - 1;
@@ -713,8 +1034,8 @@ void scanner_run_full_scan(ScanProgressCb progress_cb) {
         char iso[128], game[128];
         snprintf(iso, sizeof(iso), "%s:/pspemu/ISO", parts[idx]);
         snprintf(game, sizeof(game), "%s:/pspemu/PSP/GAME", parts[idx]);
-        scan_psp_dir(iso, true);
-        scan_psp_dir(game, false);
+        scan_psp_dir(iso, true, progress_cb, step, total_steps);
+        scan_psp_dir(game, false, progress_cb, step, total_steps);
     }
     step++;
     for (int i = 0; i < sys_def_count(); i++) {
@@ -732,12 +1053,15 @@ void scanner_run_full_scan(ScanProgressCb progress_cb) {
                     }
                     sqldb = db_open_readonly(dbp);
                 }
-                scan_rom_dir_recursive(sd, rdir, 0, sqldb);
+                scan_rom_dir_recursive(sd, rdir, 0, sqldb, progress_cb, step, total_steps);
                 if (sqldb) db_close(sqldb);
             }
         }
         step++;
     }
+    if (progress_cb) progress_cb(step * 1000, total_steps * 1000, "Auto-scanning ROM folders...");
+    scan_auto_rom_roots(progress_cb, step, total_steps);
+    step++;
     scan_scummvm();
     scan_psm_and_sysapps();
     crc_db_clear_cache();
