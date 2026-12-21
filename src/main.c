@@ -5,6 +5,7 @@
 #include "platform/vita_db.h"
 #include "platform/vita_net.h"
 #include "platform/async_tex.h"
+#include "core/debug_log.h"
 #include "core/types.h"
 #include "core/lang.h"
 #include "core/systems.h"
@@ -74,9 +75,9 @@ static void boot_prebuild_masks(void) {
 }
 static void boot_build_list(void) {
     int sc = g_app.cfg.startCategory;
-    if (sc == 49) sc = 0;
+    if (sc == 50) sc = 0; /* Last Played Game: launcher_restore_last_launched switches category */
     if (sc >= 51 && (sc - 51 >= g_app.collection_count)) sc = 0;
-    if (!config_is_category_visible(sc)) sc = 0;
+    if (sc != 49 && !config_is_category_visible(sc)) sc = 0;
     g_app.current_category = sc;
     g_app.selected_index = 0;
     g_app.show_menu = 0;
@@ -114,7 +115,7 @@ int main(int argc, char *argv[]) {
     db_system_init();
     net_init();
     gamedesc_init();
-    async_tex_init(88 * 1024 * 1024);
+    async_tex_init(48 * 1024 * 1024);
     char boot_params[512] = "";
     sys_get_boot_params(boot_params, sizeof(boot_params));
     if (strstr(boot_params, "recovery") != NULL) {
@@ -164,7 +165,10 @@ int main(int argc, char *argv[]) {
     bool has_new_game = config_sync_new_games_after_scan(first_new_key, sizeof(first_new_key));
     boot_build_list();
     bool focused_new = false;
-    if (has_new_game) {
+    if (g_app.cfg.startCategory == 50) {
+        focused_new = launcher_restore_last_launched();
+    }
+    if (!focused_new && has_new_game) {
         focused_new = ui_focus_game_by_new_key(first_new_key);
     }
     if (!focused_new) {
@@ -176,8 +180,10 @@ int main(int argc, char *argv[]) {
         boot_preload_blocking(4000);
     }
     boot_prebuild_masks();
+    debug_log_init();
     int prev_menu = 0;
     uint64_t last_cart_poll = 0;
+    uint64_t last_spike_log = 0;
     uint64_t prev_frame_ms = sys_get_time_ms();
     uint32_t up_budget_ms = 3;
     int up_calm = 0;
@@ -188,6 +194,12 @@ int main(int argc, char *argv[]) {
             prev_frame_ms = fnow;
             if (ft >= 20) { if (up_budget_ms > 1) up_budget_ms--; up_calm = 0; }
             else if (ft <= 17 && ++up_calm >= 8) { if (up_budget_ms < 8) up_budget_ms++; up_calm = 0; }
+            if (ft > 50 && fnow - last_spike_log >= 1000) {
+                last_spike_log = fnow;
+                debug_log_ram("frame_spike: %lums (view=%d cat=%d games=%d menu=%d)",
+                              (unsigned long)ft, g_app.cfg.ps5ViewStyle,
+                              g_app.current_category, g_app.active_view_list.count, g_app.show_menu);
+            }
         }
         input_update(g_app.cfg.setSwap_X_O_buttons != 0);
         bool boot_busy = ui_boot_wait_update();
@@ -271,6 +283,7 @@ int main(int argc, char *argv[]) {
         ui_boot_wait_draw();
         gfx_end_frame();
     }
+    debug_log_shutdown();
     ui_common_shutdown();
     cache_shutdown();
     lang_shutdown();
