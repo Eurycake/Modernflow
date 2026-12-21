@@ -1,4 +1,5 @@
 #include "platform/async_tex.h"
+#include "core/debug_log.h"
 #include "platform/vita_gfx.h"
 #include "platform/vita_sys.h"
 #include "core/types.h"
@@ -46,7 +47,11 @@ static struct { vita2d_texture *tex; uint64_t retire_tick; } s_defer_free[DEFER_
 static int s_defer_count = 0;
 static void drain_deferred_frees(bool force_all) {
     if (s_defer_count <= 0) return;
-    if (force_all) vita2d_wait_rendering_done();
+    if (force_all) {
+        debug_log_ram("gpu_stall: drain_deferred_frees force_all (%d textures, vram=%lu)",
+                      s_defer_count, (unsigned long)s_total_vram);
+        vita2d_wait_rendering_done();
+    }
     int keep = 0;
     for (int i = 0; i < s_defer_count; i++) {
         if (force_all || s_frame_tick >= s_defer_free[i].retire_tick) {
@@ -68,6 +73,10 @@ static void defer_free_texture(vita2d_texture *t) {
 }
 static TexJob s_queue[MAX_REQ_QUEUE];
 static int s_q_count = 0;
+static TexJob s_pqueue[MAX_REQ_QUEUE];
+static int s_pq_head = 0;
+static int s_pq_tail = 0;
+static int s_pq_count = 0;
 static char s_in_flight[NUM_TEX_WORKERS][512];
 static TexJob *s_done_list[MAX_REQ_QUEUE];
 static int s_done_count = 0;
@@ -317,6 +326,12 @@ static int async_worker(SceSize args, void *argp) {
             job = s_queue[--s_q_count];
             snprintf(s_in_flight[wid], sizeof(s_in_flight[wid]), "%s", job.path);
             has_job = true;
+        } else if (s_pq_count > 0) {
+            job = s_pqueue[s_pq_head];
+            s_pq_head = (s_pq_head + 1) % MAX_REQ_QUEUE;
+            s_pq_count--;
+            snprintf(s_in_flight[wid], sizeof(s_in_flight[wid]), "%s", job.path);
+            has_job = true;
         }
         sceKernelUnlockMutex(s_mutex, 1);
         if (!has_job) continue;
@@ -368,6 +383,9 @@ void async_tex_init(size_t max_vram_bytes) {
     memset(s_in_flight, 0, sizeof(s_in_flight));
     s_total_vram = 0;
     s_q_count = 0;
+    s_pq_head = 0;
+    s_pq_tail = 0;
+    s_pq_count = 0;
     s_done_count = 0;
     s_generation = 1;
     s_running = true;
@@ -402,6 +420,9 @@ void async_tex_bump_generation(void) {
     sceKernelLockMutex(s_mutex, 1, NULL);
     s_generation++;
     s_q_count = 0;
+    s_pq_head = 0;
+    s_pq_tail = 0;
+    s_pq_count = 0;
     for (int i = 0; i < s_done_count; i++) {
         free(s_done_list[i]->rgba);
         free(s_done_list[i]);
@@ -522,7 +543,7 @@ void async_tex_preload(const char *path) {
         return;
     }
     sceKernelLockMutex(s_mutex, 1, NULL);
-    if (s_q_count >= MAX_REQ_QUEUE - 8 || is_inflight_or_done_locked(path)) {
+    if (s_pq_count >= MAX_REQ_QUEUE - 8 || is_inflight_or_done_locked(path)) {
         sceKernelUnlockMutex(s_mutex, 1);
         return;
     }
@@ -532,14 +553,19 @@ void async_tex_preload(const char *path) {
             return;
         }
     }
-    if (s_q_count > 0) {
-        memmove(&s_queue[1], &s_queue[0], (size_t)s_q_count * sizeof(TexJob));
+    for (int i = 0; i < s_pq_count; i++) {
+        int qi = (s_pq_head + i) % MAX_REQ_QUEUE;
+        if (strcmp(s_pqueue[qi].path, path) == 0) {
+            sceKernelUnlockMutex(s_mutex, 1);
+            return;
+        }
     }
-    TexJob *j = &s_queue[0];
+    TexJob *j = &s_pqueue[s_pq_tail];
     memset(j, 0, sizeof(*j));
     snprintf(j->path, sizeof(j->path), "%s", path);
     j->gen = s_generation;
-    s_q_count++;
+    s_pq_tail = (s_pq_tail + 1) % MAX_REQ_QUEUE;
+    s_pq_count++;
     sceKernelSignalSema(s_sema, 1);
     sceKernelUnlockMutex(s_mutex, 1);
 }
@@ -665,7 +691,7 @@ void async_tex_clear_all(void) {
 int async_tex_pending_count(void) {
     int n = 0;
     sceKernelLockMutex(s_mutex, 1, NULL);
-    n = s_q_count + s_done_count + (s_up_active_path(NULL) ? 1 : 0);
+    n = s_q_count + s_pq_count + s_done_count + (s_up_active_path(NULL) ? 1 : 0);
     for (int w = 0; w < NUM_TEX_WORKERS; w++) {
         if (s_in_flight[w][0]) n++;
     }

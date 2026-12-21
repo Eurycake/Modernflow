@@ -17,6 +17,11 @@ typedef struct {
 static vita2d_font   *s_fonts[FONT_COUNT] = { NULL };
 static SizedFontEntry s_main_sized[MAIN_FONT_CACHE_MAX];
 static int            s_main_sized_count = 0;
+#define CJK_FONT_CACHE_MAX 2
+static SizedFontEntry s_cjk_sized[FONT_COUNT][CJK_FONT_CACHE_MAX];
+static int            s_cjk_sized_count[FONT_COUNT] = { 0 };
+static void          *s_cjk_buf[FONT_COUNT] = { NULL };
+static size_t         s_cjk_sz[FONT_COUNT] = { 0 };
 static void          *s_main_ttf_buf = NULL;
 static size_t         s_main_ttf_sz = 0;
 static void          *s_italic_ttf_buf = NULL;
@@ -97,6 +102,17 @@ void gfx_shutdown(void) {
     s_main_ttf_buf = NULL;
     s_main_ttf_sz = 0;
     for (int i = 0; i < FONT_COUNT; i++) {
+        for (int j = 0; j < s_cjk_sized_count[i]; j++) {
+            if (s_cjk_sized[i][j].font) {
+                if (s_fonts[i] == s_cjk_sized[i][j].font) s_fonts[i] = NULL;
+                vita2d_free_font(s_cjk_sized[i][j].font);
+                s_cjk_sized[i][j].font = NULL;
+            }
+        }
+        s_cjk_sized_count[i] = 0;
+        free(s_cjk_buf[i]);
+        s_cjk_buf[i] = NULL;
+        s_cjk_sz[i] = 0;
         if (s_fonts[i]) {
             vita2d_free_font(s_fonts[i]);
             s_fonts[i] = NULL;
@@ -430,6 +446,26 @@ void gfx_draw_image_scaled(const vita2d_texture *tex, float x, float y, float ta
 }
 void gfx_set_active_font(MfFontId id) {
     if (id < 0 || id >= FONT_COUNT) id = FONT_MAIN;
+    if (id != FONT_MAIN && id != FONT_ITALIC && s_active_font != id) {
+        for (int i = 0; i < FONT_COUNT; i++) {
+            if (i == id || (i != FONT_CJK_SC && i != FONT_CJK_TC && i != FONT_CJK_KR)) continue;
+            if (s_cjk_sized_count[i] > 1) {
+                vita2d_wait_rendering_done();
+                for (int j = 1; j < s_cjk_sized_count[i]; j++) {
+                    if (s_cjk_sized[i][j].font) {
+                        vita2d_free_font(s_cjk_sized[i][j].font);
+                        s_cjk_sized[i][j].font = NULL;
+                    }
+                }
+                s_cjk_sized_count[i] = 1;
+                s_fonts[i] = s_cjk_sized[i][0].font;
+            }
+        }
+    }
+    if (id == FONT_CJK_SC || id == FONT_CJK_TC || id == FONT_CJK_KR) {
+        s_active_font = id;
+        return;
+    }
     if (!s_fonts[id] && sys_does_file_exist(s_font_paths[id])) {
         s_fonts[id] = vita2d_load_font_file(s_font_paths[id]);
     }
@@ -449,14 +485,56 @@ static vita2d_font *font_ptr_for_size(MfFontId id, unsigned int size) {
         vita2d_font *mf = get_or_alloc_main_sized(size);
         if (mf) return mf;
     }
+    if (id == FONT_CJK_SC || id == FONT_CJK_TC || id == FONT_CJK_KR) {
+        if (size == 0) size = 20;
+        unsigned int bucket = (id != s_active_font) ? 21 : ((size <= 17) ? 15 : 22);
+        for (int i = 0; i < s_cjk_sized_count[id]; i++) {
+            if (s_cjk_sized[id][i].size == bucket) return s_cjk_sized[id][i].font;
+        }
+        int max_slots = (id == s_active_font) ? CJK_FONT_CACHE_MAX : 1;
+        if (s_cjk_sized_count[id] < max_slots) {
+            if (!s_cjk_buf[id] && sys_does_file_exist(s_font_paths[id])) {
+                s_cjk_buf[id] = sys_read_file_all(s_font_paths[id], &s_cjk_sz[id]);
+            }
+            if (s_cjk_buf[id] && s_cjk_sz[id] > 0) {
+                vita2d_font *cf = vita2d_load_font_mem(s_cjk_buf[id], (unsigned int)s_cjk_sz[id]);
+                if (cf) {
+                    s_cjk_sized[id][s_cjk_sized_count[id]].size = bucket;
+                    s_cjk_sized[id][s_cjk_sized_count[id]].font = cf;
+                    s_cjk_sized_count[id]++;
+                    if (!s_fonts[id]) s_fonts[id] = cf;
+                    return cf;
+                }
+            }
+        }
+        if (s_cjk_sized_count[id] > 0) {
+            int best = 0;
+            unsigned int bd = 0xFFFFFFFFu;
+            for (int i = 0; i < s_cjk_sized_count[id]; i++) {
+                unsigned int d = s_cjk_sized[id][i].size > bucket ? s_cjk_sized[id][i].size - bucket : bucket - s_cjk_sized[id][i].size;
+                if (d < bd) { bd = d; best = i; }
+            }
+            return s_cjk_sized[id][best].font;
+        }
+    }
     if (!s_fonts[id] && sys_does_file_exist(s_font_paths[id])) {
         s_fonts[id] = vita2d_load_font_file(s_font_paths[id]);
     }
     if (s_fonts[id]) return s_fonts[id];
     return get_or_alloc_main_sized(size);
 }
+static bool is_ascii_only(const char *s) {
+    if (!s) return true;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (*p >= 0x80) return false;
+    }
+    return true;
+}
 int gfx_text_width_font(MfFontId id, const char *text, unsigned int size) {
     if (!text || !text[0]) return 0;
+    if ((id == FONT_CJK_SC || id == FONT_CJK_TC || id == FONT_CJK_KR) && is_ascii_only(text)) {
+        id = FONT_MAIN;
+    }
     vita2d_font *f = font_ptr_for_size(id, size);
     if (f) return vita2d_font_text_width(f, size, text);
     if (s_pgf_fallback) return vita2d_pgf_text_width(s_pgf_fallback, (float)size / 20.0f, text);
@@ -467,6 +545,9 @@ int gfx_text_width(const char *text, unsigned int size) {
 }
 void gfx_draw_text_font(MfFontId id, float x, float y, unsigned int size, unsigned int color, const char *text) {
     if (!text || !text[0] || (color >> 24) == 0) return;
+    if ((id == FONT_CJK_SC || id == FONT_CJK_TC || id == FONT_CJK_KR) && is_ascii_only(text)) {
+        id = FONT_MAIN;
+    }
     int px = (int)floorf(x + 0.5f);
     int py = (int)floorf(y + (float)size + 0.5f);
     vita2d_font *f = font_ptr_for_size(id, size);
