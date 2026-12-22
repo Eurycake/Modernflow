@@ -1053,6 +1053,12 @@ static bool art_picker_update(GameEntry *g) {
                 audio_play_click();
                 if (s_art_pick_sel == i) {
                     if (art_picker_apply_source(g, s_art_pick_kind, s_art_pick_srcs[i])) {
+                        if (s_art_pick_kind == 5) {
+                            CartLabelCrop c;
+                            config_cart_crop_get(g, &c);
+                            c.art_src = 0;
+                            config_cart_crop_set(g, &c);
+                        }
                         ui_invalidate_art_caches();
                         ui_bg_request_crossfade();
                         s_art_pick_open = false;
@@ -2733,7 +2739,9 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
             CartLabelCrop lcrop;
             bool has_lcrop = config_cart_crop_get(g, &lcrop);
             bool cropped = has_lcrop && (lcrop.fit_fill || fabsf(lcrop.zoom - 1.0f) > 0.01f || fabsf(lcrop.off_x) > 0.01f || fabsf(lcrop.off_y) > 0.01f);
-            snprintf(pills[4], sizeof(pills[4]), "Cart Art: %s%s", cart_art_src_name(lcrop.art_src), cropped ? " (Crop)" : "");
+            int csrc = config_get_art_source(g->name, 5);
+            const char *cs_lbl = (csrc == ART_SRC_AUTO && lcrop.art_src != 0) ? cart_art_src_name(lcrop.art_src) : art_picker_src_label(5, csrc);
+            snprintf(pills[4], sizeof(pills[4]), "Cart Art: %s%s", cs_lbl, cropped ? " (Crop)" : "");
             snprintf(pills[5], sizeof(pills[5]), "Crop & Adjust");
         } else {
             snprintf(pills[1], sizeof(pills[1]), "Portrait: %s", config_art_source_name(config_get_art_source(g->name, 0)));

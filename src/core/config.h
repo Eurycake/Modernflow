@@ -81,6 +81,7 @@ void config_mark_game_seen(const GameEntry *g);
 void config_mark_game_seen_key(const char *key);
 bool config_has_whats_new(void);
 int  config_get_whats_new_games(GameList *out);
+int  config_get_whats_new_total(void);
 void config_load_art_sources(void);
 void config_save_art_sources(void);
 int  config_get_art_source(const char *game_id, int kind);

@@ -1,4 +1,4 @@
-#include "scanner/scanner.h"
+﻿#include "scanner/scanner.h"
 #include "scanner/crc.h"
 #include "core/systems.h"
 #include "core/config.h"
@@ -732,8 +732,81 @@ static int cmp_entry_title(const void *a, const void *b) {
     const GameEntry *gb = (const GameEntry *)b;
     return strcasecmp(ga->apptitle, gb->apptitle);
 }
+static char **s_scan_pset = NULL;
+static int s_scan_pset_cap = 0;
+static int s_scan_pset_cnt = 0;
+static uint32_t fnv1a_ci(const char *s) {
+    uint32_t h = 2166136261u;
+    while (*s) { h ^= (uint32_t)tolower((unsigned char)*s++); h *= 16777619u; }
+    return h;
+}
+static void scan_pset_free(void) {
+    if (s_scan_pset) {
+        for (int i = 0; i < s_scan_pset_cap; i++) free(s_scan_pset[i]);
+        free(s_scan_pset);
+    }
+    s_scan_pset = NULL;
+    s_scan_pset_cap = 0;
+    s_scan_pset_cnt = 0;
+}
+static void scan_pset_grow(int min_cap) {
+    int ncap = s_scan_pset_cap > 0 ? s_scan_pset_cap * 2 : 1024;
+    while (ncap < min_cap) ncap <<= 1;
+    char **ns = (char **)calloc((size_t)ncap, sizeof(char *));
+    if (!ns) return;
+    uint32_t mask = (uint32_t)(ncap - 1);
+    for (int i = 0; i < s_scan_pset_cap; i++) {
+        if (!s_scan_pset[i]) continue;
+        uint32_t j = fnv1a_ci(s_scan_pset[i]) & mask;
+        while (ns[j]) j = (j + 1u) & mask;
+        ns[j] = s_scan_pset[i];
+    }
+    free(s_scan_pset);
+    s_scan_pset = ns;
+    s_scan_pset_cap = ncap;
+}
+static void scan_pset_add(const char *path) {
+    if (!path || !path[0]) return;
+    if (s_scan_pset_cap == 0 || (s_scan_pset_cnt + 1) * 2 >= s_scan_pset_cap) {
+        scan_pset_grow(s_scan_pset_cnt * 2 + 64);
+    }
+    if (!s_scan_pset) return;
+    uint32_t mask = (uint32_t)(s_scan_pset_cap - 1);
+    uint32_t j = fnv1a_ci(path) & mask;
+    while (s_scan_pset[j]) {
+        if (strcasecmp(s_scan_pset[j], path) == 0) return;
+        j = (j + 1u) & mask;
+    }
+    size_t len = strlen(path);
+    char *cp = (char *)malloc(len + 1);
+    if (!cp) return;
+    memcpy(cp, path, len + 1);
+    s_scan_pset[j] = cp;
+    s_scan_pset_cnt++;
+}
+static void scan_pset_build_from_lists(void) {
+    scan_pset_free();
+    int total = 0;
+    for (int t = 0; t < 48; t++) total += g_app.by_apptype[t].count;
+    scan_pset_grow(total * 2 + 128);
+    for (int t = 0; t < 48; t++) {
+        const GameList *gl = &g_app.by_apptype[t];
+        for (int i = 0; i < gl->count; i++) scan_pset_add(gl->items[i].game_path);
+    }
+}
 static bool path_already_scanned(const char *path) {
     if (!path || !path[0]) return true;
+    if (s_scan_pset && s_scan_pset_cap > 0) {
+        uint32_t mask = (uint32_t)(s_scan_pset_cap - 1);
+        uint32_t j = fnv1a_ci(path) & mask;
+        for (int step = 0; step < s_scan_pset_cap; step++) {
+            const char *s = s_scan_pset[j];
+            if (!s) return false;
+            if (strcasecmp(s, path) == 0) return true;
+            j = (j + 1u) & mask;
+        }
+        return false;
+    }
     for (int t = 0; t < 48; t++) {
         const GameList *gl = &g_app.by_apptype[t];
         for (int i = 0; i < gl->count; i++) {
@@ -989,6 +1062,7 @@ static void auto_scan_dir_rec(const char *dir_path, int depth, ScanProgressCb pr
         g.app_type = (ov >= 0 && ov < 48) ? ov : at;
         scanner_resolve_artwork_paths(&g);
         gamelist_add(&g_app.by_apptype[g.app_type], &g);
+        scan_pset_add(g.game_path);
     }
     sys_free_dir_list(ents);
 }
@@ -1003,7 +1077,9 @@ static void scan_auto_rom_roots(ScanProgressCb progress_cb, int step, int total_
         }
         s_auto_arc_dbs[i] = db_open_readonly(dbp);
     }
+    scan_pset_build_from_lists();
     auto_scan_dir_rec(auto_dir, 0, progress_cb, step, total_steps);
+    scan_pset_free();
     for (int i = 0; i < 4; i++) {
         if (s_auto_arc_dbs[i]) {
             db_close(s_auto_arc_dbs[i]);

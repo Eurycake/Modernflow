@@ -909,11 +909,11 @@ void view_psish_draw(void) {
             char sub_raw[384];
             const char *szv = get_cached_size(sel_game);
             if (plugin_get_playtime(sel_game->name, pt, sizeof(pt)) && pt[0]) {
-                snprintf(sub_raw, sizeof(sub_raw), "%s  •  %s  •  %s  •  %d / %d",
-                         sel_game->name, pt, szv, p, total);
+                snprintf(sub_raw, sizeof(sub_raw), "%s  •  %s  •  %s",
+                         sel_game->name, pt, szv);
             } else {
-                snprintf(sub_raw, sizeof(sub_raw), "%s  •  %s  •  %d / %d",
-                         sel_game->name, szv, p, total);
+                snprintf(sub_raw, sizeof(sub_raw), "%s  •  %s",
+                         sel_game->name, szv);
             }
             char sub[256];
             gfx_fit_text(sub, sizeof(sub), sub_raw, 20, cmax);
@@ -975,6 +975,15 @@ void view_psish_draw(void) {
         g_ui.pill_hits[2] = (UiHitRect){(int)ox_btn, (int)(PYL - 2), (int)(ox_btn + opt_w), (int)(PYL + ph + 2), 2};
     }
     draw_ps5_footer_actions(490.0f + yoff + i_label, FWL);
+    if (!g_ui.lib && !g_ui.grid_mode && g_ui.gt_dir == 0 && total > 0) {
+        char cnt_str[32];
+        snprintf(cnt_str, sizeof(cnt_str), "%d/%d", p, total);
+        int cw = gfx_text_width(cnt_str, 16);
+        float cx_cnt = PS5_RIGHT - (float)cw;
+        float cy_cnt = 490.0f + yoff + i_label - 24.0f;
+        gfx_draw_text(cx_cnt + 1.0f, cy_cnt + 1.0f, 16, gfx_rgba(0, 0, 0, 120), cnt_str);
+        gfx_draw_text(cx_cnt, cy_cnt, 16, FWL, cnt_str);
+    }
     draw_ps5_recent();
     if (g_ui.grid_mode) ui_grid_draw(def);
     draw_ps5_top_overlay();

@@ -78,7 +78,6 @@ static const MfPluginId s_ps_id[6] = { MF_PLUGIN_MFRETURN, MF_PLUGIN_AUTOBOOT, M
 static const char *s_ps_name[6] = { "Modernflow Return", "AutoBoot", "Return to Launcher",
                                     "Vita Auto Launcher", "Black cover", "BetterTrackPlug" };
 static bool s_want[6];
-static int s_card_last = 0;
 static bool s_cover_check = false;
 static bool ps_is_external(int k) {
     return (k == PS_RTL || k == PS_VAL || k == PS_COVER);
@@ -758,11 +757,31 @@ static void dd_toggle_def_store(const MskinDdOpt *opts, int count, void *u) {
     config_save_default_apps();
 }
 static int s_dl_cat_opts[128];
+static bool s_dl_cat_checked[128];
 static int s_dl_cat_cnt = 0;
-static void dd_set_dl_cat(int sel, void *u) {
+static void dd_toggle_dl_cat(const MskinDdOpt *opts, int count, void *u) {
     (void)u;
-    if (sel >= 1 && sel <= s_dl_cat_cnt) {
-        ui_download_missing_artwork_for_cat(s_dl_mode, s_dl_cat_opts[sel - 1]);
+    int n = (count < s_dl_cat_cnt) ? count : s_dl_cat_cnt;
+    for (int i = 0; i < n; i++) {
+        s_dl_cat_checked[i] = opts[i].checked;
+    }
+}
+static void dd_commit_dl_cats(int sel, void *u) {
+    (void)sel; (void)u;
+    int chosen[128];
+    int nchosen = 0;
+    for (int i = 0; i < s_dl_cat_cnt; i++) {
+        if (s_dl_cat_checked[i]) {
+            if (s_dl_cat_opts[i] == 0) {
+                int zero = 0;
+                ui_download_missing_artwork_for_cats(s_dl_mode, &zero, 1);
+                return;
+            }
+            chosen[nchosen++] = s_dl_cat_opts[i];
+        }
+    }
+    if (nchosen > 0) {
+        ui_download_missing_artwork_for_cats(s_dl_mode, chosen, nchosen);
     }
 }
 static void dd_set_dl_mode(int sel, void *u) {
@@ -771,6 +790,7 @@ static void dd_set_dl_mode(int sel, void *u) {
         s_dl_mode = (sel == 6) ? 6 : (sel - 1);
         MskinDdOpt opts[128];
         memset(opts, 0, sizeof(opts));
+        memset(s_dl_cat_checked, 0, sizeof(s_dl_cat_checked));
         s_dl_cat_cnt = 0;
         int cur = 1;
         s_dl_cat_opts[s_dl_cat_cnt] = 0;
@@ -793,7 +813,7 @@ static void dd_set_dl_mode(int sel, void *u) {
             if (cid == g_app.current_category) cur = s_dl_cat_cnt + 1;
             s_dl_cat_cnt++;
         }
-        mskin_dd_open(5, s_sel, opts, s_dl_cat_cnt, cur, false, false, dd_set_dl_cat, NULL, NULL);
+        mskin_dd_open(5, s_sel, opts, s_dl_cat_cnt, cur, true, false, dd_commit_dl_cats, dd_toggle_dl_cat, NULL);
     }
 }
 static void dd_sgdb_key_action(int sel, void *u) {
@@ -1332,7 +1352,7 @@ void menus_settings_update(void) {
         }
     } else if (m == 5) {
         int o = page_has_back_row(5) ? 1 : 0;
-        int cnt = o + 5;
+        int cnt = o + 6;
         nav_list(cnt, 8);
         if (touched_row >= 0 && touched_row < cnt) s_sel = touched_row;
         if (input_cancel_pressed()) { config_save(); back_to(2); return; }
@@ -1376,6 +1396,11 @@ void menus_settings_update(void) {
                 case 2: g_app.cfg.setCRCScan = 1 - g_app.cfg.setCRCScan; break;
                 case 3: g_app.cfg.setPSPExtractBG = 1 - g_app.cfg.setPSPExtractBG; break;
                 case 4:
+                    if (input_msg_confirm("Build fast DXT1 texture cache for covers & backgrounds?\nSpeeds up scrolling and restarts.\nSkips images already cached.")) {
+                        ui_build_fast_cache();
+                    }
+                    break;
+                case 5:
                     if (input_msg_confirm(lang_get(LK_Flush_art_cache_q))) {
                         ui_purge_all_artwork();
                         back_to(0);
@@ -1517,7 +1542,6 @@ void menus_settings_update(void) {
             snprintf(s_browser_path, sizeof(s_browser_path), "%s/", parts[s_sel - 1]);
             if (sys_does_dir_exist(s_browser_path)) {
                 g_app.show_menu = 11;
-                menus_settings_reset(11);
             } else {
                 snprintf(s_not_found_msg, sizeof(s_not_found_msg), "%s", parts[s_sel - 1]);
                 g_app.show_menu = 10;
@@ -2145,7 +2169,7 @@ static void draw_menu4(bool is_preview, int sel, int scroll) {
 }
 static void draw_menu5(bool is_preview, int sel) {
     int o = page_has_back_row(5) ? 1 : 0;
-    int cnt = o + 5;
+    int cnt = o + 6;
     mskin_begin_page(5, lang_get(LK_Artwork), sel, cnt, s_menu2_last, is_preview);
     char dlval[64];
     const char *dl_lbl = (s_dl_mode == 0) ? lang_get(LK_All)
@@ -2171,10 +2195,17 @@ static void draw_menu5(bool is_preview, int sel) {
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, "SteamGridDB API Key", key_val, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Download_using_CRC_colon), on_off(g_app.cfg.setCRCScan), sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Extract_PSP_backgrounds), on_off(g_app.cfg.setPSPExtractBG), sel == r, NULL, false); r++;
+    mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Build Fast Cache", NULL, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Flush Downloaded Cache", NULL, sel == r, NULL, false); r++;
     if (!is_preview) {
-        mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
-        mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
+        if (mskin_dd_is_multi_menu(5)) {
+            mskin_add_footer(g_ui_assets.btn_o, lang_get(LK_Cancel));
+            mskin_add_footer(g_ui_assets.btn_start, "Confirm");
+            mskin_add_footer(g_ui_assets.btn_x, "Toggle");
+        } else {
+            mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
+            mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
+        }
         mskin_end_page(8, 0, cnt);
     }
 }

@@ -2,16 +2,18 @@
 #include "core/debug_log.h"
 #include "platform/vita_gfx.h"
 #include "platform/vita_sys.h"
+#include "platform/dxt_cache.h"
 #include "core/types.h"
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/processmgr.h>
 #include <png.h>
 #include <jpeglib.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#define MAX_TEX_CACHE    896
+#define MAX_TEX_CACHE    512
 #define MAX_REQ_QUEUE    256
-#define NUM_TEX_WORKERS  2
+#define NUM_TEX_WORKERS  3
 typedef struct {
     char path[512];
     uint32_t hash;
@@ -35,6 +37,8 @@ typedef struct {
     uint8_t *rgba;
     uint32_t w;
     uint32_t h;
+    size_t data_bytes;
+    bool is_dxt1;
     bool decoded;
     bool failed;
 } TexJob;
@@ -85,6 +89,10 @@ static volatile bool s_running = false;
 static SceUID s_mutex = -1;
 static SceUID s_sema = -1;
 static SceUID s_threads[NUM_TEX_WORKERS];
+
+void async_tex_set_bake_paused(bool paused) {
+    (void)paused;
+}
 typedef struct {
     const uint8_t *data;
     size_t size;
@@ -313,6 +321,9 @@ static uint8_t *decode_image_file(const char *path, uint32_t *out_w, uint32_t *o
     }
     return rgba;
 }
+static volatile bool s_burst = false;
+static volatile bool s_chunk_bake = false;
+void async_tex_set_chunk_bake(bool on) { s_chunk_bake = on; }
 static int async_worker(SceSize args, void *argp) {
     int wid = (args >= sizeof(int) && argp) ? *(int *)argp : 0;
     if (wid < 0 || wid >= NUM_TEX_WORKERS) wid = 0;
@@ -342,7 +353,24 @@ static int async_worker(SceSize args, void *argp) {
             continue;
         }
         uint32_t w = 0, h = 0;
-        uint8_t *rgba = decode_image_file(job.path, &w, &h);
+        size_t dbytes = 0;
+        bool is_dxt1 = false;
+        uint8_t *rgba = dxt_cache_load(job.path, &w, &h, &dbytes);
+        if (rgba) {
+            is_dxt1 = true;
+        } else {
+            rgba = decode_image_file(job.path, &w, &h);
+            if (rgba && s_chunk_bake && dxt_cache_eligible_path(job.path)) {
+                if (dxt_cache_save_from_rgba(job.path, rgba, w, h)) {
+                    uint8_t *dxt = dxt_cache_load(job.path, &w, &h, &dbytes);
+                    if (dxt) {
+                        free(rgba);
+                        rgba = dxt;
+                        is_dxt1 = true;
+                    }
+                }
+            }
+        }
         if (job.gen != s_generation) {
             free(rgba);
             sceKernelLockMutex(s_mutex, 1, NULL);
@@ -362,6 +390,8 @@ static int async_worker(SceSize args, void *argp) {
         done->rgba = rgba;
         done->w = w;
         done->h = h;
+        done->data_bytes = dbytes;
+        done->is_dxt1 = is_dxt1;
         done->decoded = (rgba != NULL);
         done->failed = (rgba == NULL);
         sceKernelLockMutex(s_mutex, 1, NULL);
@@ -391,6 +421,7 @@ void async_tex_init(size_t max_vram_bytes) {
     s_running = true;
     s_mutex = sceKernelCreateMutex("mf_tex_mtx", 0, 0, NULL);
     s_sema = sceKernelCreateSema("mf_tex_sem", 0, 0, MAX_REQ_QUEUE * 2, NULL);
+    dxt_cache_init();
     for (int i = 0; i < NUM_TEX_WORKERS; i++) {
         char tname[32];
         snprintf(tname, sizeof(tname), "mf_tex_w%d", i);
@@ -530,7 +561,7 @@ vita2d_texture *async_tex_request(const char *path) {
         memset(j, 0, sizeof(*j));
         snprintf(j->path, sizeof(j->path), "%s", path);
         j->gen = s_generation;
-        sceKernelSignalSema(s_sema, 1);
+            sceKernelSignalSema(s_sema, 1);
     }
     sceKernelUnlockMutex(s_mutex, 1);
     return NULL;
@@ -575,7 +606,6 @@ static void up_abort(void) {
     if (s_up.job) { free(s_up.job->rgba); free(s_up.job); }
     s_up.job = NULL; s_up.tex = NULL; s_up.row = 0; s_up.bytes = 0;
 }
-static volatile bool s_burst = false;
 void async_tex_set_burst(bool on) { s_burst = on; }
 bool async_tex_is_burst(void) { return s_burst; }
 static bool s_up_active_path(const char *path) {
@@ -611,6 +641,25 @@ void async_tex_tick_ex(int max_uploads_per_frame, size_t max_bytes_per_frame) {
                 continue;
             }
             if (done->decoded && done->rgba && done->w > 0 && done->h > 0) {
+                if (done->is_dxt1 && done->data_bytes > 0) {
+                    evict_lru_if_needed(done->data_bytes);
+                    vita2d_texture *tex = dxt_cache_create_texture(done->w, done->h, done->rgba, done->data_bytes);
+                    if (tex) {
+                        vita2d_texture_set_filters(tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+                        int slot = alloc_cache_slot();
+                        snprintf(s_cache[slot].path, sizeof(s_cache[slot].path), "%s", done->path);
+                        s_cache[slot].hash = fnv1a_path(done->path);
+                        s_cache[slot].tex = tex;
+                        s_cache[slot].vram_bytes = done->data_bytes;
+                        s_cache[slot].last_used = s_frame_tick;
+                        s_cache[slot].failed = false;
+                        s_total_vram += done->data_bytes;
+                        copied += done->data_bytes;
+                        finished++;
+                    }
+                    free(done->rgba); free(done);
+                    continue;
+                }
                 size_t bytes = (size_t)done->w * (size_t)done->h * 4;
                 evict_lru_if_needed(bytes);
                 vita2d_texture *tex = vita2d_create_empty_texture_format(done->w, done->h, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR);
@@ -661,8 +710,7 @@ bool async_tex_upload_ready(void) {
 void async_tex_tick(int max_uploads_per_frame) {
     async_tex_tick_ex(max_uploads_per_frame, 2 * 1024 * 1024);
 }
-void async_tex_evict_path(const char *path) {
-    if (!path || !path[0]) return;
+static void evict_exact_path(const char *path) {
     int idx = find_cache_slot(path);
     if (idx >= 0) {
         if (s_cache[idx].tex) {
@@ -671,6 +719,17 @@ void async_tex_evict_path(const char *path) {
             s_total_vram -= s_cache[idx].vram_bytes;
         }
         memset(&s_cache[idx], 0, sizeof(TexCacheSlot));
+    }
+}
+void async_tex_evict_path(const char *path) {
+    if (!path || !path[0]) return;
+    dxt_cache_invalidate(path);
+    evict_exact_path(path);
+    size_t plen = strlen(path);
+    if (plen > 3 && memcmp(path + plen - 3, "?lr", 3) != 0 && plen + 4 < 520) {
+        char lr[520];
+        snprintf(lr, sizeof(lr), "%s?lr", path);
+        evict_exact_path(lr);
     }
 }
 void async_tex_clear_all(void) {
@@ -703,4 +762,8 @@ size_t async_tex_vram_used(void) {
 }
 size_t async_tex_vram_max(void) {
     return s_max_vram;
+}
+uint8_t *async_tex_decode_rgba(const char *path, uint32_t *out_w, uint32_t *out_h) {
+    if (!path || !path[0]) return NULL;
+    return decode_image_file(path, out_w, out_h);
 }

@@ -1155,6 +1155,9 @@ void mskin_dd_close(void) {
 bool mskin_dd_is_open(void) {
     return s_dd.open;
 }
+bool mskin_dd_is_multi_menu(int menu_id) {
+    return s_dd.open && s_dd.multi && s_dd.menu_id == menu_id;
+}
 void mskin_mark_dropdown(void) {
     s_next_row_dd = true;
 }
@@ -1345,9 +1348,18 @@ bool mskin_dd_update(void) {
         }
         return true;
     }
-    if (input_cancel_pressed()) {
+    if (s_dd.multi && input_pressed(SCE_CTRL_START)) {
         audio_play_click();
         dd_finish_multi_close();
+        return true;
+    }
+    if (input_cancel_pressed()) {
+        audio_play_click();
+        if (s_dd.multi && s_dd.menu_id == 5) {
+            s_dd.open = false;
+        } else {
+            dd_finish_multi_close();
+        }
         return true;
     }
     return true;

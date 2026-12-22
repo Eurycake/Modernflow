@@ -640,7 +640,7 @@ static void draw_cart_top(void) {
 }
 static void draw_cart_arrow(float cx, const char *ch) { (void)cx; (void)ch; }
 static void draw_cart_info(const GameEntry *g, const char *sys, const char *playtime, int p, int total) {
-    (void)sys; (void)p; (void)total;
+    (void)sys;
     CartThemePalette pal;
     ui_cart_palette(&pal);
     const char *lp = ui_get_cached_logo_path(g);
@@ -655,8 +655,15 @@ static void draw_cart_info(const GameEntry *g, const char *sys, const char *play
     }
     float rx_end = 912.0f;
     bool show_info = config_show_info_get(g);
+    float ct_y = show_info ? 382.0f : 404.0f;
+    if (total > 0) {
+        char cnt_str[32];
+        snprintf(cnt_str, sizeof(cnt_str), "%d/%d", p, total);
+        int cw = gfx_text_width(cnt_str, 13);
+        gfx_draw_text(rx_end - (float)cw, ct_y - 18.0f, 13, pal.ink_muted, cnt_str);
+    }
     char fit[128]; gfx_fit_text(fit, sizeof(fit), g->apptitle, 19, 310.0f);
-    gfx_draw_text(rx_end - (float)gfx_text_width(fit, 19), show_info ? 382.0f : 404.0f, 19, pal.ink_primary, fit);
+    gfx_draw_text(rx_end - (float)gfx_text_width(fit, 19), ct_y, 19, pal.ink_primary, fit);
     if (show_info) {
         char sub[128];
         const char *pt = playtime[0] ? playtime : "00h 00min";

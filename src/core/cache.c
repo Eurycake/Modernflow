@@ -354,7 +354,26 @@ void cache_load_recently_played(void) {
     if (sys_does_file_exist(MF_DATA_DIR "/recently_played.lua")) {
         parse_lua_entry_list(MF_DATA_DIR "/recently_played.lua", &g_app.recently_played, 1);
         for (int i = 0; i < g_app.recently_played.count; i++) {
-            apply_user_metadata_to_entry(&g_app.recently_played.items[i]);
+            GameEntry *e = &g_app.recently_played.items[i];
+            if (!e->cover_path_local[0] || !e->icon2_path[0]) {
+                bool matched = false;
+                if (e->app_type >= 0 && e->app_type < 48) {
+                    const GameList *src = &g_app.by_apptype[e->app_type];
+                    for (int j = 0; j < src->count; j++) {
+                        const GameEntry *m = &src->items[j];
+                        if ((e->game_path[0] && strcmp(m->game_path, e->game_path) == 0) ||
+                            strcmp(m->name, e->name) == 0) {
+                            *e = *m;
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+                if (!matched && !e->cover_path_local[0]) {
+                    scanner_resolve_artwork_paths(e);
+                }
+            }
+            apply_user_metadata_to_entry(e);
         }
         for (int i = 0; i < g_app.recently_played.count; i++) {
             const GameEntry *a = &g_app.recently_played.items[i];

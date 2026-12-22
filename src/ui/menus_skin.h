@@ -91,6 +91,7 @@ void mskin_dd_set_header(const char *header);
 void mskin_toast_show(const char *msg, uint32_t duration_ms);
 void mskin_dd_close(void);
 bool mskin_dd_is_open(void);
+bool mskin_dd_is_multi_menu(int menu_id);
 bool mskin_dd_update(void);
 void mskin_dd_draw(void);
 void mskin_draw_dropdown_caret(float x, float y, unsigned int col);

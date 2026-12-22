@@ -62,6 +62,17 @@ static void boot_preload_blocking(uint32_t cap_ms) {
     }
     async_tex_set_burst(false);
 }
+static void draw_active_view_frozen(void) {
+    switch (g_app.cfg.ps5ViewStyle) {
+        case VIEW_DECKISH:   view_deckish_draw(); break;
+        case VIEW_FLIXISH:   view_flixish_draw(); break;
+        case VIEW_XISH:      view_xish_draw();    break;
+        case VIEW_NSWISH:    view_nswish_draw();    break;
+        case VIEW_CARTRIDGE: view_cartridge_draw(); break;
+        case VIEW_PSISH:
+        default:             view_psish_draw();   break;
+    }
+}
 static void boot_prebuild_masks(void) {
     switch (g_app.cfg.ps5ViewStyle) {
         case VIEW_DECKISH: view_deckish_boot_prebuild(); break;
@@ -115,7 +126,7 @@ int main(int argc, char *argv[]) {
     db_system_init();
     net_init();
     gamedesc_init();
-    async_tex_init(48 * 1024 * 1024);
+    async_tex_init(40 * 1024 * 1024);
     char boot_params[512] = "";
     sys_get_boot_params(boot_params, sizeof(boot_params));
     if (strstr(boot_params, "recovery") != NULL) {
@@ -145,7 +156,7 @@ int main(int argc, char *argv[]) {
         boot_build_list();
         launcher_restore_last_launched();
         ui_boot_preload_async();
-        boot_preload_blocking(4000);
+        boot_preload_blocking(2000);
         early_count = g_app.all_games.count;
     }
     ui_set_initial_setup_mode(!has_cache);
@@ -177,10 +188,11 @@ int main(int argc, char *argv[]) {
     ui_views_reset_for_style_change();
     if (early_count != g_app.all_games.count || has_new_game) {
         ui_boot_preload_async();
-        boot_preload_blocking(4000);
+        boot_preload_blocking(500);
     }
     boot_prebuild_masks();
     debug_log_init();
+    ui_maybe_prompt_fast_cache();
     int prev_menu = 0;
     uint64_t last_cart_poll = 0;
     uint64_t last_spike_log = 0;
@@ -194,11 +206,12 @@ int main(int argc, char *argv[]) {
             prev_frame_ms = fnow;
             if (ft >= 20) { if (up_budget_ms > 1) up_budget_ms--; up_calm = 0; }
             else if (ft <= 17 && ++up_calm >= 8) { if (up_budget_ms < 8) up_budget_ms++; up_calm = 0; }
-            if (ft > 50 && fnow - last_spike_log >= 1000) {
+            if (ft >= 250 && fnow - last_spike_log >= 2000) {
                 last_spike_log = fnow;
-                debug_log_ram("frame_spike: %lums (view=%d cat=%d games=%d menu=%d)",
-                              (unsigned long)ft, g_app.cfg.ps5ViewStyle,
-                              g_app.current_category, g_app.active_view_list.count, g_app.show_menu);
+                debug_log_flush("frame_spike: %lums view=%d cat=%d idx=%d vram=%luKB",
+                                (unsigned long)ft, g_app.cfg.ps5ViewStyle,
+                                g_app.current_category, g_app.selected_index,
+                                (unsigned long)(async_tex_vram_used() / 1024u));
             }
         }
         input_update(g_app.cfg.setSwap_X_O_buttons != 0);
@@ -282,6 +295,9 @@ int main(int argc, char *argv[]) {
         mskin_bgimp_draw();
         ui_boot_wait_draw();
         gfx_end_frame();
+        if (g_app.show_menu == 0 && !mskin_dd_is_open()) {
+            ui_batch_preload_check(draw_active_view_frozen);
+        }
     }
     debug_log_shutdown();
     ui_common_shutdown();

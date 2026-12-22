@@ -2,9 +2,9 @@
 
 ModernFlow is a native launcher for the PlayStation Vita, written in C and inspired by **RetroFlow Launcher** and **HexFlow Launcher**. It scans your games, displays them across six customizable view styles, and launches them directly.
 
-- Version: v0.6.1
+- Version: v0.6.2
 - Title ID: `MODFLWC01`
-- App version in the VPK: `00.61`
+- App version in the VPK: `00.62`
 - Language: C, built with VitaSDK
 
 ## Screenshots
@@ -29,6 +29,15 @@ ModernFlow is a native launcher for the PlayStation Vita, written in C and inspi
 You can change the view, the theme, the cover shape, the background and the
 plugins in the settings menu.
 
+## Changes in v0.6.2
+
+- **Faster loading and smoother scrolling:** Added a hardware-compressed (DXT1) texture cache organized into 256 subfolders so large libraries load fast from SD card. Oversized backgrounds are automatically resized to `960px` wide when cached (originals untouched), and Homebrew LiveArea art and Cartridge art now share the same fast cache.
+- **Faster category switching after restart:** Artwork folders are now indexed in memory so switching into categories is much faster.
+- **Faster startup:** Opens into the launcher sooner instead of waiting extra seconds for off-screen artwork.
+- **Smarter per-theme loading:** Each theme only loads the artwork it actually uses (wide tiles on Deckish/Flixish, skipping unused logos on Xish/NSWish, skipping unused backgrounds on Cartridge). Small categories (40 games or fewer) and already-cached sections open without a blocking loading popup, and the next section's paths are checked silently in the background.
+- **Game counter & What's New:** Repositioned the game counter (`1/120`) on Deckish (next to the title), PSish (bottom right above the hints row), and Cartridge (lower right above the game name). The What's New badge on Deckish now shows the true total number of new games while keeping the tab capped at 20.
+- **Lightweight debug logging:** Added compact `chunk_load:` and `frame_spike >= 250ms` summary lines when Debug Log is enabled.
+
 ## Changes in v0.6.1
 
 - **Startup Category hotfix:** Fixed **Startup Category** (such as **Recently Played**) resetting back to **All** on boot when unplayed games remained in `new_games.dat`.
@@ -47,7 +56,7 @@ See `CHANGELOG.md` for full details and all releases.
 
 ## Install
 
-1. Download `modernflow_v0.6.1.vpk` from the [Releases](https://github.com/Eurycake/Modernflow/releases) page and copy it to the Vita (for example to `ux0:`).
+1. Download `modernflow_v0.6.2.vpk` from the [Releases](https://github.com/Eurycake/Modernflow/releases) page and copy it to the Vita (for example to `ux0:`).
 2. Open the file in VitaShell to install.
 
 The Vita must run HENkaku / h-encore. The app needs no other files.
@@ -123,8 +132,7 @@ Not supported. This is a native Vita program and needs the Vita libraries.
 - `tools/` - build, pack and code generation scripts.
 - `third_party/` - vendored libraries. Do not change these.
 
-`CHANGELOG.md` lists the changes for each build. `RELEASE_NOTES.md` has a
-short, plain summary you can use on the release page.
+`CHANGELOG.md` lists the changes for each build.
 
 ## Notes
 
@@ -145,6 +153,9 @@ ModernFlow is licensed under the **MIT License** ([LICENSE](LICENSE)).
 ### Bundled Third-Party Code (`third_party/`)
 - **BearSSL 0.6** (`third_party/bearssl/`, `build/libbearssl.a`) — [Thomas Pornin](https://github.com/BearSSL/BearSSL) | MIT License
 - **stb_vorbis** (`third_party/stb_vorbis.c`) — [Sean Barrett](https://github.com/nothings/stb) | Public Domain / MIT License
+- **stb_dxt** (`third_party/stb_dxt.h`) — [Fabian "ryg" Giesen / Sean Barrett](https://github.com/nothings/stb) | Public Domain / MIT License
+- **vitaGL** *(DXT1 Morton swizzle logic in `src/platform/dxt_cache.c`)* — [Rinnegatamante](https://github.com/Rinnegatamante/vitaGL)
+- **CoverFlowVita** *(DXT1 1-bit cutout block encoder in `src/platform/dxt_cache.c`)* — [Swaggheavyy](https://github.com/Swaggheavyy/CoverFlowVita)
 - **ValCover Weak Stub** (`third_party/valcover/`) — [Fanatiikon](https://github.com/Fanatiikon/vita-auto-launcher) | Bundled stub for optional ValCover integration
 - **VitaSDK & vita-headers** — [VitaSDK](https://github.com/vitasdk/vita-headers) | MIT License
 - **vita2d** — [xerpi](https://github.com/xerpi/vita2dlib) | MIT License

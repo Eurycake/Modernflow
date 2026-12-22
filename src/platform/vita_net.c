@@ -1,5 +1,8 @@
 #include <psp2/kernel/threadmgr.h>
 #include "platform/vita_net.h"
+#include "platform/img_opt.h"
+#include "platform/dxt_cache.h"
+#include "platform/async_tex.h"
 #include "platform/vita_sys.h"
 #include <psp2/sysmodule.h>
 #include <psp2/kernel/rng.h>
@@ -13,7 +16,10 @@
 #include <string.h>
 static bool s_net_inited = false;
 static uint8_t *s_net_mem = NULL;
+static SceUID s_net_mtx = -1;
 static char s_last_err[192] = "";
+static void net_lock(void) { if (s_net_mtx >= 0) sceKernelLockMutex(s_net_mtx, 1, NULL); }
+static void net_unlock(void) { if (s_net_mtx >= 0) sceKernelUnlockMutex(s_net_mtx, 1); }
 typedef struct {
     char host[128];
     SceNetInAddr addr;
@@ -41,6 +47,7 @@ void net_init(void) {
         sceNetInit(&net_param);
     }
     sceNetCtlInit();
+    if (s_net_mtx < 0) s_net_mtx = sceKernelCreateMutex("mf_net_mtx", 0, 0, NULL);
     memset(s_dns_cache, 0, sizeof(s_dns_cache));
     s_dns_next = 0;
 }
@@ -48,6 +55,7 @@ void net_shutdown(void) {
     if (!s_net_inited) return;
     sceNetCtlTerm();
     sceNetTerm();
+    if (s_net_mtx >= 0) { sceKernelDeleteMutex(s_net_mtx); s_net_mtx = -1; }
     free(s_net_mem);
     s_net_mem = NULL;
     s_net_inited = false;
@@ -148,12 +156,15 @@ static bool resolve_host_ipv4(const char *host, SceNetInAddr *out_addr) {
     if (sceNetInetPton(SCE_NET_AF_INET, host, out_addr) == 1) {
         return true;
     }
+    net_lock();
     for (int i = 0; i < 8; i++) {
         if (s_dns_cache[i].valid && strcmp(s_dns_cache[i].host, host) == 0) {
             *out_addr = s_dns_cache[i].addr;
+            net_unlock();
             return true;
         }
     }
+    net_unlock();
     int rid = sceNetResolverCreate("mf_dns", NULL, 0);
     if (rid < 0) {
         snprintf(s_last_err, sizeof(s_last_err), "dns_create=0x%08X", (unsigned int)rid);
@@ -165,11 +176,13 @@ static bool resolve_host_ipv4(const char *host, SceNetInAddr *out_addr) {
         snprintf(s_last_err, sizeof(s_last_err), "dns_%s=0x%08X", host, (unsigned int)r);
         return false;
     }
+    net_lock();
     DnsCacheEntry *e = &s_dns_cache[s_dns_next];
     s_dns_next = (s_dns_next + 1) % 8;
     snprintf(e->host, sizeof(e->host), "%s", host);
     e->addr = *out_addr;
     e->valid = true;
+    net_unlock();
     return true;
 }
 static HttpConn *http_conn_open(const char *host, unsigned short port, bool use_tls) {
@@ -181,7 +194,7 @@ static HttpConn *http_conn_open(const char *host, unsigned short port, bool use_
         return NULL;
     }
     int snd_to = 10 * 1000 * 1000;
-    int rcv_to = 15 * 1000 * 1000;
+    int rcv_to = 8 * 1000 * 1000;
     sceNetSetsockopt(sock, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO, &snd_to, sizeof(snd_to));
     sceNetSetsockopt(sock, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO, &rcv_to, sizeof(rcv_to));
     SceNetSockaddrIn sin;
@@ -229,6 +242,75 @@ static void http_conn_close(HttpConn *c) {
         c->sock = -1;
     }
     free(c);
+}
+
+#define KA_POOL_SIZE 6
+#define KA_IDLE_MAX_MS 25000ULL
+typedef struct {
+    HttpConn *conn;
+    char host[128];
+    unsigned short port;
+    bool use_tls;
+    uint64_t last_used_ms;
+    bool valid;
+} KaSlot;
+static KaSlot s_ka_pool[KA_POOL_SIZE];
+
+static HttpConn *ka_take(const char *host, unsigned short port, bool use_tls) {
+    uint64_t now = sys_get_time_ms();
+    net_lock();
+    for (int i = 0; i < KA_POOL_SIZE; i++) {
+        if (!s_ka_pool[i].valid) continue;
+        if (now - s_ka_pool[i].last_used_ms > KA_IDLE_MAX_MS) {
+            HttpConn *stale = s_ka_pool[i].conn;
+            memset(&s_ka_pool[i], 0, sizeof(KaSlot));
+            net_unlock();
+            http_conn_close(stale);
+            net_lock();
+            continue;
+        }
+        if (s_ka_pool[i].port == port &&
+            s_ka_pool[i].use_tls == use_tls &&
+            strcmp(s_ka_pool[i].host, host) == 0) {
+            HttpConn *c = s_ka_pool[i].conn;
+            memset(&s_ka_pool[i], 0, sizeof(KaSlot));
+            c->rpos = 0;
+            c->rlen = 0;
+            net_unlock();
+            return c;
+        }
+    }
+    net_unlock();
+    return NULL;
+}
+
+static void ka_put(HttpConn *c, const char *host, unsigned short port, bool use_tls) {
+    if (!c || c->sock < 0) {
+        http_conn_close(c);
+        return;
+    }
+    net_lock();
+    int slot = -1;
+    uint64_t oldest = UINT64_MAX;
+    for (int i = 0; i < KA_POOL_SIZE; i++) {
+        if (!s_ka_pool[i].valid) { slot = i; break; }
+        if (s_ka_pool[i].last_used_ms < oldest) {
+            oldest = s_ka_pool[i].last_used_ms;
+            slot = i;
+        }
+    }
+    HttpConn *evict = NULL;
+    if (s_ka_pool[slot].valid) {
+        evict = s_ka_pool[slot].conn;
+    }
+    s_ka_pool[slot].conn = c;
+    snprintf(s_ka_pool[slot].host, sizeof(s_ka_pool[slot].host), "%s", host);
+    s_ka_pool[slot].port = port;
+    s_ka_pool[slot].use_tls = use_tls;
+    s_ka_pool[slot].last_used_ms = sys_get_time_ms();
+    s_ka_pool[slot].valid = true;
+    net_unlock();
+    if (evict) http_conn_close(evict);
 }
 static bool http_conn_write_all(HttpConn *c, const void *buf, size_t len) {
     if (c->use_tls) {
@@ -376,8 +458,8 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
             return false;
         }
         if (hop == 0) snprintf(orig_host, sizeof(orig_host), "%s", host);
-        HttpConn *c = http_conn_open(host, port, use_tls);
-        if (!c) return false;
+        bool reused = false;
+        HttpConn *c = NULL;
         char req_buf[1600];
         bool send_auth = (auth_bearer && auth_bearer[0] && strcmp(host, orig_host) == 0);
         int req_len;
@@ -389,7 +471,7 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
                                "Accept: */*\r\n"
                                "Accept-Encoding: identity\r\n"
                                "Authorization: Bearer %s\r\n"
-                               "Connection: close\r\n\r\n",
+                               "Connection: keep-alive\r\n\r\n",
                                path, host, auth_bearer);
         } else {
             req_len = snprintf(req_buf, sizeof(req_buf),
@@ -398,25 +480,44 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
                                "User-Agent: Mozilla/5.0 (PlayStation Vita) ModernFlow/0.57\r\n"
                                "Accept: */*\r\n"
                                "Accept-Encoding: identity\r\n"
-                               "Connection: close\r\n\r\n",
+                               "Connection: keep-alive\r\n\r\n",
                                path, host);
         }
-        if (req_len <= 0 || (size_t)req_len >= sizeof(req_buf) ||
-            !http_conn_write_all(c, req_buf, (size_t)req_len)) {
-            http_conn_close(c);
+        if (req_len <= 0 || (size_t)req_len >= sizeof(req_buf)) {
             return false;
         }
         char line[1024];
-        if (!http_conn_read_line(c, line, sizeof(line))) {
-            if (!s_last_err[0]) snprintf(s_last_err, sizeof(s_last_err), "no_status_line");
-            http_conn_close(c);
-            return false;
+        bool got_status = false;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            c = (attempt == 0) ? ka_take(host, port, use_tls) : NULL;
+            reused = (c != NULL);
+            if (!c) {
+                c = http_conn_open(host, port, use_tls);
+                if (!c) return false;
+            }
+            if (!http_conn_write_all(c, req_buf, (size_t)req_len)) {
+                http_conn_close(c);
+                c = NULL;
+                if (reused) continue;
+                return false;
+            }
+            if (!http_conn_read_line(c, line, sizeof(line))) {
+                http_conn_close(c);
+                c = NULL;
+                if (reused) continue;
+                if (!s_last_err[0]) snprintf(s_last_err, sizeof(s_last_err), "no_status_line");
+                return false;
+            }
+            got_status = true;
+            break;
         }
+        if (!got_status || !c) return false;
         int status = 0;
         const char *sp = strchr(line, ' ');
         if (sp) status = atoi(sp + 1);
         int64_t content_len = -1;
         bool chunked = false;
+        bool server_close = false;
         char location[1024] = "";
         while (http_conn_read_line(c, line, sizeof(line))) {
             if (line[0] == '\0') break;
@@ -426,6 +527,8 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
                 content_len = strtoll(v, NULL, 10);
             } else if (starts_with_ci(line, "Transfer-Encoding:")) {
                 if (strstr(line, "chunked") || strstr(line, "Chunked")) chunked = true;
+            } else if (starts_with_ci(line, "Connection:")) {
+                if (strstr(line, "close") || strstr(line, "Close")) server_close = true;
             } else if (starts_with_ci(line, "Location:")) {
                 const char *v = line + 9;
                 while (*v == ' ' || *v == '\t') v++;
@@ -445,10 +548,55 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
         }
         if (status < 200 || status >= 300) {
             snprintf(s_last_err, sizeof(s_last_err), "http=%d host=%s", status, host);
-            http_conn_close(c);
+            bool drained = false;
+            if (!server_close && !s_net_cancel) {
+                uint8_t dbuf[2048];
+                if (content_len == 0) {
+                    drained = true;
+                } else if (content_len > 0 && content_len <= 16384) {
+                    int64_t rem = content_len;
+                    drained = true;
+                    while (rem > 0) {
+                        size_t want = (rem < (int64_t)sizeof(dbuf)) ? (size_t)rem : sizeof(dbuf);
+                        int r = http_conn_read_buffered(c, dbuf, want);
+                        if (r <= 0) { drained = false; break; }
+                        rem -= (int64_t)r;
+                    }
+                } else if (chunked) {
+                    size_t total_d = 0;
+                    drained = true;
+                    while (drained) {
+                        if (!http_conn_read_line(c, line, sizeof(line))) { drained = false; break; }
+                        char *semi = strchr(line, ';');
+                        if (semi) *semi = '\0';
+                        unsigned long csz = strtoul(line, NULL, 16);
+                        if (csz == 0) {
+                            while (http_conn_read_line(c, line, sizeof(line)) && line[0] != '\0') {}
+                            break;
+                        }
+                        total_d += (size_t)csz;
+                        if (total_d > 16384) { drained = false; break; }
+                        size_t rem = (size_t)csz;
+                        while (rem > 0) {
+                            size_t want = rem < sizeof(dbuf) ? rem : sizeof(dbuf);
+                            int r = http_conn_read_buffered(c, dbuf, want);
+                            if (r <= 0) { drained = false; break; }
+                            rem -= (size_t)r;
+                        }
+                        if (!drained) break;
+                        http_conn_read_line(c, line, sizeof(line));
+                    }
+                }
+            }
+            if (drained && !server_close && !s_net_cancel) {
+                ka_put(c, host, port, use_tls);
+            } else {
+                http_conn_close(c);
+            }
             return false;
         }
         bool ok = true;
+        bool body_framed = (chunked || content_len >= 0);
         uint8_t buf[8192];
         size_t got = 0;
         if (chunked) {
@@ -457,7 +605,11 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
                 char *semi = strchr(line, ';');
                 if (semi) *semi = '\0';
                 unsigned long csz = strtoul(line, NULL, 16);
-                if (csz == 0) break;
+                if (csz == 0) {
+                    /* Drain trailing chunk headers / empty line for keep-alive reuse */
+                    while (http_conn_read_line(c, line, sizeof(line)) && line[0] != '\0') {}
+                    break;
+                }
                 size_t rem = (size_t)csz;
                 while (rem > 0) {
                     size_t want = rem < sizeof(buf) ? rem : sizeof(buf);
@@ -497,7 +649,11 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
                 if (s_net_cancel) { ok = false; break; }
             }
         }
-        http_conn_close(c);
+        if (ok && body_framed && !server_close && !s_net_cancel) {
+            ka_put(c, host, port, use_tls);
+        } else {
+            http_conn_close(c);
+        }
         return ok;
     }
     snprintf(s_last_err, sizeof(s_last_err), "too_many_redirects");
@@ -570,7 +726,19 @@ static bool download_internal(const char *url, const char *dest_path, bool requi
     return true;
 }
 bool net_download_image(const char *url, const char *dest_path) {
-    return download_internal(url, dest_path, true);
+    bool ok = download_internal(url, dest_path, true);
+    if (ok) {
+        dxt_cache_invalidate(dest_path);
+        if (dxt_cache_eligible_path(dest_path)) {
+            uint32_t w = 0, h = 0;
+            uint8_t *rgba = async_tex_decode_rgba(dest_path, &w, &h);
+            if (rgba) {
+                dxt_cache_save_from_rgba(dest_path, rgba, w, h);
+                free(rgba);
+            }
+        }
+    }
+    return ok;
 }
 typedef struct {
     char *buf;

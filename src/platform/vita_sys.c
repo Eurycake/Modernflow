@@ -127,7 +127,14 @@ static inline bool stat_is_dir(const SceIoStat *st) {
 bool sys_does_file_exist(const char *path) {
     if (!path || !path[0]) return false;
     SceIoStat st;
-    if (sceIoGetstat(path, &st) < 0) return false;
+    memset(&st, 0, sizeof(st));
+    int rc = sceIoGetstat(path, &st);
+    if (rc < 0 && rc != (int)0x80010002) {
+        sceKernelDelayThread(1000);
+        memset(&st, 0, sizeof(st));
+        rc = sceIoGetstat(path, &st);
+    }
+    if (rc < 0) return false;
     return !stat_is_dir(&st);
 }
 bool sys_does_dir_exist(const char *path) {

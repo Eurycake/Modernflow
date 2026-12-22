@@ -575,7 +575,7 @@ static bool sgdb_fetch_best_assets(const char *endpoint_url, const char *api_key
         bool is_alt = (item_style[0] == '\0' || strcmp(item_style, "alternate") == 0);
         if (prefer_thumb) {
             const char *pick = item_thumb[0] ? item_thumb
-                             : ((item_url[0] && w <= 1600 && h <= 1600) ? item_url : NULL);
+                             : (item_url[0] ? item_url : NULL);
             if (!pick) continue;
             if (is_alt && item_thumb[0] && chosen_n < max_variants) {
                 snprintf(chosen_urls[chosen_n++], 512, "%s", pick);
@@ -761,7 +761,7 @@ static bool sgdb_download_cover_by_id(GameEntry *g, int game_id, const char *api
     char path_wide[512] = "";
     bool got_port = sgdb_fetch_best_asset(url_port, api_key, true,  base_port, path_port, sizeof(path_port));
     bool got_sq   = sgdb_fetch_best_asset(url_sq,   api_key, true,  base_sq,   path_sq,   sizeof(path_sq));
-    bool got_wide = sgdb_fetch_best_assets(url_wide, api_key, false, base_wide, 3, path_wide, sizeof(path_wide));
+    bool got_wide = sgdb_fetch_best_assets(url_wide, api_key, true, base_wide, 1, path_wide, sizeof(path_wide));
     if (!got_port && !got_sq) {
         char url_any[512];
         snprintf(url_any, sizeof(url_any),
@@ -797,7 +797,7 @@ static bool sgdb_download_hero_by_id(const GameEntry *g, int game_id, const char
              "https://www.steamgriddb.com/api/v2/heroes/game/%d?types=static&mimes=image/png,image/jpeg&nsfw=false&humor=false",
              game_id);
     char path_bg[512] = "";
-    bool got_hero = sgdb_fetch_best_assets(url_hero, api_key, false, base_bg, max_variants, path_bg, sizeof(path_bg));
+    bool got_hero = sgdb_fetch_best_assets(url_hero, api_key, true, base_bg, max_variants, path_bg, sizeof(path_bg));
     bool got_wide = false;
     if (!net_is_cancelled() && g->cover_path_local[0]) {
         sys_create_dir_recursive(g->cover_path_local);
@@ -806,7 +806,7 @@ static bool sgdb_download_hero_by_id(const GameEntry *g, int game_id, const char
         snprintf(url_wide, sizeof(url_wide),
                  "https://www.steamgriddb.com/api/v2/grids/game/%d?dimensions=920x430&types=static&mimes=image/png,image/jpeg&nsfw=false&humor=false",
                  game_id);
-        got_wide = sgdb_fetch_best_assets(url_wide, api_key, false, base_wide, max_variants, path_wide, sizeof(path_wide));
+        got_wide = sgdb_fetch_best_assets(url_wide, api_key, true, base_wide, max_variants, path_wide, sizeof(path_wide));
     }
     return got_hero || got_wide;
 }
@@ -1026,6 +1026,8 @@ static const char *lb_platform_for_apptype(int app_type) {
         case 28: return "Atari 7800";
         case 29: return "Atari 5200";
         case 30: return "Atari 2600";
+        case 43: return "Nintendo DS";
+        case 47: return "Nintendo 3DS";
         default: return NULL;
     }
 }
@@ -1288,9 +1290,11 @@ bool sgdb_download_cart_art(GameEntry *g) {
     const char *m2 = prefer_disc ? "Cart - Front" : "Disc";
     char img_file[96] = "";
     char fallback_img[96] = "";
-    int max_check = (nlinks < 8) ? nlinks : 8;
+    int max_check = (nlinks < 6) ? nlinks : 6;
     for (int i = 0; i < max_check; i++) {
         if (net_is_cancelled()) return false;
+        /* If earlier candidates already matched the exact platform (+200), don't waste time fetching wrong-platform pages */
+        if (i > 0 && scores[0] >= 200 && scores[i] < 200) break;
         stage("Cartridge Art", 1, 3);
         char det_url[320];
         snprintf(det_url, sizeof(det_url), "https://gamesdb.launchbox-app.com%s", links[i]);

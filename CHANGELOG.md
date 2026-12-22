@@ -1,3 +1,20 @@
+## v0.6.2 - 2026-12-22
+
+I sacrificed my balls to make this update possible, and my wife is not happy.
+
+### What's New
+- **Fast DXT1 texture cache:** Artwork is now cached as hardware-compressed DXT1 files in 256 subfolders for much faster loading and smoother scrolling on large libraries. Oversized backgrounds are automatically resized to `960px` wide when cached without touching original files.
+- **Per-theme chunk loading:** Each theme only loads the artwork it actually uses (wide tiles on Deckish/Flixish, skipping unused logos on Xish/NSWish, skipping unused backgrounds on Cartridge). Small categories (`<= 40` games) and already-cached chunks open without a blocking loading popup, and the next chunk's paths are checked silently in the background.
+- **In-memory directory index:** Speeds up first-visit artwork lookups after restart using compact 8-byte filename hashes.
+- **Faster startup:** Startup waits only for visible opening games instead of the full off-screen preload queue.
+- **Lightweight debug logging:** Added compact `chunk_load:` and `frame_spike >= 250ms` summary lines when Debug Log is enabled.
+
+### Fixes & Improvements
+- **Homebrews & Cartridge caching:** Enabled DXT1 caching for `sce_sys/` and `appmeta/` LiveArea art to prevent Homebrew VRAM thrashing, and shared `.mfd` hashes across Cartridge mode (`?lr`), `Build Fast Cache`, and downloads.
+- **Game counter & What's New badge:** Repositioned the `1/120` counter on Deckish (next to title), PSish (bottom right above hints), and Cartridge (lower right above game name). The What's New badge on Deckish now shows the true total number of new games while keeping the tab capped at 20.
+
+- Version bumped to `v0.6.2` (`00.62` in `param.sfo`).
+
 ## v0.6.1 - 2026-12-21
 
 Hotfix release for `v0.6.0`.

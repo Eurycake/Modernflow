@@ -16,6 +16,8 @@ bool async_tex_is_failed(const char *path);
 void async_tex_tick(int max_uploads_per_frame);
 void async_tex_set_burst(bool on);
 bool async_tex_is_burst(void);
+void async_tex_set_chunk_bake(bool on);
+void async_tex_set_bake_paused(bool paused);
 void async_tex_tick_ex(int max_uploads_per_frame, size_t max_bytes_per_frame);
 void async_tex_evict_path(const char *path);
 void async_tex_clear_all(void);
@@ -23,6 +25,7 @@ int  async_tex_pending_count(void);
 bool async_tex_upload_ready(void);
 size_t async_tex_vram_used(void);
 size_t async_tex_vram_max(void);
+uint8_t *async_tex_decode_rgba(const char *path, uint32_t *out_w, uint32_t *out_h);
 #ifdef __cplusplus
 }
 #endif

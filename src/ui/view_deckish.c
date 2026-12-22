@@ -905,12 +905,12 @@ static void view_deckish_draw_impl(void) {
                  has_pt ? pt : "",
                  steam_tab_label(g_ui.steam_tab));
     } else {
-        snprintf(info_str, sizeof(info_str), "%s  |  %s%s%s  |  %s  |  %d / %d",
+        snprintf(info_str, sizeof(info_str), "%s  |  %s%s%s  |  %s",
                  sysname[0] ? sysname : "-",
                  shown->name,
                  has_pt ? "  |  Playtime " : "",
                  has_pt ? pt : "",
-                 dk_cached_size(shown), p, total);
+                 dk_cached_size(shown));
     }
     const char *play_label = "PLAY";
     float play_pad = 16.0f, play_iw = 30.0f;
@@ -921,7 +921,16 @@ static void view_deckish_draw_impl(void) {
     float title_x = play_x + play_w + 16.0f;
     float text_w = 920.0f - title_x;
     bool show_info = config_show_info_get(shown);
-    gfx_draw_text_clipped(title_x, (show_info ? DK_TITLE_Y : (DK_TITLE_Y + 14.0f)) + yoff + drop, text_w, 25, white, shown->apptitle);
+    float ty_dk = (show_info ? DK_TITLE_Y : (DK_TITLE_Y + 14.0f)) + yoff + drop;
+    if (g_ui.steam_focus == 0 && total > 0) {
+        char cnt_str[32];
+        snprintf(cnt_str, sizeof(cnt_str), "%d/%d", p, total);
+        int cw = gfx_text_width(cnt_str, 16);
+        gfx_draw_text_clipped(title_x, ty_dk, fmaxf(40.0f, text_w - (float)cw - 14.0f), 25, white, shown->apptitle);
+        gfx_draw_text(920.0f - (float)cw, ty_dk + 7.0f, 16, c_label, cnt_str);
+    } else {
+        gfx_draw_text_clipped(title_x, ty_dk, text_w, 25, white, shown->apptitle);
+    }
     if (show_info) {
         float info_x = title_x, info_w = text_w;
         for (int r = 0; r < 5; r++) {
@@ -976,7 +985,7 @@ static void view_deckish_draw_impl(void) {
     int fav_cnt = s_cached_fav_cnt;
     int wn_cnt = 0;
     if (nt == 5) {
-        wn_cnt = config_get_whats_new_cached()->count;
+        wn_cnt = config_get_whats_new_total();
     }
     char fav_num[16], wn_num[16];
     snprintf(fav_num, sizeof(fav_num), "%d", fav_cnt);
