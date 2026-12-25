@@ -1397,6 +1397,7 @@ void ui_boot_preload_async(void) {
     s_boot_wait_t0 = sys_get_time_ms();
     input_set_blocked(true);
 }
+static bool s_bg_frozen = false;
 static void draw_batch_loading_popup(const char *title, int done, int total, void (*draw_view_cb)(void), bool draw_bg) {
     (void)draw_bg;
     int view = g_app.cfg.ps5ViewStyle;
@@ -1425,7 +1426,9 @@ static void draw_batch_loading_popup(const char *title, int done, int total, voi
     /* Always render consistently across all swap buffers (no dim blinking / flicker) */
     gfx_begin_frame();
     if (draw_view_cb) {
+        s_bg_frozen = true;
         draw_view_cb();
+        s_bg_frozen = false;
         gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(0, 0, 0, 115));
     } else {
         gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(0, 0, 0, 185));
@@ -2278,6 +2281,17 @@ void ui_draw_background(const GameEntry *focused_game, float darken_alpha) {
     if (st < 0 || st >= MF_VIEW_COUNT) st = 0;
     if (st == VIEW_CARTRIDGE) {
         darken_alpha = fmaxf(darken_alpha, 0.55f);
+    }
+    if (s_bg_frozen) {
+        gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(8, 10, 16, 255));
+        if (s_bg_cur.kind != 0) draw_bg_layer_cols(&s_bg_cur, 0, SCREEN_W, 255, 1.0f);
+        if (st == VIEW_NSWISH) gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(8, 10, 16, 199));
+        ui_shade_ps5();
+        if (darken_alpha > 0.01f) {
+            uint8_t da = (uint8_t)(darken_alpha * 255.0f);
+            gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(8, 10, 16, da));
+        }
+        return;
     }
     int bg_mode = g_app.cfg.viewBgMode[st];
     bool lib_bg = (st == VIEW_PSISH) && ((g_ui.lib && !g_ui.grid_mode) || (g_ui.grid_mode && g_ui.gt_dir == -1 && g_ui.lib_ret));
