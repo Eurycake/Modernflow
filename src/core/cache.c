@@ -1,8 +1,11 @@
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/processmgr.h>
 #include "core/cache.h"
 #include "core/systems.h"
 #include "core/config.h"
 #include "scanner/scanner.h"
 #include "platform/vita_sys.h"
+#include <psp2/io/fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -256,14 +259,48 @@ static void apply_user_metadata_to_entry(GameEntry *g) {
         }
     }
 }
+void mf_boot_mark(const char *name); /* boot timing */
+/* the saved game list is read on its own thread while the other startup steps run */
+static SceUID s_pre_thread = -1;
+static uint8_t *s_pre_bin = NULL;
+static size_t s_pre_sz = 0;
+unsigned long cache_prefetch_ms = 0;
+static int cache_prefetch_thread(SceSize args, void *argp) {
+    (void)args; (void)argp;
+    uint64_t t0 = sceKernelGetProcessTimeWide();
+    s_pre_bin = (uint8_t *)sys_read_file_all(MF_NATIVE_CACHE_PATH, &s_pre_sz);
+    cache_prefetch_ms = (unsigned long)((sceKernelGetProcessTimeWide() - t0) / 1000ULL);
+    return 0;
+}
+void cache_prefetch_start(void) {
+    s_pre_thread = sceKernelCreateThread("mf_cache_read", cache_prefetch_thread, 0x10000100, 0x10000, 0, 0x00070000, NULL);
+    if (s_pre_thread >= 0 && sceKernelStartThread(s_pre_thread, 0, NULL) < 0) {
+        sceKernelDeleteThread(s_pre_thread);
+        s_pre_thread = -1;
+    }
+}
 bool cache_load_all(void) {
+    uint64_t bt_meta = 0, bt_art = 0;
+    int bt_art_n = 0;
+    static char bt_msg[96];
     for (int i = 0; i < 48; i++) gamelist_clear(&g_app.by_apptype[i]);
     cache_load_renamed_games();
     cache_load_hidden_games();
+    mf_boot_mark("cache_renamed_hidden");
     bool loaded = false;
     int total_loaded = 0;
     size_t bin_sz = 0;
-    uint8_t *bin = (uint8_t *)sys_read_file_all(MF_NATIVE_CACHE_PATH, &bin_sz);
+    uint8_t *bin = NULL;
+    if (s_pre_thread >= 0) {
+        sceKernelWaitThreadEnd(s_pre_thread, NULL, NULL);
+        sceKernelDeleteThread(s_pre_thread);
+        s_pre_thread = -1;
+        bin = s_pre_bin;
+        bin_sz = s_pre_sz;
+        s_pre_bin = NULL;
+    }
+    if (!bin) bin = (uint8_t *)sys_read_file_all(MF_NATIVE_CACHE_PATH, &bin_sz);
+    mf_boot_mark("cache_file_read");
     if (bin && bin_sz >= 8 && memcmp(bin, MF_CACHE_MAGIC, 8) == 0) {
         size_t pos = 8;
         for (int t = 0; t < 48; t++) {
@@ -290,9 +327,14 @@ bool cache_load_all(void) {
                     if (e->app_type_default == 0 && e->app_type != 0 && config_get_override_apptype(e->name) < 0) {
                         e->app_type_default = e->app_type;
                     }
+                    uint64_t bt0 = sceKernelGetProcessTimeWide();
                     apply_user_metadata_to_entry(e);
+                    uint64_t bt1 = sceKernelGetProcessTimeWide();
+                    bt_meta += bt1 - bt0;
                     if (!e->icon_path[0] || !e->snap_path_local[0] || !e->cover_path_local[0]) {
                         scanner_resolve_artwork_paths(e);
+                        bt_art += sceKernelGetProcessTimeWide() - bt1;
+                        bt_art_n++;
                     }
                     total_loaded++;
                 }
@@ -305,6 +347,9 @@ bool cache_load_all(void) {
         }
     }
     free(bin);
+    snprintf(bt_msg, sizeof(bt_msg), "cache_entries games=%d meta_ms=%lu art_searched=%d art_ms=%lu",
+             total_loaded, (unsigned long)(bt_meta / 1000ULL), bt_art_n, (unsigned long)(bt_art / 1000ULL));
+    mf_boot_mark(bt_msg);
     if (!loaded && sys_does_file_exist(MF_CACHE_DIR "/db_games.lua")) {
         for (int i = 0; i < sys_def_count(); i++) {
             const SystemDef *sd = sys_def_at(i);
@@ -334,19 +379,41 @@ bool cache_load_all(void) {
     cache_rebuild_active_list();
     return loaded;
 }
+static bool sce_write_all(SceUID fd, const void *buf, size_t len) {
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t left = len;
+    while (left > 0) {
+        size_t chunk = (left > 512 * 1024) ? (512 * 1024) : left;
+        int w = sceIoWrite(fd, p, (SceSize)chunk);
+        if (w <= 0) return false;
+        p += (size_t)w;
+        left -= (size_t)w;
+    }
+    return true;
+}
 bool cache_save_all(void) {
     sys_create_dir_recursive(MF_CACHE_DIR);
-    FILE *fp = fopen(MF_NATIVE_CACHE_PATH, "wb");
-    if (!fp) return false;
-    fwrite(MF_CACHE_MAGIC, 1, 8, fp);
-    for (int t = 0; t < 48; t++) {
+    const char *tmp_path = MF_NATIVE_CACHE_PATH ".tmp";
+    SceUID fd = sceIoOpen(tmp_path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
+    if (fd < 0) return false;
+    bool ok = sce_write_all(fd, MF_CACHE_MAGIC, 8);
+    for (int t = 0; ok && t < 48; t++) {
         int32_t cnt = g_app.by_apptype[t].count;
-        fwrite(&cnt, sizeof(int32_t), 1, fp);
-        if (cnt > 0) {
-            fwrite(g_app.by_apptype[t].items, sizeof(GameEntry), (size_t)cnt, fp);
+        ok = sce_write_all(fd, &cnt, sizeof(int32_t));
+        if (ok && cnt > 0) {
+            ok = sce_write_all(fd, g_app.by_apptype[t].items, sizeof(GameEntry) * (size_t)cnt);
         }
     }
-    fclose(fp);
+    sceIoClose(fd);
+    if (!ok) {
+        sceIoRemove(tmp_path);
+        return false;
+    }
+    sceIoRemove(MF_NATIVE_CACHE_PATH);
+    if (sceIoRename(tmp_path, MF_NATIVE_CACHE_PATH) < 0) {
+        sceIoRemove(tmp_path);
+        return false;
+    }
     return true;
 }
 void cache_load_recently_played(void) {

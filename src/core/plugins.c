@@ -433,7 +433,7 @@ typedef struct {
     char text[32];
     bool has_data;
 } PlaytimeCacheEntry;
-#define PT_CACHE_MAX 64
+#define PT_CACHE_MAX 1024
 static PlaytimeCacheEntry s_pt_cache[PT_CACHE_MAX];
 static int s_pt_next = 0;
 bool plugin_get_playtime(const char *title_id, char *out, int out_max) {

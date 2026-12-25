@@ -1,3 +1,5 @@
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/processmgr.h>
 #include "platform/vita_sys.h"
 #include "platform/vita_gfx.h"
 #include "platform/vita_input.h"
@@ -45,23 +47,7 @@ static void sync_menu_transition(int *prev_menu) {
     }
     *prev_menu = g_app.show_menu;
 }
-static void boot_tick_timed(uint32_t budget_ms) {
-    uint64_t t0 = sys_get_time_ms();
-    async_tex_tick_ex(1, 512 * 1024);
-    while (async_tex_upload_ready() && sys_get_time_ms() - t0 < budget_ms) async_tex_tick_ex(1, 512 * 1024);
-}
-static void boot_preload_blocking(uint32_t cap_ms) {
-    ui_show_boot_background();
-    async_tex_set_burst(true);
-    uint64_t t0 = sys_get_time_ms();
-    while (sys_get_time_ms() - t0 < cap_ms) {
-        async_tex_tick_ex(8, 8 * 1024 * 1024);
-        ui_category_preloader_tick();
-        if (g_app.active_view_list.count == 0 || ui_boot_preload_done()) break;
-        sys_sleep_ms(1);
-    }
-    async_tex_set_burst(false);
-}
+
 static void draw_active_view_frozen(void) {
     switch (g_app.cfg.ps5ViewStyle) {
         case VIEW_DECKISH:   view_deckish_draw(); break;
@@ -109,7 +95,29 @@ static void boot_build_list(void) {
         cache_rebuild_active_list();
     }
 }
+/* kept until the log is ready, then written together */
+static const char *s_bs_name[48];
+static unsigned long s_bs_at[48];
+static int s_bs_n = 0;
+static uint64_t s_bs_t0 = 0;
+void mf_boot_mark(const char *name) {
+    if (s_bs_n < 48) { s_bs_name[s_bs_n] = name; s_bs_at[s_bs_n++] = (unsigned long)((sceKernelGetProcessTimeWide() - s_bs_t0) / 1000ULL); }
+}
+#define BOOT_STEP(n) mf_boot_mark(n)
+static unsigned long s_cores_ms = 0;
+static uint32_t g_boot_screen_us = 0;
+extern volatile uint32_t g_boot_find_ms, g_boot_save_ms, g_tex_read_us;
+static int cores_thread(SceSize args, void *argp) {
+    (void)args; (void)argp;
+    uint64_t t0 = sceKernelGetProcessTimeWide();
+    cores_init();
+    s_cores_ms = (unsigned long)((sceKernelGetProcessTimeWide() - t0) / 1000ULL);
+    return 0;
+}
+
 int main(int argc, char *argv[]) {
+    uint64_t boot_t0 = sceKernelGetProcessTimeWide();
+    s_bs_t0 = boot_t0;
     (void)argc;
     (void)argv;
     sys_init();
@@ -142,21 +150,47 @@ int main(int argc, char *argv[]) {
     }
     plugin_clear_stale_launch_req();
     plugin_repair();
+    BOOT_STEP("plugin_repair");
     systems_init();
-    cores_init();
+    BOOT_STEP("systems_init");
+    /* emulator choices and the game list file load beside the settings; not on a first start */
+    SceUID cores_th = -1;
+    if (!first_boot) {
+        cache_prefetch_start();
+        cores_th = sceKernelCreateThread("mf_cores", cores_thread, 0x10000100, 0x20000, 0, 0x00070000, NULL);
+        if (cores_th >= 0 && sceKernelStartThread(cores_th, 0, NULL) < 0) {
+            sceKernelDeleteThread(cores_th);
+            cores_th = -1;
+        }
+    }
+    if (cores_th < 0) cores_init();
+    BOOT_STEP("cores_start");
     config_init();
+    BOOT_STEP("config_init");
     lang_load(g_app.cfg.setLanguage);
+    BOOT_STEP("lang_load");
     launcher_load_adrenaline_opts();
+    BOOT_STEP("adrenaline_opts");
     cache_init();
+    BOOT_STEP("cache_init");
     ui_common_init();
+    BOOT_STEP("ui_common_init");
+    if (cores_th >= 0) {
+        sceKernelWaitThreadEnd(cores_th, NULL, NULL);
+        sceKernelDeleteThread(cores_th);
+    }
+    BOOT_STEP("cores_done");
     bool native_cache = cache_native_exists();
     bool has_cache = native_cache && cache_load_all();
+    BOOT_STEP("cache_load_all");
     int early_count = -1;
     if (has_cache && g_app.cfg.startupScan != 1) {
         boot_build_list();
+        BOOT_STEP("build_list");
         launcher_restore_last_launched();
+        BOOT_STEP("restore_last");
         ui_boot_preload_async();
-        boot_preload_blocking(2000);
+        BOOT_STEP("boot_list");
         early_count = g_app.all_games.count;
     }
     ui_set_initial_setup_mode(!has_cache);
@@ -164,6 +198,7 @@ int main(int argc, char *argv[]) {
         scanner_run_full_scan(ui_render_scan_progress);
     } else {
         scanner_quick_detect_new_vita_apps();
+        BOOT_STEP("scanner_quick_detect_new_vita_apps");
     }
     if (g_app.all_games.count == 0) {
         scanner_run_full_scan(ui_render_scan_progress);
@@ -174,6 +209,7 @@ int main(int argc, char *argv[]) {
     ui_set_initial_setup_mode(false);
     char first_new_key[300] = "";
     bool has_new_game = config_sync_new_games_after_scan(first_new_key, sizeof(first_new_key));
+    BOOT_STEP("config_sync_new_games_after_scan");
     boot_build_list();
     bool focused_new = false;
     if (g_app.cfg.startCategory == 50) {
@@ -188,17 +224,48 @@ int main(int argc, char *argv[]) {
     ui_views_reset_for_style_change();
     if (early_count != g_app.all_games.count || has_new_game) {
         ui_boot_preload_async();
-        boot_preload_blocking(500);
     }
     boot_prebuild_masks();
+    BOOT_STEP("boot_prebuild_masks");
+    ui_ensure_view_icons();
+    BOOT_STEP("ui_ensure_view_icons");
+    /* draw the main screen hidden under the default background until what it shows is loaded,
+       so nothing has to load while the cutout animation plays */
+    {
+        uint64_t warm_t0 = sys_get_time_ms();
+        int warm = 0;
+        do {
+            async_tex_tick_ex(8, 8 * 1024 * 1024);
+            gfx_begin_frame();
+            draw_active_view_frozen();
+            ui_boot_cover_bg();
+            gfx_end_frame();
+        } while ((++warm < 3 || !ui_boot_must_ready() || async_tex_pending_count() > 0) && sys_get_time_ms() - warm_t0 < 3000);
+        ui_views_reset_for_style_change(); /* the animation starts from its first frame */
+    }
+    BOOT_STEP("main_screen_ready");
     debug_log_init();
     ui_maybe_prompt_fast_cache();
+    BOOT_STEP("ui_maybe_prompt_fast_cache");
     int prev_menu = 0;
     uint64_t last_cart_poll = 0;
     uint64_t last_spike_log = 0;
     uint64_t prev_frame_ms = sys_get_time_ms();
+    uint32_t last_upd_ms = 0, last_drw_ms = 0, last_pre_ms = 0;
     uint32_t up_budget_ms = 3;
+    uint32_t last_in_ms = 0, last_cart_ms = 0, last_tex_ms = 0, last_mus_ms = 0;
     int up_calm = 0;
+    uint32_t last_end_ms = 0;
+    /* slow-frame timing: frames of 20 ms or more, summed and written every 5 s */
+    uint32_t sf_frames = 0, sf_slow = 0, sf_worst = 0, sf_ms = 0, sf_sum[8] = {0};
+    uint64_t sf_since = sys_get_time_ms();
+    bool sf_skip = false;
+    extern uint32_t g_fx_part_us[10];
+    float sf_fx[10] = {0};
+    for (int i = 0; i < s_bs_n; i++) debug_log_ram("boot_step: %s at=%lu", s_bs_name[i], s_bs_at[i]);
+    debug_log_ram("boot_parallel: cores_ms=%lu cache_read_ms=%lu", s_cores_ms, cache_prefetch_ms);
+    debug_log_flush_ram(); /* one write instead of one per line */
+    debug_log_flush("boot: ms=%lu", (unsigned long)((sceKernelGetProcessTimeWide() - boot_t0) / 1000ULL));
     while (g_app.running) {
         {
             uint64_t fnow = sys_get_time_ms();
@@ -206,27 +273,101 @@ int main(int argc, char *argv[]) {
             prev_frame_ms = fnow;
             if (ft >= 20) { if (up_budget_ms > 1) up_budget_ms--; up_calm = 0; }
             else if (ft <= 17 && ++up_calm >= 8) { if (up_budget_ms < 8) up_budget_ms++; up_calm = 0; }
+            if (sf_skip || g_app.show_menu != 0 || last_pre_ms >= 250) {
+                sf_skip = false; /* not scrolling: menu, chunk load, or our own log write */
+            } else {
+                sf_frames++;
+                if (ft >= 20) {
+                    const uint32_t part[8] = { last_in_ms, last_cart_ms, last_tex_ms, last_mus_ms,
+                                               last_upd_ms, last_drw_ms, last_end_ms, last_pre_ms };
+                    sf_slow++;
+                    sf_ms += (uint32_t)ft;
+                    if (ft > sf_worst) sf_worst = (uint32_t)ft;
+                    for (int i = 0; i < 8; i++) sf_sum[i] += part[i];
+                    for (int i = 0; i < 10; i++) sf_fx[i] += (float)g_fx_part_us[i] / 1000.0f;
+                }
+            }
+            if (fnow - sf_since >= 5000) {
+                if (sf_slow) {
+                    debug_log_flush("slow_frames: view=%d cat=%d idx=%d slow=%lu/%lu worst=%lu avg_ms=%.1f "
+                                    "in=%.1f cart=%.1f tex=%.1f mus=%.1f u=%.1f d=%.1f (end=%.1f) p=%.1f",
+                                    g_app.cfg.ps5ViewStyle, g_app.current_category, g_app.selected_index,
+                                    (unsigned long)sf_slow, (unsigned long)sf_frames, (unsigned long)sf_worst,
+                                    (double)sf_ms / sf_slow,
+                                    (double)sf_sum[0] / sf_slow, (double)sf_sum[1] / sf_slow,
+                                    (double)sf_sum[2] / sf_slow, (double)sf_sum[3] / sf_slow,
+                                    (double)sf_sum[4] / sf_slow, (double)sf_sum[5] / sf_slow,
+                                    (double)sf_sum[6] / sf_slow, (double)sf_sum[7] / sf_slow);
+                    if (g_app.cfg.ps5ViewStyle == VIEW_FLIXISH) {
+                        debug_log_flush("flix_draw: bg=%.1f top=%.1f covers=%.1f playtime=%.1f desc_read=%.1f lookup=%.1f logo=%.1f title=%.1f details=%.1f overlay=%.1f",
+                                        (double)(sf_fx[0] / sf_slow), (double)(sf_fx[1] / sf_slow),
+                                        (double)(sf_fx[2] / sf_slow), (double)(sf_fx[8] / sf_slow),
+                                        (double)(sf_fx[9] / sf_slow), (double)(sf_fx[5] / sf_slow),
+                                        (double)(sf_fx[6] / sf_slow), (double)(sf_fx[7] / sf_slow),
+                                        (double)(sf_fx[3] / sf_slow),
+                                        (double)(sf_fx[4] / sf_slow));
+                    }
+                    sf_skip = true;
+                }
+                for (int i = 0; i < 10; i++) sf_fx[i] = 0;
+                sf_frames = sf_slow = sf_worst = sf_ms = 0;
+                for (int i = 0; i < 8; i++) sf_sum[i] = 0;
+                sf_since = fnow;
+            }
             if (ft >= 250 && fnow - last_spike_log >= 2000) {
                 last_spike_log = fnow;
-                debug_log_flush("frame_spike: %lums view=%d cat=%d idx=%d vram=%luKB",
+                debug_log_flush("frame_spike: %lums view=%d cat=%d idx=%d menu=%d u=%lu d=%lu p=%lu vram=%luKB in=%lu cart=%lu tex=%lu mus=%lu",
                                 (unsigned long)ft, g_app.cfg.ps5ViewStyle,
                                 g_app.current_category, g_app.selected_index,
-                                (unsigned long)(async_tex_vram_used() / 1024u));
+                                g_app.show_menu, (unsigned long)last_upd_ms,
+                                (unsigned long)last_drw_ms, (unsigned long)last_pre_ms,
+                                (unsigned long)(async_tex_vram_used() / 1024u),
+                                (unsigned long)last_in_ms, (unsigned long)last_cart_ms,
+                                (unsigned long)last_tex_ms, (unsigned long)last_mus_ms);
             }
         }
+        uint64_t t_in0 = sys_get_time_ms();
         input_update(g_app.cfg.setSwap_X_O_buttons != 0);
         bool boot_busy = ui_boot_wait_update();
         uint64_t now = sys_get_time_ms();
-        if (now - last_cart_poll > 1000) {
+        last_in_ms = (uint32_t)(now - t_in0);
+        if (now - last_cart_poll > 1000 && !boot_busy && ui_boot_anim_done()) {
             scanner_poll_cartridge();
             last_cart_poll = now;
         }
+        { /* log how long the loading circle ran and its slowest frame */
+            static uint64_t circle_t0 = 0;
+            static uint32_t circle_worst = 0;
+            static uint64_t circle_prev = 0;
+            if (boot_busy && ui_boot_anim_done()) {
+                uint32_t ft = circle_t0 ? (uint32_t)(now - circle_prev) : 0;
+                if (!circle_t0) circle_t0 = now;
+                if (ft > circle_worst) circle_worst = ft;
+                circle_prev = now;
+            } else if (!boot_busy && circle_t0) {
+                debug_log_flush("boot_circle: ms=%lu worst_frame=%lu since_start=%lu",
+                                (unsigned long)(now - circle_t0), (unsigned long)circle_worst,
+                                (unsigned long)((sceKernelGetProcessTimeWide() - boot_t0) / 1000ULL));
+                debug_log_flush("boot_circle_parts: find_ms=%lu read_ms_all_workers=%lu screen_ms=%lu save_ms=%lu",
+                                (unsigned long)g_boot_find_ms, (unsigned long)(g_tex_read_us / 1000u),
+                                (unsigned long)(g_boot_screen_us / 1000u), (unsigned long)g_boot_save_ms);
+                circle_t0 = 0;
+                circle_worst = 0;
+            }
+        }
+        uint64_t t_tx0 = sys_get_time_ms();
+        last_cart_ms = (uint32_t)(t_tx0 - now);
         if (boot_busy) {
             bool anim_over = ui_boot_anim_done();
             async_tex_set_burst(anim_over);
-            if (anim_over) async_tex_tick_ex(8, 8 * 1024 * 1024);
-            else boot_tick_timed(up_budget_ms);
-            ui_category_preloader_tick();
+            if (anim_over) {
+                uint64_t up0 = sceKernelGetProcessTimeWide();
+                async_tex_tick_ex(8, 8 * 1024 * 1024);
+                g_boot_screen_us += (uint32_t)(sceKernelGetProcessTimeWide() - up0);
+                ui_category_preloader_tick();
+            } else {
+                async_tex_tick_ex(1, 128 * 1024); /* nothing else loads during the animation */
+            }
         } else if (async_tex_set_burst(false), !ui_boot_anim_done()) {
             async_tex_tick_ex(1, 128 * 1024);
         } else if (ui_is_fast_scrolling()) {
@@ -235,7 +376,10 @@ int main(int argc, char *argv[]) {
             async_tex_tick(1);
             ui_category_preloader_tick();
         }
+        uint64_t t_mu0 = sys_get_time_ms();
+        last_tex_ms = (uint32_t)(t_mu0 - t_tx0);
         ui_music_tick();
+        last_mus_ms = (uint32_t)(sys_get_time_ms() - t_mu0);
         if (g_app.need_rescan) {
             g_app.need_rescan = false;
             async_tex_bump_generation();
@@ -257,6 +401,7 @@ int main(int argc, char *argv[]) {
             }
             ui_boot_preload();
         }
+        uint64_t t_u0 = sys_get_time_ms();
         sync_menu_transition(&prev_menu);
         mskin_bgimp_tick();
         if (g_app.show_menu != 0) {
@@ -264,7 +409,7 @@ int main(int argc, char *argv[]) {
             else menus_settings_update();
         } else if (mskin_dd_is_open()) {
             mskin_dd_update();
-        } else {
+        } else if (!boot_busy && ui_boot_anim_done()) { /* views stay frozen until the cursor is free */
             switch (g_app.cfg.ps5ViewStyle) {
                 case VIEW_DECKISH:   view_deckish_update(); break;
                 case VIEW_FLIXISH:   view_flixish_update(); break;
@@ -276,7 +421,10 @@ int main(int argc, char *argv[]) {
             }
         }
         sync_menu_transition(&prev_menu);
+        uint64_t t_d0 = sys_get_time_ms();
+        last_upd_ms = (uint32_t)(t_d0 - t_u0);
         gfx_begin_frame();
+        ui_set_no_resolve(ui_is_fast_scrolling());
         if (g_app.show_menu != 0) {
             if (is_game_menu(g_app.show_menu)) menus_game_draw();
             else menus_settings_draw();
@@ -292,12 +440,18 @@ int main(int argc, char *argv[]) {
             }
             mskin_dd_draw();
         }
+        ui_set_no_resolve(false);
         mskin_bgimp_draw();
         ui_boot_wait_draw();
+        uint64_t t_e0 = sys_get_time_ms();
         gfx_end_frame();
+        uint64_t t_p0 = sys_get_time_ms();
+        last_end_ms = (uint32_t)(t_p0 - t_e0);
+        last_drw_ms = (uint32_t)(t_p0 - t_d0);
         if (g_app.show_menu == 0 && !mskin_dd_is_open()) {
             ui_batch_preload_check(draw_active_view_frozen);
         }
+        last_pre_ms = (uint32_t)(sys_get_time_ms() - t_p0);
     }
     debug_log_shutdown();
     ui_common_shutdown();

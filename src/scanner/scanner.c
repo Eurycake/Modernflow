@@ -1,4 +1,6 @@
-﻿#include "scanner/scanner.h"
+﻿#include "ui/art_index.h"
+#include <psp2/kernel/threadmgr.h>
+#include "scanner/scanner.h"
 #include "scanner/crc.h"
 #include "core/systems.h"
 #include "core/config.h"
@@ -430,6 +432,8 @@ static bool normalize_amiga_version(const char *stem, char *out, size_t max_len)
     snprintf(out, max_len, "%s", stem);
     return false;
 }
+static bool path_already_scanned(const char *path);
+static void scan_pset_add(const char *path);
 static void scan_psp_dir(const char *dir_path, bool is_iso_dir, ScanProgressCb progress_cb, int step, int total_steps) {
     if (!sys_does_dir_exist(dir_path)) return;
     debug_log_flush("scan_psp_dir: %s (iso=%d)", dir_path, is_iso_dir ? 1 : 0);
@@ -452,6 +456,8 @@ static void scan_psp_dir(const char *dir_path, bool is_iso_dir, ScanProgressCb p
                 strcasecmp(ext, ".zso") != 0 && strcasecmp(ext, ".dax") != 0) continue;
             GameEntry g;
             memset(&g, 0, sizeof(g));
+            if (path_already_scanned(full)) continue;
+            uint64_t t_item0 = sys_get_time_ms();
             char stem[256];
             strip_ext(ents[i].name, stem, sizeof(stem));
             SfoInfo sfo;
@@ -482,7 +488,14 @@ static void scan_psp_dir(const char *dir_path, bool is_iso_dir, ScanProgressCb p
             }
             scanner_resolve_artwork_paths(&g);
             gamelist_add(&g_app.by_apptype[g.app_type], &g);
+            scan_pset_add(full);
+            {
+                uint64_t dt = sys_get_time_ms() - t_item0;
+                if (dt >= 500) debug_log_flush("scan_psp_slow: %s (%lums)", full, (unsigned long)dt);
+            }
         } else if (!is_iso_dir && ents[i].is_dir) {
+            if (path_already_scanned(full)) continue;
+            uint64_t t_item0 = sys_get_time_ms();
             char pbp[544];
             snprintf(pbp, sizeof(pbp), "%s/EBOOT.PBP", full);
             if (!sys_does_file_exist(pbp)) {
@@ -515,6 +528,11 @@ static void scan_psp_dir(const char *dir_path, bool is_iso_dir, ScanProgressCb p
             }
             scanner_resolve_artwork_paths(&g);
             gamelist_add(&g_app.by_apptype[g.app_type], &g);
+            scan_pset_add(full);
+            {
+                uint64_t dt = sys_get_time_ms() - t_item0;
+                if (dt >= 500) debug_log_flush("scan_psp_slow: %s (%lums)", full, (unsigned long)dt);
+            }
         }
     }
     sys_free_dir_list(ents);
@@ -559,6 +577,8 @@ static void scan_rom_dir_recursive(const SystemDef *sd, const char *dir_path, in
             continue;
         }
         if (!ext_allowed_by_sysdef(sd, ents[i].name)) continue;
+        if (path_already_scanned(full)) continue;
+        uint64_t t_item0 = sys_get_time_ms();
         GameEntry g;
         memset(&g, 0, sizeof(g));
         strip_ext(ents[i].name, g.name, sizeof(g.name));
@@ -604,6 +624,11 @@ static void scan_rom_dir_recursive(const SystemDef *sd, const char *dir_path, in
         strip_region_tags(full_title, g.apptitle, sizeof(g.apptitle));
         scanner_resolve_artwork_paths(&g);
         gamelist_add(&g_app.by_apptype[g.app_type], &g);
+        scan_pset_add(full);
+        {
+            uint64_t dt = sys_get_time_ms() - t_item0;
+            if (dt >= 500) debug_log_flush("scan_rom_slow: %s (%lums)", full, (unsigned long)dt);
+        }
     }
     sys_free_dir_list(ents);
 }
@@ -1148,6 +1173,7 @@ void scanner_run_full_scan(ScanProgressCb progress_cb) {
     }
     cache_save_all();
     cache_load_all();
+    art_index_rescan();
 }
 static bool cache_has_vita_id(const char *id) {
     if (!id || !id[0]) return false;
@@ -1179,17 +1205,22 @@ bool scanner_quick_detect_new_vita_apps(void) {
             if (after > before) changed = true;
         }
     }
-    sys_free_dir_list(ents);
     for (int t = 0; t < 48; t++) {
         GameList *gl = &g_app.by_apptype[t];
         for (int i = gl->count - 1; i >= 0; i--) {
-            if (strncmp(gl->items[i].game_path, "ux0:/app/", 9) == 0 &&
+            bool listed = false; /* check the list already read before asking the card again */
+            if (strncmp(gl->items[i].game_path, "ux0:/app/", 9) == 0) {
+                for (int k = 0; k < n && !listed; k++)
+                    listed = ents[k].is_dir && strcasecmp(ents[k].name, gl->items[i].game_path + 9) == 0;
+            }
+            if (!listed && strncmp(gl->items[i].game_path, "ux0:/app/", 9) == 0 &&
                 !sys_does_dir_exist(gl->items[i].game_path)) {
                 gamelist_remove_at(gl, i);
                 changed = true;
             }
         }
     }
+    sys_free_dir_list(ents);
     if (changed) {
         for (int t = 0; t < 48; t++) {
             if (g_app.by_apptype[t].count > 1) {
@@ -1226,10 +1257,29 @@ bool scanner_get_inserted_cartridge_id(char *out_id, int max_len) {
     return found;
 }
 static char s_last_cart_id[32] = "";
+/* Card reads run on their own thread; the main loop only picks up the result. */
+static char s_poll_id[32];
+static volatile int s_poll_state = 0; /* 0 idle, 1 reading, 2 result ready */
+static int cart_poll_thread(SceSize args, void *argp) {
+    (void)args; (void)argp;
+    scanner_get_inserted_cartridge_id(s_poll_id, sizeof(s_poll_id));
+    __sync_synchronize();
+    s_poll_state = 2;
+    return sceKernelExitDeleteThread(0);
+}
 void scanner_poll_cartridge(void) {
     if (!g_app.cfg.setScanCartridges) return;
+    if (s_poll_state == 1) return;
     char cur[32] = "";
-    scanner_get_inserted_cartridge_id(cur, sizeof(cur));
+    bool have = (s_poll_state == 2);
+    if (have) snprintf(cur, sizeof(cur), "%s", s_poll_id);
+    s_poll_state = 1;
+    SceUID th = sceKernelCreateThread("mf_cart_poll", cart_poll_thread, 0x10000100, 0x4000, 0, 0, NULL);
+    if (th < 0 || sceKernelStartThread(th, 0, NULL) < 0) {
+        if (th >= 0) sceKernelDeleteThread(th);
+        s_poll_state = 0;
+    }
+    if (!have) return;
     if (strcmp(cur, s_last_cart_id) != 0) {
         snprintf(s_last_cart_id, sizeof(s_last_cart_id), "%s", cur);
         for (int i = g_app.by_apptype[1].count - 1; i >= 0; i--) {

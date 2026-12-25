@@ -17,7 +17,6 @@ void dxt_cache_init(void);
 bool dxt_cache_eligible_path(const char *path);
 
 /* True if an RGBA buffer is fully opaque (safe for DXT1 without losing smooth alpha). */
-bool dxt_cache_is_opaque(const uint8_t *rgba, uint32_t w, uint32_t h);
 
 /*
  * Fast raw-syscall read of a cached swizzled DXT1 file.
@@ -25,7 +24,6 @@ bool dxt_cache_is_opaque(const uint8_t *rgba, uint32_t w, uint32_t h);
  * Returns malloc'd swizzled DXT1 block bytes on hit, NULL on miss.
  */
 /* True if the sharded .mfd cache file exists (single stat, no header read or source stat). */
-bool dxt_cache_file_exists(const char *src_path);
 
 uint8_t *dxt_cache_load(const char *src_path, uint32_t *out_w, uint32_t *out_h, size_t *out_bytes);
 
@@ -48,6 +46,7 @@ void dxt_cache_invalidate(const char *src_path);
 
 /* Delete all cached DXT1 files in CACHE/dxt1/. */
 void dxt_cache_clear_all(void);
+void dxt_cache_drop_if_stale(const char *src_path);
 
 /* Quick check whether a cache file already exists for src_path (no decode). */
 bool dxt_cache_has_entry(const char *src_path);

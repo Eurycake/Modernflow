@@ -5,7 +5,6 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-bool img_optimize_for_path(const char *path, int64_t *out_saved_bytes);
 #ifdef __cplusplus
 }
 #endif

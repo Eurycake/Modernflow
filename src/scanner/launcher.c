@@ -475,18 +475,12 @@ bool launcher_launch_game(const GameEntry *g) {
     const CoreDef *cd = core_find_by_id(core_id);
     if (cd && cd->emulator == EMU_REBOX) {
         if (!ensure_emulator("RBOX00001", "ReBOX (RBOX00001) is not installed.")) return false;
-        const char *base = strrchr(g->game_path, '/');
-        base = base ? (base + 1) : g->game_path;
-        char setname[120];
-        snprintf(setname, sizeof(setname), "%s", base);
-        char *dot = strrchr(setname, '.');
-        if (dot) *dot = '\0';
         sys_create_dir_recursive("ux0:data/rebox");
         FILE *rfp = fopen("ux0:data/rebox/rbx_game", "wb");
         if (!rfp) {
             return finish_launch_res(false, "ReBOX (could not write rbx_game)", false);
         }
-        fprintf(rfp, "%s\n", setname);
+        fprintf(rfp, "%s\n", g->game_path);
         fclose(rfp);
         record_game_launch(g);
         return finish_launch_res(sys_launch_app("RBOX00001"), "ReBOX", true);

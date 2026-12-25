@@ -56,7 +56,6 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
 void mskin_draw_row_checkbox(int row_idx, float abs_y, const char *label, bool checked, bool selected, bool dimmed);
 void mskin_content_x(float *x0, float *x1);
 void mskin_add_hit(int x0, int y0, int x1, int y1, int row);
-void mskin_draw_row_text(float abs_x, float abs_y, int size, unsigned int col, const char *text);
 void mskin_end_page(int visible_rows_ps5, int scroll_idx_ps5, int total_rows_ps5);
 void mskin_begin_mini(int menu_id, const char *title, int num_items, int sel, float x_margin);
 void mskin_draw_mini_row(int row_idx, const char *label, const char *value, bool selected, vita2d_texture *icon, int compat_status);

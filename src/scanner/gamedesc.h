@@ -17,4 +17,6 @@ GameDescState gamedesc_get(const GameEntry *g, char *out_buf, size_t max_len);
 #ifdef __cplusplus
 }
 #endif
+bool gamedesc_peek(const GameEntry *g, char *out_buf, size_t max_len);
+void gamedesc_preload(const GameEntry *g);
 #endif

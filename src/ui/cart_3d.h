@@ -39,11 +39,6 @@ void cart_3d_default_style(int app_type, const GameEntry *g, float out_rgba[4], 
 #define CART_COLOR_COUNT 17
 const char *cart_3d_color_name(int color_idx);
 void cart_3d_color_rgb(int color_idx, uint8_t out_rgb[3]);
-void cart_3d_draw(CartMeshId mesh_id, const vita2d_texture *label_tex,
-                  float cx, float cy, float size_px,
-                  float rot_x, float rot_y, float rot_z,
-                  const float shell_rgba[4], bool is_foil, float focus_t,
-                  float *obx, float *oby, float *obw, float *obh);
 void cart_3d_draw_ex(CartMeshId mesh_id, const vita2d_texture *label_tex,
                      float cx, float cy, float size_px,
                      float rot_x, float rot_y, float rot_z,

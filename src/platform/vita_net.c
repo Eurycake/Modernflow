@@ -17,9 +17,12 @@
 static bool s_net_inited = false;
 static uint8_t *s_net_mem = NULL;
 static SceUID s_net_mtx = -1;
+static SceUID s_bake_mtx = -1;
 static char s_last_err[192] = "";
 static void net_lock(void) { if (s_net_mtx >= 0) sceKernelLockMutex(s_net_mtx, 1, NULL); }
 static void net_unlock(void) { if (s_net_mtx >= 0) sceKernelUnlockMutex(s_net_mtx, 1); }
+static void bake_lock(void) { if (s_bake_mtx >= 0) sceKernelLockMutex(s_bake_mtx, 1, NULL); }
+static void bake_unlock(void) { if (s_bake_mtx >= 0) sceKernelUnlockMutex(s_bake_mtx, 1); }
 typedef struct {
     char host[128];
     SceNetInAddr addr;
@@ -48,6 +51,7 @@ void net_init(void) {
     }
     sceNetCtlInit();
     if (s_net_mtx < 0) s_net_mtx = sceKernelCreateMutex("mf_net_mtx", 0, 0, NULL);
+    if (s_bake_mtx < 0) s_bake_mtx = sceKernelCreateMutex("mf_bake_mtx", 0, 0, NULL);
     memset(s_dns_cache, 0, sizeof(s_dns_cache));
     s_dns_next = 0;
 }
@@ -56,6 +60,7 @@ void net_shutdown(void) {
     sceNetCtlTerm();
     sceNetTerm();
     if (s_net_mtx >= 0) { sceKernelDeleteMutex(s_net_mtx); s_net_mtx = -1; }
+    if (s_bake_mtx >= 0) { sceKernelDeleteMutex(s_bake_mtx); s_bake_mtx = -1; }
     free(s_net_mem);
     s_net_mem = NULL;
     s_net_inited = false;
@@ -728,6 +733,7 @@ static bool download_internal(const char *url, const char *dest_path, bool requi
 bool net_download_image(const char *url, const char *dest_path) {
     bool ok = download_internal(url, dest_path, true);
     if (ok) {
+        bake_lock();
         dxt_cache_invalidate(dest_path);
         if (dxt_cache_eligible_path(dest_path)) {
             uint32_t w = 0, h = 0;
@@ -737,6 +743,7 @@ bool net_download_image(const char *url, const char *dest_path) {
                 free(rgba);
             }
         }
+        bake_unlock();
     }
     return ok;
 }

@@ -432,8 +432,14 @@ void cart_3d_init(void) {
     if (s_inited) return;
     s_inited = true;
     memset(s_meshes, 0, sizeof(s_meshes));
-    s_pak = (uint8_t *)sys_read_file_all("app0:/cart_25d.pak", &s_pak_size);
-    for (int i = 0; i < CART_MESH_COUNT; i++) {
+}
+/* each cartridge type is loaded the first time it is drawn, not at boot */
+static void cart_load_mesh(int i) {
+    static bool s_loaded[CART_MESH_COUNT];
+    if (s_loaded[i]) return;
+    s_loaded[i] = true;
+    if (!s_pak) s_pak = (uint8_t *)sys_read_file_all("app0:/cart_25d.pak", &s_pak_size);
+    {
         char p1[256], p2[256], p3[256];
         snprintf(p1, sizeof(p1), "ux0:/data/ModernFlow/meshes/%s.obj", k_mesh_names[i]);
         snprintf(p2, sizeof(p2), "app0:/meshes/%s.obj", k_mesh_names[i]);
@@ -469,8 +475,6 @@ void cart_3d_init(void) {
             s_meshes[i].bottom_tex[k] = cart_img(p2 + 15);
         }
     }
-    free(s_pak);
-    s_pak = NULL;
 }
 CartMeshId cart_3d_mesh_for_apptype(int app_type) {
     switch (app_type) {
@@ -1269,14 +1273,7 @@ static void cart_25d_draw(CartMeshId mesh_id, const CartMesh *m, const vita2d_te
         }
     }
 }
-void cart_3d_draw(CartMeshId mesh_id, const vita2d_texture *label_tex,
-                  float cx, float cy, float size_px,
-                  float rot_x, float rot_y, float rot_z,
-                  const float shell_rgba[4], bool is_foil, float focus_t,
-                  float *obx, float *oby, float *obw, float *obh) {
-    cart_3d_draw_ex(mesh_id, label_tex, cx, cy, size_px, rot_x, rot_y, rot_z,
-                    shell_rgba, is_foil, focus_t, NULL, obx, oby, obw, obh);
-}
+
 void cart_3d_draw_ex(CartMeshId mesh_id, const vita2d_texture *label_tex,
                      float cx, float cy, float size_px,
                      float rot_x, float rot_y, float rot_z,
@@ -1285,6 +1282,7 @@ void cart_3d_draw_ex(CartMeshId mesh_id, const vita2d_texture *label_tex,
                      float *obx, float *oby, float *obw, float *obh) {
     if (!s_inited) cart_3d_init();
     if (mesh_id < 0 || mesh_id >= CART_MESH_COUNT) mesh_id = CART_MESH_VITA;
+    cart_load_mesh((int)mesh_id);
     const CartMesh *m = &s_meshes[mesh_id];
     if (!m->front_tex && (!m->tris || m->tri_count == 0)) return;
     if (m->front_tex) {

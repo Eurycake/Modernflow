@@ -826,7 +826,6 @@ void view_psish_draw(void) {
     float u = 1.0f - ease_s;
     float kp = ui_ps5_ie(40.0f, 28.0f, false) * (1.0f - u * u * u);
     if (g_ui.focus == 0 && !g_ui.lib && total > 0) {
-        ui_preload_nearby_art(def, g_app.selected_index, shape_def, false);
     }
     vita2d_texture *logo_tex = NULL;
     if (sel_game) {

@@ -747,33 +747,8 @@ void mskin_draw_row_checkbox(int row_idx, float abs_y, const char *label, bool c
     vita2d_texture *ic = checked ? g_ui_assets.square_check : g_ui_assets.square;
     mskin_draw_row(row_idx, abs_y, label, NULL, selected, ic, dimmed);
 }
-void mskin_draw_row_text(float abs_x, float abs_y, int size, unsigned int col, const char *text) {
-    if (!text) return;
-    float yy = abs_y - g_mskin.scroll;
-    float cy0 = (g_mskin.content_y0 > 0.0f) ? g_mskin.content_y0 : 78.0f;
-    float cy1 = (g_mskin.content_y1 > cy0)  ? g_mskin.content_y1 : 484.0f;
-    if (yy + (float)size + 8.0f <= cy0 || yy >= cy1) return;
-    gfx_set_clip(0, (int)cy0, 960, (int)(cy1 - cy0));
-    gfx_draw_text(abs_x + g_mskin.shift_x, yy, size, col, text);
-    gfx_clear_clip();
-}
-static struct { const vita2d_texture *src; vita2d_texture *inv; } s_fh_inv[8];
-static vita2d_texture *fh_inv_tex(vita2d_texture *t) {
-    for (int i = 0; i < 8; i++) if (s_fh_inv[i].src == t && s_fh_inv[i].inv) return s_fh_inv[i].inv;
-    int w = vita2d_texture_get_width(t), h = vita2d_texture_get_height(t);
-    vita2d_texture *n = vita2d_create_empty_texture(w, h);
-    if (!n) return t;
-    const uint8_t *a = vita2d_texture_get_datap(t); uint8_t *d = vita2d_texture_get_datap(n);
-    unsigned sa = vita2d_texture_get_stride(t), sd = vita2d_texture_get_stride(n);
-    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-        const uint8_t *p = a + y * sa + x * 4; uint8_t *q = d + y * sd + x * 4;
-        q[0] = 255 - p[0]; q[1] = 255 - p[1]; q[2] = 255 - p[2]; q[3] = p[3];
-    }
-    vita2d_texture_set_filters(n, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
-    for (int i = 0; i < 8; i++) if (!s_fh_inv[i].inv) { s_fh_inv[i].src = t; s_fh_inv[i].inv = n; return n; }
-    vita2d_free_texture(n);
-    return t;
-}
+
+
 void mskin_draw_footer_hints(const MskinFooterItem *items, int count, bool dk_style) {
     float xr = 924.0f;
     unsigned int col = dk_style ? gfx_rgba(240, 244, 250, 255) : gfx_rgba(245, 248, 255, 255);

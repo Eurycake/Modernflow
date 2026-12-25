@@ -1290,13 +1290,7 @@ static void ensure_new_set(void) {
     }
     s_new_set_dirty = false;
 }
-static bool has_str_key(char (*arr)[300], int n, const char *key) {
-    if (!key || !key[0]) return false;
-    for (int i = 0; i < n; i++) {
-        if (strcmp(arr[i], key) == 0) return true;
-    }
-    return false;
-}
+
 static void save_str_key_file(const char *path, char (*arr)[300], int n) {
     FILE *fp = fopen(path, "w");
     if (!fp) return;
@@ -1451,29 +1445,77 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
 bool config_has_whats_new(void) {
     return (s_new_n > 0);
 }
-int config_get_whats_new_games(GameList *out) {
+typedef struct {
+    const char *key;
+    uint32_t hash;
+    const GameEntry *g;
+} WnMapSlot;
+
+static int config_get_whats_new_games_ex(GameList *out, int max_items) {
     if (!out) return 0;
     gamelist_clear(out);
     if (s_new_n <= 0) return 0;
-    for (int i = s_new_n - 1; i >= 0; i--) {
-        bool found = false;
-        for (int t = 0; t < 48 && !found; t++) {
-            const GameList *gl = &g_app.by_apptype[t];
-            for (int j = 0; j < gl->count; j++) {
-                const GameEntry *g = &gl->items[j];
-                if (g->is_hidden && !g_app.cfg.showHidden) continue;
-                char key[300];
-                config_make_game_new_key(g, key, sizeof(key));
-                if (strcmp(key, s_new_keys[i]) == 0) {
-                    gamelist_add(out, g);
-                    found = true;
-                    break;
-                }
+    int cap = 16;
+    while (cap < g_app.all_games.count * 2 + 16) cap <<= 1;
+    uint32_t mask = (uint32_t)(cap - 1);
+    WnMapSlot *map = (WnMapSlot *)calloc((size_t)cap, sizeof(WnMapSlot));
+    char *keys = (char *)malloc((size_t)(g_app.all_games.count > 0 ? g_app.all_games.count : 1) * 300u);
+    if (!map || !keys) {
+        free(map);
+        free(keys);
+        return 0;
+    }
+    int kidx = 0;
+    for (int t = 0; t < 48; t++) {
+        const GameList *gl = &g_app.by_apptype[t];
+        for (int j = 0; j < gl->count; j++) {
+            const GameEntry *g = &gl->items[j];
+            if (g->is_hidden && !g_app.cfg.showHidden) continue;
+            if (kidx >= g_app.all_games.count) break;
+            char *kp = keys + (size_t)kidx * 300u;
+            config_make_game_new_key(g, kp, 300u);
+            kidx++;
+            uint32_t h = 2166136261u;
+            for (const unsigned char *p = (const unsigned char *)kp; *p; p++) {
+                h ^= *p;
+                h *= 16777619u;
+            }
+            uint32_t slot = h & mask;
+            while (map[slot].key && !(map[slot].hash == h && strcmp(map[slot].key, kp) == 0)) {
+                slot = (slot + 1u) & mask;
+            }
+            if (!map[slot].key) {
+                map[slot].key = kp;
+                map[slot].hash = h;
+                map[slot].g = g;
             }
         }
     }
-    return out->count;
+    int total = 0;
+    for (int i = s_new_n - 1; i >= 0; i--) {
+        const char *nk = s_new_keys[i];
+        uint32_t h = 2166136261u;
+        for (const unsigned char *p = (const unsigned char *)nk; *p; p++) {
+            h ^= *p;
+            h *= 16777619u;
+        }
+        uint32_t slot = h & mask;
+        while (map[slot].key) {
+            if (map[slot].hash == h && strcmp(map[slot].key, nk) == 0) {
+                if (max_items <= 0 || out->count < max_items) {
+                    gamelist_add(out, map[slot].g);
+                }
+                total++;
+                break;
+            }
+            slot = (slot + 1u) & mask;
+        }
+    }
+    free(map);
+    free(keys);
+    return total;
 }
+
 static int s_wn_total_cached = 0;
 const GameList *config_get_whats_new_cached(void) {
     static GameList cache;
@@ -1483,8 +1525,7 @@ const GameList *config_get_whats_new_cached(void) {
     for (int t = 0; t < 48; t++) ns = ns * 31 + g_app.by_apptype[t].count + (long)(uintptr_t)g_app.by_apptype[t].items;
     if (!have) { gamelist_init(&cache); have = true; sig = -1; }
     if (ns != sig) {
-        s_wn_total_cached = config_get_whats_new_games(&cache);
-        if (cache.count > 20) cache.count = 20;
+        s_wn_total_cached = config_get_whats_new_games_ex(&cache, 20);
         sig = ns;
     }
     return &cache;
@@ -1539,7 +1580,7 @@ void config_load_art_sources(void) {
                 if (l < 0 || l > 3) l = 0;
                 if (e < 0 || e > 14) e = 0;
                 if (sq < 0 || sq > 14) sq = 0;
-                if (ct < 0 || ct > 15) ct = 0;
+                if (ct < 0 || ct > 16) ct = 0;
                 if (p[0] && (c != 0 || b != 0 || l != 0 || e != 0 || sq != 0 || ct != 0)) {
                     if (s_art_src_n >= s_art_src_cap) {
                         s_art_src_cap = s_art_src_cap == 0 ? 32 : s_art_src_cap * 2;
@@ -1621,9 +1662,18 @@ int config_get_art_source(const char *game_id, int kind) {
     }
     return val;
 }
+static bool s_art_batch = false;
+void config_art_sources_batch(bool on) {
+    if (s_art_batch && !on) {
+        s_art_batch = false;
+        config_save_art_sources();
+    } else {
+        s_art_batch = on;
+    }
+}
 void config_set_art_source(const char *game_id, int kind, int src) {
     if (!game_id || !game_id[0] || kind < 0 || kind > 5) return;
-    if (src < 0 || src > 15) src = 0;
+    if (src < 0 || src > 16) src = 0;
     s_lk_gen++;
     char scoped[256];
     game_id = art_scope_key(game_id, scoped, sizeof(scoped));
@@ -1647,7 +1697,7 @@ void config_set_art_source(const char *game_id, int kind, int src) {
     else if (kind == 3) s_art_src[idx].enlarged = src;
     else if (kind == 4) s_art_src[idx].square = src;
     else s_art_src[idx].cart = src;
-    config_save_art_sources();
+    if (!s_art_batch) config_save_art_sources();
 }
 const char *config_art_source_name(int src) {
     switch (src) {
@@ -1665,6 +1715,7 @@ const char *config_art_source_name(int src) {
         case ART_SRC_HERO3:     return "Hero 3";
         case ART_SRC_HERO4:     return "Hero 4";
         case ART_SRC_HERO5:     return "Hero 5";
+        case ART_SRC_BG_CART:   return "Background";
         default:                return "Auto";
     }
 }

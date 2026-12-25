@@ -8,7 +8,7 @@
 #include <string.h>
 #include <strings.h>
 #define DESC_CACHE_DIR   MF_DATA_DIR "/descriptions"
-#define DESC_RAM_SLOTS   32
+#define DESC_RAM_SLOTS   1024
 #define DESC_MAX_LEN     896
 #define DESC_SENTINEL    "__NONE__"
 typedef struct {
@@ -840,6 +840,7 @@ GameDescState gamedesc_get(const GameEntry *g, char *out_buf, size_t max_len) {
         if (s_ram[i].key[0] && strcmp(s_ram[i].key, key) == 0) {
             s_ram[i].stamp = ++s_stamp;
             GameDescState st = s_ram[i].state;
+            if (st == GDESC_NONE) break; /* known: no saved file */
             if (st == GDESC_READY && out_buf && max_len > 0) {
                 snprintf(out_buf, max_len, "%s", s_ram[i].text);
             }
@@ -847,11 +848,15 @@ GameDescState gamedesc_get(const GameEntry *g, char *out_buf, size_t max_len) {
             return st;
         }
     }
+    bool no_file = false;
+    for (int i = 0; i < DESC_RAM_SLOTS; i++) {
+        if (s_ram[i].state == GDESC_NONE && strcmp(s_ram[i].key, key) == 0) { no_file = true; break; }
+    }
     pthread_mutex_unlock(&s_mtx);
     char cpath[512];
     snprintf(cpath, sizeof(cpath), "%s/v3_%s.txt", DESC_CACHE_DIR, key);
     size_t sz = 0;
-    char *disk = (char *)sys_read_file_all(cpath, &sz);
+    char *disk = no_file ? NULL : (char *)sys_read_file_all(cpath, &sz);
     if (disk && sz > 0) {
         char buf[DESC_MAX_LEN];
         size_t cl = sz < (sizeof(buf) - 1) ? sz : (sizeof(buf) - 1);
@@ -881,4 +886,62 @@ GameDescState gamedesc_get(const GameEntry *g, char *out_buf, size_t max_len) {
     pthread_cond_signal(&s_cv);
     pthread_mutex_unlock(&s_mtx);
     return GDESC_LOADING;
+}
+
+/* memory only: never touches storage or the network */
+bool gamedesc_peek(const GameEntry *g, char *out_buf, size_t max_len) {
+    if (!g || !g->apptitle[0] || !out_buf || max_len == 0) return false;
+    out_buf[0] = '\0';
+    char key[160];
+    make_safe_key(g, key, sizeof(key));
+    bool ok = false;
+    pthread_mutex_lock(&s_mtx);
+    for (int i = 0; i < DESC_RAM_SLOTS; i++) {
+        if (s_ram[i].key[0] && strcmp(s_ram[i].key, key) == 0) {
+            s_ram[i].stamp = ++s_stamp;
+            if (s_ram[i].state == GDESC_READY) {
+                snprintf(out_buf, max_len, "%s", s_ram[i].text);
+                ok = true;
+            }
+            break;
+        }
+    }
+    pthread_mutex_unlock(&s_mtx);
+    return ok;
+}
+
+/* reads an already saved description into memory; never downloads */
+void gamedesc_preload(const GameEntry *g) {
+    if (!g || !g->apptitle[0]) return;
+    char key[160];
+    make_safe_key(g, key, sizeof(key));
+    pthread_mutex_lock(&s_mtx);
+    for (int i = 0; i < DESC_RAM_SLOTS; i++) {
+        if (s_ram[i].key[0] && strcmp(s_ram[i].key, key) == 0) {
+            s_ram[i].stamp = ++s_stamp;
+            pthread_mutex_unlock(&s_mtx);
+            return;
+        }
+    }
+    pthread_mutex_unlock(&s_mtx);
+    char cpath[512];
+    snprintf(cpath, sizeof(cpath), "%s/v3_%s.txt", DESC_CACHE_DIR, key);
+    size_t sz = 0;
+    char *disk = (char *)sys_read_file_all(cpath, &sz);
+    if (disk && sz > 0) {
+        char buf[DESC_MAX_LEN];
+        size_t cl = sz < (sizeof(buf) - 1) ? sz : (sizeof(buf) - 1);
+        memcpy(buf, disk, cl);
+        buf[cl] = '\0';
+        trim_ws(buf);
+        bool valid = (buf[0] != '\0' && strcmp(buf, DESC_SENTINEL) != 0);
+        pthread_mutex_lock(&s_mtx);
+        store_ram_slot(key, valid ? GDESC_READY : GDESC_UNAVAILABLE, valid ? buf : "");
+        pthread_mutex_unlock(&s_mtx);
+    } else {
+        pthread_mutex_lock(&s_mtx);
+        store_ram_slot(key, GDESC_NONE, "");
+        pthread_mutex_unlock(&s_mtx);
+    }
+    free(disk);
 }

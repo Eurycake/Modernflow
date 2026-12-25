@@ -181,7 +181,9 @@ static void load_kv_lua(const char *path, void (*on_kv)(const char *k, const cha
     }
     free(txt);
 }
+static bool s_reading = false; /* no saving while the lists are being read */
 static void save_global_cb(void) {
+    if (s_reading) return;
     FILE *fp = fopen(GLOBAL_CORE_FILE, "w");
     if (!fp) return;
     fprintf(fp, "return\n{\n");
@@ -192,6 +194,7 @@ static void save_global_cb(void) {
     fclose(fp);
 }
 static void save_game_cb(void) {
+    if (s_reading) return;
     FILE *fp = fopen(GAME_CORE_FILE, "w");
     if (!fp) return;
     fprintf(fp, "return\n{\n");
@@ -213,12 +216,16 @@ void cores_init(void) {
         snprintf(s_global_overrides[i].val, sizeof(s_global_overrides[i].val), "%s", s_sys_core_map[i].rec_ra);
     }
     if (sys_does_file_exist(GLOBAL_CORE_FILE)) {
+        s_reading = true;
         load_kv_lua(GLOBAL_CORE_FILE, on_global_kv);
+        s_reading = false;
     } else {
         save_global_cb();
     }
     if (sys_does_file_exist(GAME_CORE_FILE)) {
+        s_reading = true;
         load_kv_lua(GAME_CORE_FILE, on_game_kv);
+        s_reading = false;
     } else {
         save_game_cb();
     }

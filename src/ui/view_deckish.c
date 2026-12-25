@@ -662,7 +662,7 @@ static void view_deckish_draw_impl(void) {
     float hs = s + g_ui.steam_ha;
     uint64_t now = sys_get_time_ms();
     bool moving = fabsf(g_ui.target - g_ui.scroll) > 0.02f || fabsf(g_ui.steam_hoff - g_ui.steam_ha) > 0.02f;
-    if (s_dwell_cat != g_app.current_category || s_dwell_p != p || g_ui.steam_focus != 0 || moving) {
+    if (s_dwell_cat != g_app.current_category || s_dwell_p != p || g_ui.steam_focus != 0 || moving || ui_boot_loading()) {
         s_dwell_cat = g_app.current_category;
         s_dwell_p = p;
         s_dwell_t0 = now;
@@ -714,7 +714,6 @@ static void view_deckish_draw_impl(void) {
         else wide_ew = 240.0f * s_wide_W;
     }
     int shape = g_app.cfg.viewCoverShape[VIEW_DECKISH];
-    ui_preload_nearby_art(def, g_app.selected_index, shape, true);
     typedef struct {
         float t, ix, iy, dw, dh;
         int l, idx;

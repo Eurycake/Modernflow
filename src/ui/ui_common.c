@@ -1,3 +1,5 @@
+#include "core/plugins.h"
+#include "ui/art_index.h"
 #include "ui/ui_common.h"
 #include <psp2/io/dirent.h>
 #include "ui/cart_3d.h"
@@ -25,6 +27,7 @@
 #include "platform/vita_net.h"
 #include "platform/async_tex.h"
 #include "platform/dxt_cache.h"
+#include "scanner/gamedesc.h"
 #include "core/debug_log.h"
 #include <psp2/kernel/processmgr.h>
 #include "platform/img_opt.h"
@@ -104,13 +107,11 @@ void ui_ensure_compat_assets(void) {
     ensure_tex(&g_ui_assets.compat[2], "compat-playable.png");
     ensure_tex(&g_ui_assets.compat[3], "compat-unsupported.png");
 }
-void ui_ensure_menu_assets(void) {
-    if (s_loaded_menu_assets) return;
-    s_loaded_menu_assets = true;
-    ui_ensure_compat_assets();
-    ensure_tex(&g_ui_assets.fav_large_on,       "fav-large-on.png");
-    ensure_tex(&g_ui_assets.fav_large_off,      "fav-large-off.png");
-    ensure_tex(&g_ui_assets.hidden_large,       "hidden-large-on.png");
+/* icons the main views draw: loaded during boot */
+void ui_ensure_view_icons(void) {
+    static bool done = false;
+    if (done) return;
+    done = true;
     ensure_tex(&g_ui_assets.mf_ic_exit,         "mf_ic_exit.png");
     ensure_tex(&g_ui_assets.fb_file,            "file-browser-file.png");
     ensure_tex(&g_ui_assets.fb_folder_closed,   "file-browser-folder-closed.png");
@@ -122,14 +123,6 @@ void ui_ensure_menu_assets(void) {
     ensure_tex(&g_ui_assets.nsw_grid_controller,"nsw_grid_controller.png");
     ensure_tex(&g_ui_assets.xish_gear,          "xish_ic_gear.png");
     ensure_tex(&g_ui_assets.user,               "user.png");
-    ensure_tex(&g_ui_assets.opt_heart_on,       "opt_heart_on.png");
-    ensure_tex(&g_ui_assets.opt_heart_off,      "opt_heart_off.png");
-    ensure_tex(&g_ui_assets.opt_compat,         "opt_compat.png");
-    ensure_tex(&g_ui_assets.opt_rename,         "opt_rename.png");
-    ensure_tex(&g_ui_assets.opt_hide,           "opt_hide.png");
-    ensure_tex(&g_ui_assets.opt_folder,         "opt_folder.png");
-    ensure_tex(&g_ui_assets.opt_core,           "opt_core.png");
-    ensure_tex(&g_ui_assets.opt_trash,          "opt_trash.png");
     static const char *set_names[SET_IC_COUNT] = {
         "theme", "artwork", "categories", "language", "scanning",
         "search", "sounds", "about", "other", "heart",
@@ -140,6 +133,23 @@ void ui_ensure_menu_assets(void) {
         snprintf(fn, sizeof(fn), "setting-icon-%s.png", set_names[i]);
         ensure_tex(&g_ui_assets.setting_icon[i], fn);
     }
+}
+void ui_ensure_menu_assets(void) {
+    if (s_loaded_menu_assets) return;
+    s_loaded_menu_assets = true;
+    ui_ensure_view_icons();
+    ui_ensure_compat_assets();
+    ensure_tex(&g_ui_assets.fav_large_on,       "fav-large-on.png");
+    ensure_tex(&g_ui_assets.fav_large_off,      "fav-large-off.png");
+    ensure_tex(&g_ui_assets.hidden_large,       "hidden-large-on.png");
+    ensure_tex(&g_ui_assets.opt_heart_on,       "opt_heart_on.png");
+    ensure_tex(&g_ui_assets.opt_heart_off,      "opt_heart_off.png");
+    ensure_tex(&g_ui_assets.opt_compat,         "opt_compat.png");
+    ensure_tex(&g_ui_assets.opt_rename,         "opt_rename.png");
+    ensure_tex(&g_ui_assets.opt_hide,           "opt_hide.png");
+    ensure_tex(&g_ui_assets.opt_folder,         "opt_folder.png");
+    ensure_tex(&g_ui_assets.opt_core,           "opt_core.png");
+    ensure_tex(&g_ui_assets.opt_trash,          "opt_trash.png");
 }
 void ui_ensure_view_assets(int view_style) {
     if (view_style == VIEW_PSISH) {
@@ -365,6 +375,18 @@ typedef struct {
     bool valid;
 } ArtPathCacheSlot;
 #define ART_PATH_CACHE_SIZE 1536
+
+/* one lock for the picture-path lookups, shared with the boot search thread */
+static SceKernelLwMutexWork s_art_mtx;
+static bool s_art_mtx_ok = false;
+static SceUID s_bw_thread = -1; /* boot picture search */
+volatile uint32_t g_boot_find_ms = 0, g_boot_save_ms = 0;
+static void art_lock(void) {
+    if (!s_art_mtx_ok) /* first use is on the main thread, before the search thread exists */
+        s_art_mtx_ok = sceKernelCreateLwMutex(&s_art_mtx, "mf_art_mtx", SCE_KERNEL_MUTEX_ATTR_RECURSIVE, 0, NULL) >= 0;
+    sceKernelLockLwMutex(&s_art_mtx, 1, NULL);
+}
+static void art_unlock(void) { sceKernelUnlockLwMutex(&s_art_mtx, 1); }
 static ArtPathCacheSlot s_logo_cache[ART_PATH_CACHE_SIZE];
 static ArtPathCacheSlot s_bg_cache[ART_PATH_CACHE_SIZE];
 static ArtPathCacheSlot s_wide_cache[ART_PATH_CACHE_SIZE];
@@ -647,7 +669,7 @@ static bool probe_sgdb_logo_file(const GameEntry *g, char *out, size_t max_len) 
     snprintf(alt.apptitle, sizeof(alt.apptitle), "%s", orig);
     return probe_sgdb_logo_file_t(&alt, out, max_len);
 }
-const char *ui_game_cover_path(const GameEntry *g, int shape) {
+static const char *ui_game_cover_path_nl(const GameEntry *g, int shape) {
     if (!g) return "";
     if (g->app_type == 42) return g->icon_path;
     int kind = (shape == 2) ? 4 : 0;
@@ -684,6 +706,7 @@ const char *ui_game_cover_path(const GameEntry *g, int shape) {
     s->last_used = s_art_cache_tick;
     snprintf(s->game_path, sizeof(s->game_path), "%s", g->game_path);
     s->path[0] = '\0';
+    if (art_index_get(0, shape, src, g, s->path, sizeof(s->path))) return s->path;
     if (src == ART_SRC_ORIGINAL) {
         if (!probe_original_app_cover(g, s->path, sizeof(s->path))) {
             snprintf(s->path, sizeof(s->path), "%s", g->icon_path);
@@ -707,14 +730,27 @@ const char *ui_game_cover_path(const GameEntry *g, int shape) {
             snprintf(s->path, sizeof(s->path), "%s", (shape == 2 && g->icon2_path[0]) ? g->icon2_path : g->icon_path);
         }
     }
+    art_index_put(0, shape, src, g, s->path);
     return s->path;
 }
-const char *ui_game_cart_art_path(const GameEntry *g) {
+const char *ui_game_cover_path(const GameEntry *g, int shape) {
+    art_lock();
+    const char *r = ui_game_cover_path_nl(g, shape);
+    art_unlock();
+    return r;
+}
+static const char *ui_game_cart_art_path_nl(const GameEntry *g) {
     if (!g || g->app_type == 42) return "";
     static char s_cart_p[512];
     s_cart_p[0] = '\0';
     if (probe_sgdb_cover_file(g, "_cart", s_cart_p, sizeof(s_cart_p))) return s_cart_p;
     return "";
+}
+const char *ui_game_cart_art_path(const GameEntry *g) {
+    art_lock();
+    const char *r = ui_game_cart_art_path_nl(g);
+    art_unlock();
+    return r;
 }
 static const char *cart_label_resolve(const GameEntry *g, const CartLabelCrop *crop) {
     if (!g) return "";
@@ -724,6 +760,10 @@ static const char *cart_label_resolve(const GameEntry *g, const CartLabelCrop *c
     if (cfg_src != ART_SRC_AUTO || !crop || crop->art_src == 0) {
         ui_resolve_art_source_preview(g, 5, cfg_src, 2, s_lbl_p, sizeof(s_lbl_p));
         if (s_lbl_p[0]) return s_lbl_p;
+        if (cfg_src != ART_SRC_AUTO) {
+            ui_resolve_art_source_preview(g, 5, ART_SRC_AUTO, 2, s_lbl_p, sizeof(s_lbl_p));
+            if (s_lbl_p[0]) return s_lbl_p;
+        }
     }
     int src = crop ? (int)crop->art_src : 0;
     if (src == 1) {
@@ -738,6 +778,8 @@ static const char *cart_label_resolve(const GameEntry *g, const CartLabelCrop *c
     }
     return ui_game_cover_path(g, 2);
 }
+static bool s_no_resolve = false; /* set while drawing a fast scroll: no disk lookups */
+void ui_set_no_resolve(bool on) { s_no_resolve = on; }
 static int cart_lbl_slot(const GameEntry *g, const CartLabelCrop *crop) {
     const char *key = g->game_path[0] ? g->game_path : g->name;
     int ksrc = config_get_art_source(g->name, 5) * 8 + (crop ? (int)crop->art_src : 0);
@@ -756,6 +798,9 @@ static int cart_lbl_slot(const GameEntry *g, const CartLabelCrop *crop) {
             empty = i;
         }
     }
+    char saved[512]; /* kind 4 in the on-disk art index = cartridge label */
+    bool have = art_index_get(4, 0, ksrc, g, saved, sizeof(saved));
+    if (!have && s_no_resolve) return -1;
     int si = (empty >= 0) ? empty : oldest;
     ArtPathCacheSlot *s = &s_cart_lbl_cache[si];
     s->valid = true;
@@ -764,27 +809,45 @@ static int cart_lbl_slot(const GameEntry *g, const CartLabelCrop *crop) {
     s->src = ksrc;
     s->last_used = s_art_cache_tick;
     snprintf(s->game_path, sizeof(s->game_path), "%s", key);
-    snprintf(s->path, sizeof(s->path), "%s", cart_label_resolve(g, crop));
+    if (have) {
+        snprintf(s->path, sizeof(s->path), "%s", saved);
+    } else {
+        snprintf(s->path, sizeof(s->path), "%s", cart_label_resolve(g, crop));
+        art_index_put(4, 0, ksrc, g, s->path);
+    }
     s_cart_lr[si][0] = '\0';
     return si;
 }
-const char *ui_game_cart_label_path(const GameEntry *g, const CartLabelCrop *crop) {
+static const char *ui_game_cart_label_path_nl(const GameEntry *g, const CartLabelCrop *crop) {
     if (!g) return "";
     if (g->app_type == 39 || g->app_type == 42) {
         if (g->icon2_path[0] && sys_does_file_exist(g->icon2_path)) return g->icon2_path;
         return g->icon_path;
     }
-    return s_cart_lbl_cache[cart_lbl_slot(g, crop)].path;
+    int si = cart_lbl_slot(g, crop);
+    return si < 0 ? "" : s_cart_lbl_cache[si].path;
 }
-const char *ui_game_cart_label_tex(const GameEntry *g, const CartLabelCrop *crop) {
+const char *ui_game_cart_label_path(const GameEntry *g, const CartLabelCrop *crop) {
+    art_lock();
+    const char *r = ui_game_cart_label_path_nl(g, crop);
+    art_unlock();
+    return r;
+}
+static const char *ui_game_cart_label_tex_nl(const GameEntry *g, const CartLabelCrop *crop) {
     if (!g) return "";
     if (g->app_type == 39 || g->app_type == 42) return ui_game_cart_label_path(g, crop);
     int si = cart_lbl_slot(g, crop);
-    if (!s_cart_lbl_cache[si].path[0]) return "";
+    if (si < 0 || !s_cart_lbl_cache[si].path[0]) return "";
     if (!s_cart_lr[si][0]) snprintf(s_cart_lr[si], sizeof(s_cart_lr[si]), "%s?lr", s_cart_lbl_cache[si].path);
     return s_cart_lr[si];
 }
-const char *ui_get_cached_wide_cover_path(const GameEntry *g) {
+const char *ui_game_cart_label_tex(const GameEntry *g, const CartLabelCrop *crop) {
+    art_lock();
+    const char *r = ui_game_cart_label_tex_nl(g, crop);
+    art_unlock();
+    return r;
+}
+static const char *ui_get_cached_wide_cover_path_nl(const GameEntry *g) {
     if (!g || !g->game_path[0]) return "";
     int src = config_get_art_source(g->name, 0);
     s_art_cache_tick++;
@@ -824,7 +887,13 @@ const char *ui_get_cached_wide_cover_path(const GameEntry *g) {
     probe_sgdb_cover_file(g, "_wide", s->path, sizeof(s->path));
     return s->path;
 }
-const char *ui_resolve_game_logo_path(const GameEntry *g, char *buf, size_t max_len) {
+const char *ui_get_cached_wide_cover_path(const GameEntry *g) {
+    art_lock();
+    const char *r = ui_get_cached_wide_cover_path_nl(g);
+    art_unlock();
+    return r;
+}
+static const char *ui_resolve_game_logo_path_nl(const GameEntry *g, char *buf, size_t max_len) {
     if (!g || !buf || max_len == 0) return NULL;
     buf[0] = '\0';
     int src = config_get_art_source(g->name, 2);
@@ -836,7 +905,13 @@ const char *ui_resolve_game_logo_path(const GameEntry *g, char *buf, size_t max_
     buf[0] = '\0';
     return NULL;
 }
-const char *ui_get_cached_logo_path(const GameEntry *g) {
+const char *ui_resolve_game_logo_path(const GameEntry *g, char *buf, size_t max_len) {
+    art_lock();
+    const char *r = ui_resolve_game_logo_path_nl(g, buf, max_len);
+    art_unlock();
+    return r;
+}
+static const char *ui_get_cached_logo_path_nl(const GameEntry *g) {
     if (!g || !g->game_path[0]) return "";
     int src = config_get_art_source(g->name, 2);
     if (src == ART_SRC_ORIGINAL) return "";
@@ -868,12 +943,21 @@ const char *ui_get_cached_logo_path(const GameEntry *g) {
     s->src = src;
     s->last_used = s_art_cache_tick;
     snprintf(s->game_path, sizeof(s->game_path), "%s", g->game_path);
+    if (art_index_get(2, 0, src, g, s->path, sizeof(s->path))) return s->path;
+    if (s_no_resolve) { s->valid = false; return ""; }
     if (!ui_resolve_game_logo_path(g, s->path, sizeof(s->path))) {
         s->path[0] = '\0';
     }
+    art_index_put(2, 0, src, g, s->path);
     return s->path;
 }
-const char *ui_resolve_game_bg_path(const GameEntry *g, char *buf, size_t max_len) {
+const char *ui_get_cached_logo_path(const GameEntry *g) {
+    art_lock();
+    const char *r = ui_get_cached_logo_path_nl(g);
+    art_unlock();
+    return r;
+}
+static const char *ui_resolve_game_bg_path_nl(const GameEntry *g, char *buf, size_t max_len) {
     if (!g || !buf || max_len == 0) return NULL;
     buf[0] = '\0';
     int src = config_get_art_source(g->name, 1);
@@ -893,7 +977,13 @@ const char *ui_resolve_game_bg_path(const GameEntry *g, char *buf, size_t max_le
     buf[0] = '\0';
     return NULL;
 }
-const char *ui_get_effective_bg_path(const GameEntry *g) {
+const char *ui_resolve_game_bg_path(const GameEntry *g, char *buf, size_t max_len) {
+    art_lock();
+    const char *r = ui_resolve_game_bg_path_nl(g, buf, max_len);
+    art_unlock();
+    return r;
+}
+static const char *ui_get_effective_bg_path_nl(const GameEntry *g) {
     if (!g || !g->game_path[0]) return "";
     int bg_src = config_get_art_source(g->name, 1);
     s_art_cache_tick++;
@@ -922,13 +1012,21 @@ const char *ui_get_effective_bg_path(const GameEntry *g) {
     s->src = bg_src;
     s->last_used = s_art_cache_tick;
     snprintf(s->game_path, sizeof(s->game_path), "%s", g->game_path);
+    if (art_index_get(1, 0, bg_src, g, s->path, sizeof(s->path))) return s->path;
     ui_resolve_art_source_preview(g, 1, bg_src, 0, s->path, sizeof(s->path));
     if (!s->path[0] && bg_src != ART_SRC_ORIGINAL && bg_src != ART_SRC_CUSTOM) {
         ui_resolve_art_source_preview(g, 1, ART_SRC_AUTO, 0, s->path, sizeof(s->path));
     }
+    art_index_put(1, 0, bg_src, g, s->path);
     return s->path;
 }
-const char *ui_get_deckish_enlarged_path(const GameEntry *g) {
+const char *ui_get_effective_bg_path(const GameEntry *g) {
+    art_lock();
+    const char *r = ui_get_effective_bg_path_nl(g);
+    art_unlock();
+    return r;
+}
+static const char *ui_get_deckish_enlarged_path_nl(const GameEntry *g) {
     if (!g || !g->game_path[0]) return "";
     int enl_src = config_get_art_source(g->name, 3);
     int bg_src  = config_get_art_source(g->name, 1);
@@ -959,8 +1057,16 @@ const char *ui_get_deckish_enlarged_path(const GameEntry *g) {
     s->src = enl_src;
     s->last_used = s_art_cache_tick;
     snprintf(s->game_path, sizeof(s->game_path), "%s", g->game_path);
+    if (art_index_get(3, bg_src, enl_src, g, s->path, sizeof(s->path))) return s->path;
     ui_resolve_art_source_preview(g, 3, enl_src, 0, s->path, sizeof(s->path));
+    art_index_put(3, bg_src, enl_src, g, s->path);
     return s->path;
+}
+const char *ui_get_deckish_enlarged_path(const GameEntry *g) {
+    art_lock();
+    const char *r = ui_get_deckish_enlarged_path_nl(g);
+    art_unlock();
+    return r;
 }
 static bool resolve_specific_art_variant(const GameEntry *g, int kind, int src, char *buf, size_t max_len) {
     if (src == ART_SRC_STEAMGRID) {
@@ -980,7 +1086,7 @@ static bool resolve_specific_art_variant(const GameEntry *g, int kind, int src, 
     if (src == ART_SRC_HERO5)  return probe_sgdb_hero_variant(g, 4, buf, max_len);
     return false;
 }
-const char *ui_resolve_art_source_preview(const GameEntry *g, int kind, int src, int cover_shape, char *buf, size_t max_len) {
+static const char *ui_resolve_art_source_preview_nl(const GameEntry *g, int kind, int src, int cover_shape, char *buf, size_t max_len) {
     if (!g || !buf || max_len == 0) return "";
     buf[0] = '\0';
     if (kind == 0 || kind == 4) {
@@ -1045,6 +1151,19 @@ const char *ui_resolve_art_source_preview(const GameEntry *g, int kind, int src,
             probe_original_app_cover(g, buf, max_len);
         } else if (src == ART_SRC_CART_LB) {
             if (!probe_sgdb_cover_file(g, "_cart", buf, max_len)) buf[0] = '\0';
+        } else if (src == ART_SRC_WIDE) {
+            static const int wide_chain[] = {
+                ART_SRC_WIDE, ART_SRC_WIDE2, ART_SRC_WIDE3, ART_SRC_WIDE4, ART_SRC_WIDE5,
+                ART_SRC_HERO, ART_SRC_HERO2, ART_SRC_HERO3, ART_SRC_HERO4, ART_SRC_HERO5
+            };
+            buf[0] = '\0';
+            for (int wi = 0; wi < 10 && !buf[0]; wi++) {
+                if (!resolve_specific_art_variant(g, 0, wide_chain[wi], buf, max_len)) buf[0] = '\0';
+            }
+        } else if (src == ART_SRC_BG_CART) {
+            char bgtmp[512] = "";
+            const char *bgp = ui_resolve_game_bg_path(g, bgtmp, sizeof(bgtmp));
+            if (bgp && bgp[0]) snprintf(buf, max_len, "%s", bgp); else buf[0] = '\0';
         } else if (src == ART_SRC_CUSTOM) {
             if (!probe_custom_art("COVERS", g, "_cart", buf, max_len) &&
                 !probe_custom_art("COVERS", g, "_sq", buf, max_len)) {
@@ -1061,6 +1180,12 @@ const char *ui_resolve_art_source_preview(const GameEntry *g, int kind, int src,
         }
     }
     return buf;
+}
+const char *ui_resolve_art_source_preview(const GameEntry *g, int kind, int src, int cover_shape, char *buf, size_t max_len) {
+    art_lock();
+    const char *r = ui_resolve_art_source_preview_nl(g, kind, src, cover_shape, buf, max_len);
+    art_unlock();
+    return r;
 }
 static uint64_t s_last_scroll_input_ms = 0;
 bool ui_is_fast_scrolling(void) {
@@ -1081,96 +1206,7 @@ static const char *pre_cart_path(const GameEntry *g) {
     bool has = config_cart_crop_get(g, &c);
     return ui_game_cart_label_tex(g, has ? &c : NULL);
 }
-void ui_preload_nearby_art(const GameList *list, int sel_idx, int cover_shape, bool wrap) {
-    if (!list || list->count <= 0) return;
-    int total = list->count;
-    if (sel_idx < 0) sel_idx = 0;
-    if (sel_idx >= total) sel_idx = total - 1;
-    int st = g_app.cfg.ps5ViewStyle;
-#define PRE_COVER(e) ((st == VIEW_CARTRIDGE) ? pre_cart_path(e) : ui_game_cover_path((e), cover_shape))
-    int dir = (g_ui.bg_dir == -1) ? -1 : 1;
-    bool fast_scroll = ui_is_fast_scrolling() ||
-                       ((sys_get_time_ms() - s_last_scroll_input_ms) < 120);
-    static const GameList *s_last_list = NULL;
-    static int s_last_sel = -1, s_last_cnt = -1, s_last_cat = -999, s_last_st = -1, s_last_shape = -1, s_last_dir = 0;
-    static bool s_last_fast = false;
-    static uint32_t s_last_gen = 0;
-    if (s_last_gen == s_art_cache_gen && s_last_list == list && s_last_sel == sel_idx && s_last_cnt == total &&
-        s_last_cat == g_app.current_category && s_last_st == st &&
-        s_last_shape == cover_shape && s_last_dir == dir && s_last_fast == fast_scroll) {
-        return;
-    }
-    s_last_gen = s_art_cache_gen;
-    s_last_list = list;
-    s_last_sel = sel_idx;
-    s_last_cnt = total;
-    s_last_cat = g_app.current_category;
-    s_last_st = st;
-    s_last_shape = cover_shape;
-    s_last_dir = dir;
-    s_last_fast = fast_scroll;
-    bool want_bg = st != VIEW_CARTRIDGE && !fast_scroll && (st >= 0 && st < MF_VIEW_COUNT && g_app.cfg.viewBgMode[st] == 0 && g_app.cfg.Game_Backgrounds != 0);
-    for (int k = 8; k >= 3; k--) {
-        int ni = sel_idx + dir * k;
-        if (wrap) ni = ((ni % total) + total) % total;
-        if (ni >= 0 && ni < total && ni != sel_idx) {
-            const char *cp = PRE_COVER(&list->items[ni]);
-            if (cp[0]) async_tex_request(cp);
-        }
-        if (k <= 5) {
-            int bi = sel_idx - dir * k;
-            if (wrap) bi = ((bi % total) + total) % total;
-            if (bi >= 0 && bi < total && bi != sel_idx) {
-                const char *cp = PRE_COVER(&list->items[bi]);
-                if (cp[0]) async_tex_request(cp);
-            }
-        }
-    }
-    if (want_bg) {
-        int bg_offs[4] = { dir * 3, dir * 2, -dir, dir };
-        for (int i = 0; i < 4; i++) {
-            int ni = sel_idx + bg_offs[i];
-            if (wrap) ni = ((ni % total) + total) % total;
-            if (ni < 0 || ni >= total || ni == sel_idx) continue;
-            const char *bp = ui_get_effective_bg_path(&list->items[ni]);
-            if (bp[0]) async_tex_request(bp);
-        }
-    }
-    {
-        int logo_offs[5] = { dir * 3, -dir * 2, dir * 2, -dir, dir };
-        for (int i = 0; i < 5; i++) {
-            int ni = sel_idx + logo_offs[i];
-            if (wrap) ni = ((ni % total) + total) % total;
-            if (ni < 0 || ni >= total || ni == sel_idx) continue;
-            const char *lp = ui_get_cached_logo_path(&list->items[ni]);
-            if (lp[0]) async_tex_request(lp);
-        }
-    }
-    {
-        int near_offs[4] = { -dir * 2, dir * 2, -dir, dir };
-        for (int i = 0; i < 4; i++) {
-            int ni = sel_idx + near_offs[i];
-            if (wrap) ni = ((ni % total) + total) % total;
-            if (ni < 0 || ni >= total || ni == sel_idx) continue;
-            const char *cp = PRE_COVER(&list->items[ni]);
-            if (cp[0]) async_tex_request(cp);
-        }
-    }
-    const GameEntry *fg = &list->items[sel_idx];
-    const char *fcp = PRE_COVER(fg);
-    if (fcp[0]) async_tex_request(fcp);
-    if (want_bg) {
-        const char *fbp = ui_get_effective_bg_path(fg);
-        if (fbp[0]) async_tex_request(fbp);
-    }
-    if (!fast_scroll && st == VIEW_DECKISH) {
-        const char *ep = ui_get_deckish_enlarged_path(fg);
-        if (ep[0]) async_tex_request(ep);
-    }
-    const char *flp = ui_get_cached_logo_path(fg);
-    if (flp[0]) async_tex_request(flp);
-#undef PRE_COVER
-}
+
 static bool preloader_cat_selectable(int sc) {
     if (!config_is_category_visible(sc)) return false;
     if (sc == 0) return true;
@@ -1239,29 +1275,18 @@ static bool preloader_enqueue_path(const char *path) {
 }
 static bool s_boot_wait = false;
 static uint64_t s_boot_anim_end = 0;
-static void next_chunk_precheck_tick(void);
 void ui_category_preloader_tick(void) {
-    if (g_app.show_menu != 0) return;
+    if (g_app.show_menu != 0 || s_bw_thread >= 0) return;
     if (input_held(SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) {
         s_last_scroll_input_ms = sys_get_time_ms();
     }
-    if (!s_boot_wait && (ui_is_fast_scrolling() || (sys_get_time_ms() - s_last_scroll_input_ms) < 250)) {
-        return;
-    }
+    if (!s_boot_wait) return;
     int st = g_app.cfg.ps5ViewStyle;
     if (st < 0 || st >= MF_VIEW_COUNT) st = 0;
     if (s_pre_cat != g_app.current_category ||
         s_pre_style != st ||
         s_pre_count != g_app.active_view_list.count) {
         preloader_reset_state();
-    }
-    /* Skip VRAM lookahead on chunk-managed categories; precheck next chunk paths instead. */
-    if (!s_boot_wait && g_app.active_view_list.count > 40) {
-        next_chunk_precheck_tick();
-        if (s_pre_phase < 6) {
-            s_pre_phase = 6;
-            s_pre_cursor = 0;
-        }
     }
     if (s_pre_phase >= 7) return;
     if (s_pre_phase >= 2 && s_pre_phase < 6) return;
@@ -1354,15 +1379,18 @@ void ui_category_preloader_tick(void) {
 static char s_boot_must[16][512];
 static int s_boot_must_cnt = 0;
 static uint64_t s_boot_wait_t0 = 0;
+static void boot_list_build(void);
+static bool boot_list_ready(void);
 static bool boot_preload_ready(void) {
     for (int i = 0; i < s_boot_must_cnt; i++) {
         if (async_tex_get_cached(s_boot_must[i]) == NULL && !async_tex_is_failed(s_boot_must[i])) return false;
     }
-    return true;
+    return boot_list_ready();
 }
 static void boot_preload_impl(bool block);
 void ui_boot_preload(void) { boot_preload_impl(true); }
 void ui_boot_preload_async(void) {
+    async_tex_set_chunk_bake(true);
     boot_preload_impl(false);
     s_boot_wait = true;
     s_boot_anim_end = 0;
@@ -1411,12 +1439,33 @@ static void draw_batch_loading_popup(const char *title, int done, int total, voi
     gfx_draw_text_center(SCREEN_W * 0.5f, py + 24.0f, 20, fg, title ? title : "Loading games...");
     float bx = px + 34.0f, by = py + 68.0f, bw = pw - 68.0f, bh = 10.0f;
     ui_ps5_round_rect(bx, by, bx + bw, by + bh, 5, gfx_rgba(255, 255, 255, 40));
-    float frac = (total > 0) ? ((float)done / (float)total) : 0.0f;
-    if (frac > 1.0f) frac = 1.0f;
+    /* display only: fast to 30%, smooth slow toward 45% while loading, fast to 100% when done */
+    static uint64_t bar_t0 = 0, bar_last = 0;
+    uint64_t now = sys_get_time_ms();
+    if (!bar_last || now - bar_last > 1500ULL) bar_t0 = now;
+    bar_last = now;
+    float t = (float)(now - bar_t0) / 1000.0f;
+    float u = 1.0f - fminf(1.0f, t / 0.25f);
+    float frac = (t < 0.25f) ? 0.30f * (1.0f - u * u * u)
+                             : 0.30f + 0.15f * (1.0f - expf(-(t - 0.25f) / 1.5f));
+    static float finish_from = -1.0f;
+    static uint64_t finish_t0 = 0;
+    if (finish_from >= 0.0f) {
+        float k = fminf(1.0f, (float)(now - finish_t0) / 180.0f);
+        frac = finish_from + (1.0f - finish_from) * k * k * (3.0f - 2.0f * k);
+    }
     if (frac > 0.02f) {
         ui_ps5_round_rect(bx, by, bx + bw * frac, by + bh, 5, accent);
     }
     gfx_end_frame();
+    if (total > 0 && done >= total && finish_from < 0.0f) {
+        finish_from = frac;
+        finish_t0 = sys_get_time_ms();
+        while (sys_get_time_ms() - finish_t0 < 200ULL)
+            draw_batch_loading_popup(title, done, total, draw_view_cb, draw_bg);
+        finish_from = -1.0f;
+        bar_last = 0;
+    }
 }
 
 static int s_chunk_cat = -1;
@@ -1432,36 +1481,9 @@ typedef struct {
 } ThemePreloadProfile;
 
 static ThemePreloadProfile get_theme_preload_profile(int st) {
-    ThemePreloadProfile p = { false, false, false, 100 };
-    bool bg_on = (st != VIEW_CARTRIDGE && g_app.cfg.viewBgMode[st] == 0 && g_app.cfg.Game_Backgrounds != 0);
-    switch (st) {
-        case VIEW_PSISH:
-            p.want_logo = true;
-            p.want_bg   = bg_on;
-            p.chunk_size = bg_on ? 64 : 100;
-            break;
-        case VIEW_DECKISH:
-        case VIEW_FLIXISH:
-            p.want_wide = true;
-            p.want_logo = true;
-            p.want_bg   = bg_on;
-            p.chunk_size = bg_on ? 48 : 64;
-            break;
-        case VIEW_XISH:
-        case VIEW_NSWISH:
-            p.want_bg   = bg_on;
-            p.chunk_size = bg_on ? 64 : 100;
-            break;
-        case VIEW_CARTRIDGE:
-            p.want_logo = true;
-            p.chunk_size = 100;
-            break;
-        default:
-            p.want_logo = true;
-            p.want_bg   = bg_on;
-            p.chunk_size = bg_on ? 64 : 100;
-            break;
-    }
+    /* covers and logos only: background and enlarged art load on focus */
+    ThemePreloadProfile p = { false, false, false, 200 };
+    p.want_logo = (st == VIEW_PSISH || st == VIEW_DECKISH || st == VIEW_FLIXISH || st == VIEW_CARTRIDGE);
     return p;
 }
 
@@ -1475,16 +1497,8 @@ static bool chunk_add_path(char (*paths)[512], int *io_total, int max_total, con
     return true;
 }
 
-enum { CHUNK_MAX_PATHS = 256 };
+enum { CHUNK_MAX_PATHS = 448 };
 static char s_chunk_paths[CHUNK_MAX_PATHS][512];
-static char s_next_paths[CHUNK_MAX_PATHS][512];
-static int  s_next_total = 0;
-static int  s_next_cat = -1;
-static int  s_next_style = -1;
-static int  s_next_count = -1;
-static int  s_next_chunk = -1;
-static int  s_next_cursor = 0;
-static bool s_next_ready = false;
 
 static void chunk_resolve_game_paths(const GameEntry *g, int st, int shape, ThemePreloadProfile prof,
                                      char (*paths)[512], int *io_total) {
@@ -1508,43 +1522,29 @@ static void chunk_resolve_game_paths(const GameEntry *g, int st, int shape, Them
     }
 }
 
-static void next_chunk_precheck_tick(void) {
-    GameList *list = &g_app.active_view_list;
-    if (!list || list->count <= 40) return;
-    int st = g_app.cfg.ps5ViewStyle;
-    if (st < 0 || st >= MF_VIEW_COUNT) st = 0;
-    ThemePreloadProfile prof = get_theme_preload_profile(st);
-    int cur_chunk = g_app.selected_index / prof.chunk_size;
-    int target = cur_chunk + 1;
-    int start = target * prof.chunk_size;
-    if (start >= list->count) return;
-    int end = start + prof.chunk_size;
-    if (end > list->count) end = list->count;
-    if (s_next_cat != g_app.current_category || s_next_style != st ||
-        s_next_count != list->count || s_next_chunk != target) {
-        s_next_cat = g_app.current_category;
-        s_next_style = st;
-        s_next_count = list->count;
-        s_next_chunk = target;
-        s_next_cursor = start;
-        s_next_total = 0;
-        s_next_ready = false;
+
+static void art_index_build_all(void (*draw_view_cb)(void)) {
+    const int n = g_app.all_games.count;
+    uint64_t t0 = sys_get_time_ms(), t_draw = t0;
+    for (int i = 0; i < n; i++) {
+        const GameEntry *g = &g_app.all_games.items[i];
+        for (int v = 0; v < MF_VIEW_COUNT; v++) ui_game_cover_path(g, g_app.cfg.viewCoverShape[v]);
+        ui_get_cached_logo_path(g);
+        ui_get_effective_bg_path(g);
+        ui_get_deckish_enlarged_path(g);
+        if (sys_get_time_ms() - t_draw >= 120ULL) {
+            draw_batch_loading_popup("Building game list...", i, n, draw_view_cb, true);
+            t_draw = sys_get_time_ms();
+        }
     }
-    if (s_next_ready) return;
-    int shape = g_app.cfg.viewCoverShape[st];
-    int step = 0;
-    while (s_next_cursor < end && s_next_total < CHUNK_MAX_PATHS && step < 2) {
-        chunk_resolve_game_paths(&list->items[s_next_cursor], st, shape, prof, s_next_paths, &s_next_total);
-        s_next_cursor++;
-        step++;
-    }
-    if (s_next_cursor >= end || s_next_total >= CHUNK_MAX_PATHS) {
-        s_next_ready = true;
-    }
+    art_index_set_complete();
+    art_index_save();
+    debug_log_flush("art_index: games=%d ms=%lu", n, (unsigned long)(sys_get_time_ms() - t0));
 }
 
 void ui_batch_preload_check(void (*draw_view_cb)(void)) {
     if (g_app.show_menu != 0 || s_boot_wait) return;
+    if (g_app.all_games.count > 0 && !art_index_complete()) art_index_build_all(draw_view_cb);
     GameList *list = &g_app.active_view_list;
     if (!list || list->count <= 0) return;
     int idx = g_app.selected_index;
@@ -1572,8 +1572,8 @@ void ui_batch_preload_check(void (*draw_view_cb)(void)) {
         return;
     }
 
-    /* Small categories (<= 40 games) switch instantly without a blocking popup */
-    if (list->count <= 40) {
+    /* Small categories (<= 80 games) switch instantly without a blocking popup */
+    if (list->count <= 80) {
         s_chunk_cat = g_app.current_category;
         s_chunk_style = st;
         s_chunk_count = list->count;
@@ -1594,50 +1594,36 @@ void ui_batch_preload_check(void (*draw_view_cb)(void)) {
 
     async_tex_set_bake_paused(true);
     int total = 0;
-    bool use_prechecked = (s_next_ready &&
-                           s_next_cat == g_app.current_category &&
-                           s_next_style == st &&
-                           s_next_count == list->count &&
-                           s_next_chunk == chunk);
-    if (use_prechecked) {
-        for (int i = 0; i < s_next_total && total < CHUNK_MAX_PATHS; i++) {
-            const char *p = s_next_paths[i];
-            if (p[0] && async_tex_get_cached(p) == NULL && !async_tex_is_failed(p)) {
-                snprintf(s_chunk_paths[total++], 512, "%s", p);
-            }
-        }
-        s_next_ready = false;
-    } else {
+    uint64_t t_check0 = sys_get_time_ms();
+    uint32_t info_ms = 0;
+    {
         uint64_t t_scan0 = sys_get_time_ms();
         uint64_t t_scan_draw = t_scan0;
         bool drew_check = false;
+        async_tex_set_chunk_bake(true);
+        async_tex_set_burst(true);
         for (int i = start; i < end && total < CHUNK_MAX_PATHS; i++) {
             uint64_t t_now = sys_get_time_ms();
-            if (i > start && t_now - t_scan_draw >= (drew_check ? 120ULL : 150ULL)) {
-                draw_batch_loading_popup("Checking games...", i - start, span, draw_view_cb, true);
+            if (i > start && t_now - t_scan_draw >= (drew_check ? 33ULL : 150ULL)) {
+                draw_batch_loading_popup("Loading games...", i - start, span, draw_view_cb, false);
                 t_scan_draw = t_now;
                 drew_check = true;
             }
+            int first_new = total;
             chunk_resolve_game_paths(&list->items[i], st, shape, prof, s_chunk_paths, &total);
+            /* start reading this game's images now instead of after every game is looked up */
+            for (int k = first_new; k < total; k++) async_tex_preload(s_chunk_paths[k]);
+            async_tex_tick_ex(24, 16 * 1024 * 1024);
         }
     }
-    if (total <= 0) {
-        async_tex_set_bake_paused(false);
-        return;
-    }
-
-    /* Skip popup when fewer than 10 eligible assets are unbaked. */
-    int unbaked_cnt = 0;
-    for (int i = 0; i < total; i++) {
-        if (dxt_cache_eligible_path(s_chunk_paths[i]) && !dxt_cache_file_exists(s_chunk_paths[i])) {
-            unbaked_cnt++;
-            if (unbaked_cnt >= 10) break;
-        }
-    }
-    if (unbaked_cnt < 10) {
-        for (int i = 0; i < total; i++) {
-            async_tex_preload(s_chunk_paths[i]);
-        }
+    art_index_save();
+    uint32_t check_ms = (uint32_t)(sys_get_time_ms() - t_check0);
+    int ready = 0;
+    for (int i = 0; i < total; i++)
+        if (async_tex_get_cached(s_chunk_paths[i]) != NULL || async_tex_is_failed(s_chunk_paths[i])) ready++;
+    if (ready >= total) { /* all in memory: no loading screen */
+        async_tex_set_burst(false);
+        async_tex_set_chunk_bake(false);
         async_tex_set_bake_paused(false);
         return;
     }
@@ -1646,7 +1632,7 @@ void ui_batch_preload_check(void (*draw_view_cb)(void)) {
     uint64_t last_draw = t0;
 
     /* Single-pass burst load across 3 async_tex workers. */
-    draw_batch_loading_popup("Loading games...", 0, total, draw_view_cb, false);
+    draw_batch_loading_popup("Loading games...", ready, total, draw_view_cb, false);
     for (int i = 0; i < total; i++) {
         async_tex_preload(s_chunk_paths[i]);
     }
@@ -1666,7 +1652,7 @@ void ui_batch_preload_check(void (*draw_view_cb)(void)) {
             prev_done = done;
             t_progress = tn;
         }
-        if (done >= total || tn - last_draw >= 120ULL) {
+        if (done >= total || tn - last_draw >= 33ULL) {
             draw_batch_loading_popup("Loading games...", done, total, draw_view_cb, false);
             last_draw = tn;
         }
@@ -1676,9 +1662,10 @@ void ui_batch_preload_check(void (*draw_view_cb)(void)) {
     async_tex_set_burst(false);
     async_tex_set_chunk_bake(false);
     async_tex_set_bake_paused(false);
-    debug_log_flush("chunk_load: view=%d cat=%d chunk=%d items=%d loaded=%d ms=%lu vram=%luKB",
+    debug_log_flush("chunk_load: view=%d cat=%d chunk=%d items=%d loaded=%d ms=%lu check_ms=%lu info_ms=%lu vram=%luKB",
                     st, s_chunk_cat, s_chunk_idx, total, done,
                     (unsigned long)(sys_get_time_ms() - t0),
+                    (unsigned long)check_ms, (unsigned long)info_ms,
                     (unsigned long)(async_tex_vram_used() / 1024u));
 }
 static void draw_8dot_spinner(float cx, float cy, float ring_r, float dot_r);
@@ -1688,8 +1675,9 @@ static bool boot_anim_done(void) {
         case VIEW_FLIXISH:   return true;
         case VIEW_XISH:      return g_ui.xish_veil_t <= 0.0f;
         case VIEW_NSWISH:    return g_ui.nsw_veil_t <= 0.0f;
-        case VIEW_CARTRIDGE: return !g_ui.ps5_intro_active;
-        default:             return !g_ui.ps5_intro_active;
+        default: /* intro flag outlives the visible animation: treat it as over once everything has settled */
+            return !g_ui.ps5_intro_active ||
+                   (g_ui.ps5_intro_rev_set && ui_intro_dt() >= (g_ui.ps5_intro_is_cat ? 40.0f : 72.0f));
     }
 }
 void ui_draw_zoom_tex(vita2d_texture *tex, float ox, float oy, float k, unsigned int fill, bool do_fill) {
@@ -1725,7 +1713,151 @@ void ui_mask_add_span(float *cov, int tw, float x1, float x2, int S) {
     }
 }
 bool ui_boot_anim_done(void) { return boot_anim_done(); }
-bool ui_boot_preload_done(void) { return boot_preload_ready(); }
+bool ui_boot_loading(void) { return s_boot_wait || !boot_anim_done(); }
+static char s_boot_list[CHUNK_MAX_PATHS + 16][512];
+static int s_boot_list_cnt = 0;
+static bool s_boot_list_retried = false;
+/* First chunk of the current list plus the Recents covers. */
+/* resolved a few games per frame behind the loading circle; -1 = finished */
+static int s_boot_next = -1;
+static bool s_boot_blocking = false; /* loading on a still screen, before the animation */
+static void boot_list_step(uint32_t budget_ms) {
+    s_boot_list_retried = false;
+    const GameList *list = &g_app.active_view_list;
+    int st = g_app.cfg.ps5ViewStyle;
+    if (st < 0 || st >= MF_VIEW_COUNT) st = 0;
+    int shape = g_app.cfg.viewCoverShape[st];
+    if (list->count > 0) {
+        ThemePreloadProfile prof = get_theme_preload_profile(st);
+        int sel = g_app.selected_index;
+        if (sel < 0 || sel >= list->count) sel = 0;
+        int start = sel / prof.chunk_size * prof.chunk_size;
+        uint64_t t0 = sys_get_time_ms();
+        while (s_boot_next < prof.chunk_size && start + s_boot_next < list->count) {
+            int had = s_boot_list_cnt;
+            chunk_resolve_game_paths(&list->items[start + s_boot_next++], st, shape, prof, s_boot_list, &s_boot_list_cnt);
+            while (had < s_boot_list_cnt) async_tex_preload(s_boot_list[had++]); /* start loading at once */
+            if (sys_get_time_ms() - t0 >= budget_ms) return;
+        }
+    }
+    if (!s_boot_blocking && !boot_anim_done()) return; /* file write and Recents wait, to avoid a hitch */
+    uint64_t save0 = sys_get_time_ms();
+    art_index_save();
+    g_boot_save_ms = (uint32_t)(sys_get_time_ms() - save0);
+    const GameList *rec = &g_app.recently_played;
+    for (int i = 0; i < rec->count && i < 16; i++) {
+        const GameEntry *g = &rec->items[i];
+        const char *cp;
+        if (st == VIEW_CARTRIDGE) {
+            CartLabelCrop crop;
+            bool has = config_cart_crop_get(g, &crop);
+            cp = ui_game_cart_label_tex(g, has ? &crop : NULL);
+        } else {
+            cp = ui_game_cover_path(g, shape);
+        }
+        chunk_add_path(s_boot_list, &s_boot_list_cnt, CHUNK_MAX_PATHS + 16, cp);
+    }
+    for (int i = 0; i < s_boot_list_cnt; i++) async_tex_preload(s_boot_list[i]);
+    s_boot_next = -1;
+}
+/* Boot search thread: finds the picture paths so the loading circle does not wait for the card. */
+static volatile bool s_bw_stop = false, s_bw_done = false;
+static int s_bw_fed = 0;
+
+static void bw_add(const char *p) { /* art lock held */
+    if (!p || !p[0] || s_boot_list_cnt >= CHUNK_MAX_PATHS) return;
+    for (int j = 0; j < s_boot_list_cnt; j++)
+        if (strcmp(s_boot_list[j], p) == 0) return;
+    snprintf(s_boot_list[s_boot_list_cnt++], 512, "%s", p);
+}
+
+static int boot_search_thread(SceSize args, void *argp) {
+    (void)args; (void)argp;
+    const GameList *list = &g_app.active_view_list;
+    int st = g_app.cfg.ps5ViewStyle;
+    if (st < 0 || st >= MF_VIEW_COUNT) st = 0;
+    int shape = g_app.cfg.viewCoverShape[st];
+    ThemePreloadProfile prof = get_theme_preload_profile(st);
+    int sel = g_app.selected_index;
+    if (sel < 0 || sel >= list->count) sel = 0;
+    int start = sel / prof.chunk_size * prof.chunk_size;
+    uint64_t find0 = sys_get_time_ms();
+    for (int i = 0; !s_bw_stop && i < prof.chunk_size && start + i < list->count; i++) {
+        const GameEntry *g = &list->items[start + i];
+        art_lock();
+        if (st == VIEW_CARTRIDGE) {
+            CartLabelCrop crop;
+            bool has = config_cart_crop_get(g, &crop);
+            bw_add(ui_game_cart_label_tex(g, has ? &crop : NULL));
+        } else {
+            bw_add(ui_game_cover_path(g, shape));
+        }
+        if (prof.want_logo) bw_add(ui_get_cached_logo_path(g));
+        art_unlock();
+        sceKernelDelayThread(100); /* let the drawing side take the lock */
+    }
+    g_boot_find_ms = (uint32_t)(sys_get_time_ms() - find0);
+    s_bw_done = true;
+    return 0;
+}
+
+static void boot_search_stop(void) {
+    if (s_bw_thread < 0) return;
+    s_bw_stop = true;
+    sceKernelWaitThreadEnd(s_bw_thread, NULL, NULL);
+    sceKernelDeleteThread(s_bw_thread);
+    s_bw_thread = -1;
+}
+
+/* true once the search is over and everything found has been queued for loading */
+static bool boot_search_step(void) {
+    if (s_bw_thread < 0) {
+        art_lock(); art_unlock(); /* make sure the lock exists */
+        s_bw_stop = false;
+        s_bw_done = false;
+        s_bw_fed = 0;
+        s_bw_thread = sceKernelCreateThread("mf_boot_search", boot_search_thread, 0x10000108, 0x20000, 0, 0x00070000, NULL);
+        if (s_bw_thread < 0 || sceKernelStartThread(s_bw_thread, 0, NULL) < 0) {
+            if (s_bw_thread >= 0) sceKernelDeleteThread(s_bw_thread);
+            s_bw_thread = -1;
+            return true; /* no thread: search here as before */
+        }
+    }
+    bool finished = s_bw_done;
+    art_lock();
+    int n = s_boot_list_cnt;
+    art_unlock();
+    while (s_bw_fed < n) async_tex_preload(s_boot_list[s_bw_fed++]);
+    if (finished) {
+        boot_search_stop();
+        s_boot_next = CHUNK_MAX_PATHS; /* chunk done; boot_list_step adds Recents */
+    }
+    return false;
+}
+
+static void boot_list_build(void) {
+    boot_search_stop();
+    s_boot_list_cnt = 0;
+    s_boot_next = 0;
+}
+static bool boot_list_ready(void) {
+    if (s_boot_next >= 0) {
+        if (s_boot_wait && !s_boot_blocking && s_boot_next == 0 && !boot_search_step()) return false;
+        boot_list_step(12);
+        return false;
+    }
+    int missing = 0;
+    for (int i = 0; i < s_boot_list_cnt; i++) {
+        if (async_tex_get_cached(s_boot_list[i]) == NULL && !async_tex_is_failed(s_boot_list[i])) missing++;
+    }
+    if (!missing) return true;
+    if (async_tex_pending_count() > 0) return false;
+    if (s_boot_list_retried) return true; /* cannot be held; do not wait forever */
+    s_boot_list_retried = true;
+    for (int i = 0; i < s_boot_list_cnt; i++) async_tex_preload(s_boot_list[i]);
+    return false;
+}
+
 bool ui_boot_must_ready(void) {
     for (int i = 0; i < s_boot_must_cnt; i++) {
         if (async_tex_get_cached(s_boot_must[i]) == NULL && !async_tex_is_failed(s_boot_must[i])) return false;
@@ -1736,23 +1868,26 @@ bool ui_boot_wait_update(void) {
     if (!s_boot_wait) return false;
     uint64_t now = sys_get_time_ms();
     if (!s_boot_anim_end && boot_anim_done()) s_boot_anim_end = now;
-    bool min_shown = s_boot_anim_end != 0;
-    bool timed_out = s_boot_anim_end && (now - s_boot_anim_end >= 2500) && ui_boot_must_ready();
-    if ((min_shown && boot_preload_ready()) || timed_out || (now - s_boot_wait_t0 > 1000u)) {
+    bool timed_out = s_boot_anim_end && (now - s_boot_anim_end >= 20000);
+    if ((s_boot_anim_end && boot_preload_ready()) || timed_out) {
+        boot_search_stop();
         s_boot_wait = false;
+        async_tex_set_chunk_bake(false);
         input_set_blocked(false);
         return false;
     }
     return true;
 }
 void ui_boot_wait_draw(void) {
-    if (!s_boot_wait) return;
+    if (!s_boot_wait) return; /* circle shows during and after the boot animation */
     if (boot_anim_done()) gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, gfx_rgba(0, 0, 0, 70));
     draw_8dot_spinner(SCREEN_W * 0.5f, SCREEN_H * 0.5f, 22.0f, 4.0f);
 }
+void mf_boot_mark(const char *name); /* boot timing */
 static void boot_preload_impl(bool block) {
     if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) cart_3d_init();
     preloader_reset_state();
+    mf_boot_mark("preload_start");
     const GameList *list = &g_app.active_view_list;
     int total = list->count;
     s_boot_must_cnt = 0;
@@ -1799,6 +1934,7 @@ static void boot_preload_impl(bool block) {
             async_tex_request(cp);
         }
     }
+    mf_boot_mark("preload_covers");
     if (want_bg) {
         for (int k = 2; k >= 1; k--) {
             if (k >= total) continue;
@@ -1834,22 +1970,15 @@ static void boot_preload_impl(bool block) {
             async_tex_request(fcp);
         }
     }
+    mf_boot_mark("preload_focus_art");
     s_boot_must_cnt = must_count;
+    boot_list_build();
     if (!block) return;
     uint64_t t0 = sys_get_time_ms();
     vita2d_texture *boot_bg = g_ui_assets.default_bg;
-    while (sys_get_time_ms() - t0 < 8000) {
+    while (sys_get_time_ms() - t0 < (s_boot_blocking ? 30000ULL : 8000ULL)) {
         async_tex_tick_ex(16, 16 * 1024 * 1024);
-        ui_category_preloader_tick();
-        int ready = 0;
-        for (int i = 0; i < must_count; i++) {
-            if (async_tex_get_cached(must_paths[i]) != NULL || async_tex_is_failed(must_paths[i])) {
-                ready++;
-            }
-        }
-        int pend = async_tex_pending_count();
-        (void)pend;
-        if (ready >= must_count && s_pre_phase >= 7 && pend == 0) break;
+        if (boot_preload_ready()) break;
         gfx_begin_frame();
         gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, gfx_rgba(8, 10, 16, 255));
         if (boot_bg) {
@@ -1867,6 +1996,7 @@ static void boot_preload_impl(bool block) {
         gfx_end_frame();
     }
 }
+
 unsigned int ui_fade_color(unsigned int c, float k) {
     if (k >= 1.0f) return c;
     if (k <= 0.0f) return (c & 0x00FFFFFFU);
@@ -1939,11 +2069,7 @@ unsigned int ui_panel_color(uint8_t alpha) {
     if (idx <= 0 || idx > MF_COLOR_WHEEL_COUNT) return gfx_rgba(12, 14, 20, alpha);
     return config_color_wheel_rgba(idx - 1, alpha);
 }
-unsigned int ui_highlight_color(uint8_t alpha) {
-    int idx = config_active_view_highlight_color();
-    if (idx <= 0 || idx > MF_COLOR_WHEEL_COUNT) return gfx_rgba(255, 255, 255, alpha);
-    return config_color_wheel_rgba(idx - 1, alpha);
-}
+
 unsigned int ui_text_primary(void) { return gfx_rgba(245, 247, 252, 255); }
 unsigned int ui_text_muted(void)   { return gfx_rgba(175, 182, 198, 255); }
 void ui_draw_corner_vignette(void) {
@@ -2603,10 +2729,7 @@ void ui_draw_cover_rounded_ex(const vita2d_texture *tex, float x, float y, float
     }
     vita2d_draw_array_textured(tex, SCE_GXM_PRIMITIVE_TRIANGLE_FAN, v, n, tint);
 }
-void ui_draw_cover_rounded(const vita2d_texture *tex, float x, float y, float w, float h,
-                           int shape, int r, bool coarse, unsigned int tint) {
-    ui_draw_cover_rounded_ex(tex, x, y, w, h, shape, r, coarse, NULL, tint);
-}
+
 void ui_draw_cover_rounded_game(const GameEntry *g, const vita2d_texture *tex, float x, float y, float w, float h,
                                 int shape, int r, bool coarse, int crop_kind, unsigned int tint) {
     if (!g) {
@@ -3582,6 +3705,7 @@ bool ui_download_game_all(GameEntry *g) {
         s_bg_path_resolved = false;
         s_bg_resolved_path[0] = '\0';
         s_bg_id_valid = false;
+        art_index_forget(g);
         ui_invalidate_logo_cache();
     } else {
         scanner_resolve_artwork_paths(g);
@@ -3596,6 +3720,7 @@ bool ui_download_game_cover(GameEntry *g) {
     if (!g->cover_path_local[0]) return false;
     if (!net_is_wifi_enabled()) return false;
     if ((sgdb_has_api_key() && sgdb_download_cover(g)) || sgdb_download_fallback_cover(g)) {
+        art_index_forget(g);
         ui_invalidate_art_caches();
         sync_game_cover_lists(g);
         cache_save_all();
@@ -3637,6 +3762,7 @@ bool ui_download_game_logo(GameEntry *g) {
     if (!net_is_wifi_enabled()) return false;
     if (!sgdb_has_api_key()) return false;
     bool ok = sgdb_download_logo(g);
+    art_index_forget(g);
     if (ok) ui_invalidate_logo_cache();
     return ok;
 }
@@ -3646,6 +3772,7 @@ bool ui_download_game_cart(GameEntry *g) {
     if (!g->cover_path_local[0]) return false;
     if (!net_is_wifi_enabled()) return false;
     if (sgdb_download_cart_art(g)) {
+        art_index_forget(g);
         ui_invalidate_art_caches();
         return true;
     }
@@ -3995,6 +4122,7 @@ void ui_download_missing_artwork_for_cats(int mode, const int *cats, int n_cats)
         if (updated[i]) sync_game_cover_lists(jobs[i]);
     }
     free(updated);
+    for (int i = 0; jobs && i < total; i++) art_index_forget(jobs[i]);
     free(jobs);
 
     ui_dl_progress_end();
@@ -4033,6 +4161,7 @@ void ui_download_all_missing_artwork(int mode) {
     ui_download_missing_artwork_for_cat(mode, 0);
 }
 void ui_purge_all_artwork(void) {
+    art_index_mark_stale();
     ui_invalidate_logo_cache();
     async_tex_clear_all();
     dxt_cache_clear_all();
@@ -4132,7 +4261,12 @@ void ui_maybe_prompt_fast_cache(void) {
     if (sys_does_file_exist(marker)) return;
     if (g_app.all_games.count < 200) return;
     int cached = dxt_cache_count_entries();
-    if (cached >= 50) return;
+    if (cached >= 50) {
+        /* cache already built: remember it, so later boots skip the count */
+        FILE *done = fopen(marker, "wb");
+        if (done) fclose(done);
+        return;
+    }
     /* Write marker first so we never nag again regardless of choice */
     sys_create_dir_recursive(MF_CACHE_DIR);
     FILE *mf = fopen(marker, "wb");
@@ -4151,10 +4285,10 @@ void ui_maybe_prompt_fast_cache(void) {
 static bool s_initial_setup_mode = false;
 static void draw_8dot_spinner(float cx, float cy, float ring_r, float dot_r) {
     static const uint8_t alphas[8] = { 255, 200, 155, 115, 85, 62, 44, 32 };
-    int head = (int)((sys_get_time_ms() / 90ULL) % 8ULL);
-    for (int k = 0; k < 8; k++) {
-        float ang = (float)k * (2.0f * (float)M_PI / 8.0f) - (float)M_PI * 0.5f;
-        int dist = (head - k + 8) % 8;
+    /* dots glide around continuously, one turn every 0.6 s */
+    float head = (float)(sys_get_time_ms() % 600ULL) / 600.0f * 8.0f;
+    for (int dist = 0; dist < 8; dist++) {
+        float ang = (head - (float)dist) * (2.0f * (float)M_PI / 8.0f) - (float)M_PI * 0.5f;
         float dx = cx + cosf(ang) * ring_r;
         float dy = cy + sinf(ang) * ring_r;
         gfx_draw_circle(dx, dy, dot_r, gfx_rgba(255, 255, 255, alphas[dist]));
@@ -4319,6 +4453,10 @@ void ui_show_boot_background(void) {
         gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, gfx_rgba(14, 19, 32, 255));
     }
     gfx_end_frame();
+}
+void ui_boot_cover_bg(void) {
+    if (g_ui_assets.default_bg) gfx_draw_image_scaled(g_ui_assets.default_bg, 0.0f, 0.0f, SCREEN_W, SCREEN_H, 0xFFFFFFFFU);
+    else gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, gfx_rgba(14, 19, 32, 255));
 }
 void ui_show_initial_boot_splash(void) {
     s_initial_setup_mode = true;

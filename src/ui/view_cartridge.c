@@ -957,6 +957,7 @@ void view_cartridge_draw(void) {
     } else {
         g_ui.cart_tilt = 0.0f;
     }
+    if (ui_boot_loading()) { g_ui.cart_tilt = 0.0f; s_cart_tilt_vel = 0.0f; }
     typedef struct { float t, d, x, w; int l, idx; } NswTile;
     NswTile list[16];
     int nlist = 0;
@@ -1491,7 +1492,7 @@ void view_cartridge_update(void) {
         uint64_t now = sys_get_time_ms();
         bool stick_active = (g_ui.nsw_focus == 0) && (abs((int)in->rx) > 24 || abs((int)in->ry) > 24);
         bool moving_now = (fabsf(g_ui.target - g_ui.scroll) > 0.02f) || g_ui.fling.active || (g_ui.nsw_focus != 0);
-        if (s_cart_focus_sel != g_app.selected_index || s_cart_focus_cat != g_app.current_category || stick_active || moving_now) {
+        if (s_cart_focus_sel != g_app.selected_index || s_cart_focus_cat != g_app.current_category || stick_active || moving_now || ui_boot_loading()) {
             s_cart_focus_sel = g_app.selected_index;
             s_cart_focus_cat = g_app.current_category;
             s_cart_focus_t0 = now;

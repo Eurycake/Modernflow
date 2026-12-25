@@ -12,8 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 #define MAX_TEX_CACHE    512
-#define MAX_REQ_QUEUE    256
-#define NUM_TEX_WORKERS  3
+#define MAX_REQ_QUEUE    512
+#define NUM_TEX_WORKERS  6
 typedef struct {
     char path[512];
     uint32_t hash;
@@ -324,6 +324,7 @@ static uint8_t *decode_image_file(const char *path, uint32_t *out_w, uint32_t *o
 static volatile bool s_burst = false;
 static volatile bool s_chunk_bake = false;
 void async_tex_set_chunk_bake(bool on) { s_chunk_bake = on; }
+volatile uint32_t g_tex_read_us = 0; /* card read + unpack time, all workers, during boot */
 static int async_worker(SceSize args, void *argp) {
     int wid = (args >= sizeof(int) && argp) ? *(int *)argp : 0;
     if (wid < 0 || wid >= NUM_TEX_WORKERS) wid = 0;
@@ -355,6 +356,7 @@ static int async_worker(SceSize args, void *argp) {
         uint32_t w = 0, h = 0;
         size_t dbytes = 0;
         bool is_dxt1 = false;
+        uint64_t rd0 = sceKernelGetProcessTimeWide();
         uint8_t *rgba = dxt_cache_load(job.path, &w, &h, &dbytes);
         if (rgba) {
             is_dxt1 = true;
@@ -371,6 +373,7 @@ static int async_worker(SceSize args, void *argp) {
                 }
             }
         }
+        if (s_chunk_bake) __sync_add_and_fetch(&g_tex_read_us, (uint32_t)(sceKernelGetProcessTimeWide() - rd0));
         if (job.gen != s_generation) {
             free(rgba);
             sceKernelLockMutex(s_mutex, 1, NULL);
@@ -426,7 +429,7 @@ void async_tex_init(size_t max_vram_bytes) {
         char tname[32];
         snprintf(tname, sizeof(tname), "mf_tex_w%d", i);
         int wid = i;
-        s_threads[i] = sceKernelCreateThread(tname, async_worker, 0x10000108, 0x20000, 0, 0, NULL);
+        s_threads[i] = sceKernelCreateThread(tname, async_worker, 0x10000108, 0x20000, 0, 0x00070000 /* all 3 app cores */, NULL);
         if (s_threads[i] >= 0) {
             sceKernelStartThread(s_threads[i], sizeof(wid), &wid);
         }

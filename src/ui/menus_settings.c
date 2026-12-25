@@ -1,3 +1,4 @@
+#include "ui/art_index.h"
 #include "ui/menus_settings.h"
 #include "ui/menus_skin.h"
 #include "ui/menus_game.h"
@@ -562,6 +563,7 @@ static bool bak_restore_entry(const BakEntry *b) {
     copy_art(b->path, MF_DATA_DIR);
     config_load_art_sources();
     config_load_cart_crops();
+    art_index_mark_stale(); /* restore replaces many games' art */
     ui_invalidate_art_caches();
     return true;
 }
@@ -986,6 +988,128 @@ static void open_language_dd(int menu_id, int row_idx) {
 static bool page_has_back_row(int m) {
     return !(mskin_is_sidebar_style() && mskin_side_row_for_menu(m) >= 0);
 }
+typedef struct { int showcat; int count; int cur; } DcatRow;
+static DcatRow s_dcat[64];
+static int s_dcat_n = 0;
+static int s_dcat_row = 0;
+static int s_dcat_src = 0;
+static int s_dcat_mode = 0;
+static int s_dcat_stage = 0;
+static const int s_dcat_srcs[6] = { ART_SRC_SQUARE, ART_SRC_STEAMGRID, ART_SRC_BG_CART, ART_SRC_WIDE, ART_SRC_CART_LB, ART_SRC_AUTO };
+static const char *dcat_src_label(int src) {
+    switch (src) {
+        case ART_SRC_SQUARE:    return "Square";
+        case ART_SRC_STEAMGRID: return "Portrait";
+        case ART_SRC_BG_CART:   return "Background";
+        case ART_SRC_WIDE:      return "Wide";
+        case ART_SRC_CART_LB:   return "Cart Art";
+        case ART_SRC_AUTO:      return "Auto";
+        default:                return config_art_source_name(src);
+    }
+}
+static bool dcat_game_eligible(const GameEntry *g, int showcat) {
+    return g->app_type != 39 && g->app_type != 42 && apptype_to_showcat(g->app_type) == showcat;
+}
+static void dcat_build(void) {
+    int cnt[51], cur[51];
+    for (int i = 0; i < 51; i++) { cnt[i] = 0; cur[i] = -2; }
+    for (int i = 0; i < g_app.all_games.count; i++) {
+        const GameEntry *g = &g_app.all_games.items[i];
+        if (g->app_type == 39 || g->app_type == 42) continue;
+        int sc = apptype_to_showcat(g->app_type);
+        if (sc < 0 || sc >= 51) continue;
+        int s = config_get_art_source(g->name, 5);
+        if (cnt[sc] == 0) cur[sc] = s;
+        else if (cur[sc] != s) cur[sc] = -1;
+        cnt[sc]++;
+    }
+    s_dcat_n = 0;
+    for (int sc = 0; sc < 51 && s_dcat_n < 64; sc++) {
+        if (cnt[sc] <= 0 || !config_is_category_visible(sc)) continue;
+        s_dcat[s_dcat_n].showcat = sc;
+        s_dcat[s_dcat_n].count = cnt[sc];
+        s_dcat[s_dcat_n].cur = cur[sc];
+        s_dcat_n++;
+    }
+}
+static void dd_dcat_src(int sel, void *u) {
+    (void)u;
+    if (sel < 1 || sel > 6) return;
+    s_dcat_src = s_dcat_srcs[sel - 1];
+    s_dcat_stage = 1;
+}
+static void dd_dcat_mode(int sel, void *u) {
+    (void)u;
+    if (sel < 1 || sel > 2) return;
+    s_dcat_mode = sel - 1;
+    s_dcat_stage = 2;
+}
+static void dcat_open_src_dd(int row) {
+    if (row < 0 || row >= s_dcat_n) return;
+    s_dcat_row = row;
+    MskinDdOpt opts[6];
+    memset(opts, 0, sizeof(opts));
+    for (int i = 0; i < 6; i++) {
+        if (i == 5) snprintf(opts[i].label, 96, "Reset to Auto");
+        else snprintf(opts[i].label, 96, "%s", dcat_src_label(s_dcat_srcs[i]));
+    }
+    int cur1 = 1;
+    for (int i = 0; i < 6; i++) if (s_dcat_srcs[i] == s_dcat[row].cur) cur1 = i + 1;
+    mskin_dd_open(37, row + 1, opts, 6, cur1, false, true, dd_dcat_src, NULL, NULL);
+    char hdr[128];
+    snprintf(hdr, sizeof(hdr), "Default cartridge art: %s", cat_get_label(s_dcat[row].showcat));
+    mskin_dd_set_header(hdr);
+}
+static void dcat_open_mode_dd(void) {
+    MskinDdOpt opts[2];
+    memset(opts, 0, sizeof(opts));
+    snprintf(opts[0].label, 96, "Only games not set yet");
+    snprintf(opts[1].label, 96, "All games (overwrite set art)");
+    mskin_dd_open(37, s_dcat_row + 1, opts, 2, 1, false, true, dd_dcat_mode, NULL, NULL);
+    mskin_dd_set_header("Apply to which games?");
+}
+static void dcat_confirm_and_apply(void) {
+    if (s_dcat_row < 0 || s_dcat_row >= s_dcat_n) return;
+    int sc = s_dcat[s_dcat_row].showcat;
+    bool only_unset = (s_dcat_mode == 0);
+    int n = 0;
+    for (int i = 0; i < g_app.all_games.count; i++) {
+        const GameEntry *g = &g_app.all_games.items[i];
+        if (!dcat_game_eligible(g, sc)) continue;
+        if (only_unset && config_get_art_source(g->name, 5) != ART_SRC_AUTO) continue;
+        n++;
+    }
+    if (n <= 0) {
+        mskin_toast_show("Nothing to change in this category.", 2500);
+        return;
+    }
+    char msg[480];
+    const char *cat = cat_get_label(sc);
+    const char *srcn = (s_dcat_src == ART_SRC_AUTO) ? "Auto" : dcat_src_label(s_dcat_src);
+    if (only_unset) {
+        snprintf(msg, sizeof(msg),
+                 "Set cartridge art to %s for %d games in %s that have no cartridge art set?\nGames you set yourself are kept. You can still change any game later.",
+                 srcn, n, cat);
+    } else {
+        snprintf(msg, sizeof(msg),
+                 "WARNING: This will overwrite the cartridge art already set on %d games in %s, including ones you set yourself.\nApply %s to all of them?",
+                 n, cat, srcn);
+    }
+    if (!input_msg_confirm(msg)) return;
+    config_art_sources_batch(true);
+    for (int i = 0; i < g_app.all_games.count; i++) {
+        const GameEntry *g = &g_app.all_games.items[i];
+        if (!dcat_game_eligible(g, sc)) continue;
+        if (only_unset && config_get_art_source(g->name, 5) != ART_SRC_AUTO) continue;
+        config_set_art_source(g->name, 5, s_dcat_src);
+    }
+    config_art_sources_batch(false);
+    ui_invalidate_art_caches();
+    dcat_build();
+    char done[96];
+    snprintf(done, sizeof(done), "Applied to %d games.", n);
+    mskin_toast_show(done, 2500);
+}
 void menus_settings_reset(int menu_id) {
     mskin_dd_close();
     mskin_reset_scroll();
@@ -1028,6 +1152,9 @@ void menus_settings_reset(int menu_id) {
     } else if (menu_id == 28) {
         s_core_plat_count = cores_get_platform_list(s_core_platforms, 40);
         s_core_plat_idx = 0;
+    } else if (menu_id == 37) {
+        dcat_build();
+        s_dcat_stage = 0;
     } else if (menu_id == 31) {
         build_installed_apps_list();
     } else if (menu_id == 32) {
@@ -1352,7 +1479,7 @@ void menus_settings_update(void) {
         }
     } else if (m == 5) {
         int o = page_has_back_row(5) ? 1 : 0;
-        int cnt = o + 6;
+        int cnt = o + 6 + ((g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 1 : 0);
         nav_list(cnt, 8);
         if (touched_row >= 0 && touched_row < cnt) s_sel = touched_row;
         if (input_cancel_pressed()) { config_save(); back_to(2); return; }
@@ -1404,6 +1531,14 @@ void menus_settings_update(void) {
                     if (input_msg_confirm(lang_get(LK_Flush_art_cache_q))) {
                         ui_purge_all_artwork();
                         back_to(0);
+                        return;
+                    }
+                    break;
+                case 6:
+                    if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) {
+                        config_save();
+                        g_app.show_menu = 37;
+                        menus_settings_reset(37);
                         return;
                     }
                     break;
@@ -1725,6 +1860,28 @@ void menus_settings_update(void) {
                 case 4: cores_reset_global_cores(); break;
                 case 5: cores_reset_game_overrides(); break;
             }
+        }
+    } else if (m == 37) {
+        int cnt37 = s_dcat_n + 1;
+        if (s_dcat_stage == 1) {
+            s_dcat_stage = 0;
+            dcat_open_mode_dd();
+            return;
+        }
+        if (s_dcat_stage == 2) {
+            s_dcat_stage = 0;
+            dcat_confirm_and_apply();
+            return;
+        }
+        nav_list(cnt37, 8);
+        if (touched_row >= 0 && touched_row < cnt37) s_sel = touched_row;
+        if (input_cancel_pressed() || (s_sel == 0 && (input_accept_pressed() || touched_row == 0))) {
+            back_to(5);
+            return;
+        }
+        if ((input_accept_pressed() || touched_row > 0) && s_sel > 0) {
+            audio_play_click();
+            dcat_open_src_dd(s_sel - 1);
         }
     } else if (m == 29) {
         nav_list(51, 8);
@@ -2169,7 +2326,8 @@ static void draw_menu4(bool is_preview, int sel, int scroll) {
 }
 static void draw_menu5(bool is_preview, int sel) {
     int o = page_has_back_row(5) ? 1 : 0;
-    int cnt = o + 6;
+    bool cart_theme = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE);
+    int cnt = o + 6 + (cart_theme ? 1 : 0);
     mskin_begin_page(5, lang_get(LK_Artwork), sel, cnt, s_menu2_last, is_preview);
     char dlval[64];
     const char *dl_lbl = (s_dl_mode == 0) ? lang_get(LK_All)
@@ -2197,6 +2355,9 @@ static void draw_menu5(bool is_preview, int sel) {
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Extract_PSP_backgrounds), on_off(g_app.cfg.setPSPExtractBG), sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Build Fast Cache", NULL, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Flush Downloaded Cache", NULL, sel == r, NULL, false); r++;
+    if (cart_theme) {
+        mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Set default cartridge art", NULL, sel == r, NULL, false); r++;
+    }
     if (!is_preview) {
         if (mskin_dd_is_multi_menu(5)) {
             mskin_add_footer(g_ui_assets.btn_o, lang_get(LK_Cancel));
@@ -2500,6 +2661,25 @@ void menus_settings_draw(void) {
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
         mskin_end_page(8, 0, 6);
+    } else if (m == 37) {
+        int cnt37 = s_dcat_n + 1;
+        mskin_begin_page(37, "Set default cartridge art", s_sel, cnt37, s_menu2_last, false);
+        for (int r = 0; r < cnt37; r++) {
+            float y = 92.0f + (float)r * 47.0f;
+            if (r == 0) {
+                mskin_draw_row(0, y, lang_get(LK_Back_Chevron), NULL, s_sel == 0, NULL, false);
+            } else {
+                const DcatRow *dr = &s_dcat[r - 1];
+                char val[64];
+                if (dr->cur == -1) snprintf(val, sizeof(val), "Mixed");
+                else snprintf(val, sizeof(val), "%s", dcat_src_label(dr->cur));
+                mskin_mark_dropdown();
+                mskin_draw_row(r, y, cat_get_label(dr->showcat), val, s_sel == r, NULL, false);
+            }
+        }
+        mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
+        mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
+        mskin_end_page(8, 0, cnt37);
     } else if (m == 29) {
         mskin_begin_page(29, lang_get(LK_Edit_category_visibility), s_sel, 51, s_menu2_last, false);
         for (int r = 0; r < 51; r++) {

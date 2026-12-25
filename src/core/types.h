@@ -46,7 +46,8 @@ typedef enum {
     ART_SRC_WIDE5     = 12,
     ART_SRC_HERO4     = 13,
     ART_SRC_HERO5     = 14,
-    ART_SRC_CART_LB   = 15
+    ART_SRC_CART_LB   = 15,
+    ART_SRC_BG_CART   = 16
 } ArtSource;
 typedef struct {
     char name[256];

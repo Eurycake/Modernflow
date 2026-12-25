@@ -77,16 +77,30 @@ void sys_get_boot_params(char *out, size_t max_len) {
         snprintf(out, max_len, "%s", buf);
     }
 }
-int sys_get_battery_percent(void) {
+/* drawn every frame: ask the system at most once a second */
+static int s_bat_pct = 100;
+static bool s_bat_chg = false;
+static void battery_refresh(void) {
+    static uint64_t next = 0;
+    uint64_t now = sceKernelGetProcessTimeWide();
+    if (now < next) return;
+    next = now + 1000000;
     int p = scePowerGetBatteryLifePercent();
-    return (p < 0) ? 100 : p;
+    s_bat_pct = (p < 0) ? 100 : p;
+    s_bat_chg = scePowerIsBatteryCharging() == SCE_TRUE;
+}
+int sys_get_battery_percent(void) {
+    battery_refresh();
+    return s_bat_pct;
 }
 bool sys_is_battery_charging(void) {
-    return scePowerIsBatteryCharging() == SCE_TRUE;
+    battery_refresh();
+    return s_bat_chg;
 }
 int sys_get_model(void) {
-    if (vshSblAimgrIsDolce()) return 2;
-    return 0;
+    static int model = -1; /* cannot change while running */
+    if (model < 0) model = vshSblAimgrIsDolce() ? 2 : 0;
+    return model;
 }
 int sys_get_language(void) {
     int lang = SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
@@ -411,34 +425,31 @@ bool sys_extract_pbp_sfo_and_icon(const char *pbp_path, SfoInfo *out_sfo,
     uint32_t off_snd0 = rd32(hdr + 24);
     (void)off_pic0;
     bool ok = false;
-    if (out_sfo && off_icon > off_sfo && (off_icon - off_sfo) < 65536) {
+    if (out_sfo && off_sfo >= 40 && off_icon > off_sfo && (off_icon - off_sfo) < 65536) {
         uint32_t sz = off_icon - off_sfo;
         void *buf = malloc(sz);
         if (buf) {
-            sceIoLseek(fd, off_sfo, SCE_SEEK_SET);
-            if (sceIoRead(fd, buf, sz) == (int)sz) {
+            if (sceIoLseek(fd, off_sfo, SCE_SEEK_SET) >= 0 && sceIoRead(fd, buf, sz) == (int)sz) {
                 ok = sys_extract_sfo_mem(buf, sz, out_sfo);
             }
             free(buf);
         }
     }
-    if (out_icon_path && off_pic0 > off_icon && (off_pic0 - off_icon) < 2 * 1024 * 1024) {
+    if (out_icon_path && off_icon >= 40 && off_pic0 > off_icon && (off_pic0 - off_icon) < 2 * 1024 * 1024) {
         uint32_t sz = off_pic0 - off_icon;
         void *buf = malloc(sz);
         if (buf) {
-            sceIoLseek(fd, off_icon, SCE_SEEK_SET);
-            if (sceIoRead(fd, buf, sz) == (int)sz) {
+            if (sceIoLseek(fd, off_icon, SCE_SEEK_SET) >= 0 && sceIoRead(fd, buf, sz) == (int)sz) {
                 sys_write_file_all(out_icon_path, buf, sz);
             }
             free(buf);
         }
     }
-    if (out_pic1_path && off_snd0 > off_pic1 && (off_snd0 - off_pic1) < 4 * 1024 * 1024) {
+    if (out_pic1_path && off_pic1 >= 40 && off_snd0 > off_pic1 && (off_snd0 - off_pic1) < 4 * 1024 * 1024) {
         uint32_t sz = off_snd0 - off_pic1;
         void *buf = malloc(sz);
         if (buf) {
-            sceIoLseek(fd, off_pic1, SCE_SEEK_SET);
-            if (sceIoRead(fd, buf, sz) == (int)sz) {
+            if (sceIoLseek(fd, off_pic1, SCE_SEEK_SET) >= 0 && sceIoRead(fd, buf, sz) == (int)sz) {
                 sys_write_file_all(out_pic1_path, buf, sz);
             }
             free(buf);
@@ -666,24 +677,7 @@ static int vpk_install_thread(SceSize args, void *argp) {
     s_vpk_job = ok ? 2 : 3;
     return sceKernelExitDeleteThread(0);
 }
-bool sys_install_vpk_begin(const char *vpk_path) {
-    if (!vpk_path || !vpk_path[0]) return false;
-    if (s_vpk_job == 1) return false;
-    snprintf(s_vpk_job_path, sizeof(s_vpk_job_path), "%s", vpk_path);
-    s_vpk_job = 1;
-    SceUID thid = sceKernelCreateThread("mf_vpk_install", vpk_install_thread,
-                                        0x10000100, 0x40000, 0, 0, NULL);
-    if (thid < 0) {
-        s_vpk_job = 0;
-        return false;
-    }
-    if (sceKernelStartThread(thid, 0, NULL) < 0) {
-        sceKernelDeleteThread(thid);
-        s_vpk_job = 0;
-        return false;
-    }
-    return true;
-}
+
 int sys_install_vpk_poll(void) {
     int st = s_vpk_job;
     if (st == 2 || st == 3) s_vpk_job = 0;

@@ -18,29 +18,37 @@ static void trim_ws(char *s) {
     while (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n') start++;
     if (start > 0) memmove(s, s + start, len - start + 1);
 }
+static bool s_sgdb_key_loaded = false;
+static char s_sgdb_key_cache[160] = "";
 bool sgdb_get_api_key(char *out, size_t max_len) {
     if (!out || max_len == 0) return false;
     out[0] = '\0';
-    size_t sz = 0;
-    char *raw = (char *)sys_read_file_all(MF_SGDB_KEY_FILE, &sz);
-    if (!raw || sz == 0) {
+    if (!s_sgdb_key_loaded) {
+        s_sgdb_key_loaded = true;
+        s_sgdb_key_cache[0] = '\0';
+        size_t sz = 0;
+        char *raw = (char *)sys_read_file_all(MF_SGDB_KEY_FILE, &sz);
+        if (raw && sz > 0) {
+            size_t copy_len = sz < (sizeof(s_sgdb_key_cache) - 1) ? sz : (sizeof(s_sgdb_key_cache) - 1);
+            memcpy(s_sgdb_key_cache, raw, copy_len);
+            s_sgdb_key_cache[copy_len] = '\0';
+            char *nl = strpbrk(s_sgdb_key_cache, "\r\n");
+            if (nl) *nl = '\0';
+            trim_ws(s_sgdb_key_cache);
+        }
         free(raw);
-        return false;
     }
-    size_t copy_len = sz < (max_len - 1) ? sz : (max_len - 1);
-    memcpy(out, raw, copy_len);
-    out[copy_len] = '\0';
-    free(raw);
-    char *nl = strpbrk(out, "\r\n");
-    if (nl) *nl = '\0';
-    trim_ws(out);
-    return out[0] != '\0';
+    if (!s_sgdb_key_cache[0]) return false;
+    snprintf(out, max_len, "%s", s_sgdb_key_cache);
+    return true;
 }
 bool sgdb_set_api_key(const char *key) {
     sys_create_dir_recursive(MF_DATA_DIR);
     char buf[160];
     snprintf(buf, sizeof(buf), "%s", key ? key : "");
     trim_ws(buf);
+    s_sgdb_key_loaded = false;
+    s_sgdb_key_cache[0] = '\0';
     if (!buf[0]) {
         sys_delete_file(MF_SGDB_KEY_FILE);
         return true;

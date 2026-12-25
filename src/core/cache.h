@@ -9,6 +9,8 @@ void cache_init(void);
 void cache_shutdown(void);
 bool cache_native_exists(void);
 bool cache_load_all(void);
+void cache_prefetch_start(void);
+extern unsigned long cache_prefetch_ms;
 bool cache_save_all(void);
 void cache_load_recently_played(void);
 void cache_save_recently_played(void);

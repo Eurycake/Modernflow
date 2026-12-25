@@ -1,3 +1,4 @@
+#include "ui/fx_info.h"
 #include <stdlib.h>
 #include "ui/view_flixish.h"
 #include "ui/ui_common.h"
@@ -10,6 +11,7 @@
 #include "core/lang.h"
 #include "scanner/launcher.h"
 #include "scanner/gamedesc.h"
+#include <psp2/kernel/processmgr.h>
 #include "platform/vita_gfx.h"
 #include "platform/vita_sys.h"
 #include "platform/vita_input.h"
@@ -53,23 +55,11 @@ static int      s_wide_state = 0;
 static const GameEntry *s_wide_file = NULL;
 static int      s_wide_l = 0;
 static float    s_wide_W = 0.0f;
-static const GameEntry *s_dk_pt_file = NULL;
-static bool s_dk_pt_ok = false;
-static char s_dk_pt_str[48] = "";
 static bool dk_cached_playtime(const GameEntry *g, char *out, size_t max_len) {
     if (!g || !out || max_len == 0) return false;
     out[0] = '\0';
-    if (s_dk_pt_file == g) {
-        if (!s_dk_pt_ok) return false;
-        snprintf(out, max_len, "%s", s_dk_pt_str);
-        return true;
-    }
     if (g_ui.settle < 10) return false;
-    s_dk_pt_file = g;
-    s_dk_pt_ok = plugin_get_playtime(g->name, s_dk_pt_str, sizeof(s_dk_pt_str)) && s_dk_pt_str[0];
-    if (!s_dk_pt_ok) return false;
-    snprintf(out, max_len, "%s", s_dk_pt_str);
-    return true;
+    return fx_info_ready(g, out, max_len) && out[0];
 }
 static int      s_dk_hold_dir = 0;
 static uint64_t s_dk_hold_t0 = 0;
@@ -413,19 +403,13 @@ static void draw_store_overlay_and_footer(void) {
             gfx_fill_rect(px + pin, hy + pin * 0.12f, STORE_PANEL_W - 2.0f * pin, 50.0f - pin * 0.24f, gfx_rgba(32, 36, 46, 255));
             gfx_fill_rect(px + pin, hy + pin * 0.12f, 4.0f, 50.0f - pin * 0.24f, acc);
         }
-        static const char *s_sub[8] = {
-            "Return to main showcase", "Browse & install games", "ux0: / uma0: file browser",
-            "On-screen keyboard search", "Customize Flixish & audio", "Official PS Vita Settings",
-            "Open LiveArea / Suspend", "Close ModernFlow"
-        };
         for (int i = 0; i < 8; i++) {
             float y1 = 58.0f + (float)i * 54.0f;
             bool sel = (g_ui.store_item == i);
             unsigned int col = sel ? white : gfx_rgba(205, 210, 222, 235);
             unsigned int icol = sel ? acc : ui_steam_accent(220);
             draw_store_menu_icon(i, px + 18.0f, y1 + 5.0f, icol);
-            gfx_draw_text(px + 66.0f, y1 + 4.0f, 22, col, store_menu_lbl(i));
-            gfx_draw_text_clipped(px + 66.0f, y1 + 27.0f, STORE_PANEL_W - 92.0f, 11, gfx_rgba(130, 138, 154, 225), s_sub[i]);
+            gfx_draw_text(px + 66.0f, y1 + 13.0f, 22, col, store_menu_lbl(i));
             gfx_fill_rect(px + 16.0f, y1 + 52.0f, STORE_PANEL_W - 32.0f, 1.0f, gfx_rgba(32, 36, 46, 180));
             s_store_items[i] = (UiHitRect){(int)px, (int)y1, (int)(px + STORE_PANEL_W), (int)(y1 + 50), i};
         }
@@ -547,7 +531,18 @@ static void draw_deck_veil(void) {
     float oy = 272.0f - 145.0f * sc;
     ui_draw_zoom_tex(s_dkmask, ox, oy, sc / (float)DKM_S, black, true);
 }
+/* draw timing for the slow-frame log: bg, top bar, covers, info, overlay (microseconds) */
+uint32_t g_fx_part_us[10];
+static uint64_t s_fx_mark_us;
+static void fx_mark(int part) {
+    uint64_t t = sceKernelGetProcessTimeWide();
+    g_fx_part_us[part] += (uint32_t)(t - s_fx_mark_us);
+    s_fx_mark_us = t;
+}
+
 static void view_flixish_draw_impl(void) {
+    memset(g_fx_part_us, 0, sizeof(g_fx_part_us));
+    s_fx_mark_us = sceKernelGetProcessTimeWide();
     ui_common_begin_frame();
     steam_ensure_valid_tab();
     const GameList *def = &g_app.active_view_list;
@@ -573,9 +568,9 @@ static void view_flixish_draw_impl(void) {
     }
     {
         uint64_t now_ms = sys_get_time_ms();
-        if (s_fx_idle_t0 == 0) s_fx_idle_t0 = now_ms;
+        if (s_fx_idle_t0 == 0 || ui_boot_loading()) s_fx_idle_t0 = now_ms;
         bool can_idle = (!g_ui.store_open && !g_ui.grid_mode && !g_dk_search_focus && total > 0 && g_ui.steam_focus == 0);
-        float idle_tgt = (can_idle && (now_ms - s_fx_idle_t0) >= 3000) ? 1.0f : 0.0f;
+        float idle_tgt = (can_idle && !ui_boot_loading() && (now_ms - s_fx_idle_t0) >= 3000) ? 1.0f : 0.0f;
         if (idle_tgt > s_fx_idle_a) {
             s_fx_idle_a += (1.0f - s_fx_idle_a) * 0.045f;
             if (s_fx_idle_a > 0.995f) s_fx_idle_a = 1.0f;
@@ -613,6 +608,7 @@ static void view_flixish_draw_impl(void) {
         gfx_draw_gradient_v(0.0f, 0.0f, SCREEN_W, 76.0f, gfx_rgba(10, 12, 16, (uint8_t)(135.0f * im)), gfx_rgba(10, 12, 16, 0));
         gfx_draw_gradient_v(0.0f, 210.0f, SCREEN_W, 334.0f, gfx_rgba(10, 12, 16, 0), gfx_rgba(10, 12, 16, (uint8_t)(245.0f * im)));
     }
+    fx_mark(0);
     if (g_ui.grid_mode) {
         ui_grid_draw(def);
         draw_store_overlay_and_footer();
@@ -695,6 +691,7 @@ static void view_flixish_draw_impl(void) {
         g_ui.top_search_hit = (UiHitRect){ (int)(rx - 8.0f), 8, (int)(rx + 26.0f), 40, 0 };
         g_ui.top_gear_hit   = (UiHitRect){ 0, 0, 0, 0, 0 };
     }
+    fx_mark(1);
     s_hero = true;
     s_hz = 1.0f;
     s_yoff_smooth = 0.0f;
@@ -798,7 +795,6 @@ static void view_flixish_draw_impl(void) {
         else wide_ew = 240.0f * s_wide_W;
     }
     int shape = g_app.cfg.viewCoverShape[VIEW_FLIXISH];
-    ui_preload_nearby_art(def, g_app.selected_index, shape, true);
     typedef struct {
         float t, ix, iy, dw, dh;
         int l, idx;
@@ -838,7 +834,7 @@ static void view_flixish_draw_impl(void) {
         if (dk_finite ? (idx >= 1 && idx <= total) : (d > -1.0f && d <= (float)limit)) {
             int l = dk_finite ? idx : (((idx - 1) % total + total) % total + 1);
             const GameEntry *g = &def->items[l - 1];
-            float t = fmaxf(0.0f, 1.0f - fabsf(dh_f));
+            float t = (l == g_app.selected_index + 1) ? 1.0f : 0.0f; /* highlight always on the game that opens */
             bool is_wide = (wide_idx != -999 && idx == wide_idx && s_wide_W > 0.02f);
             float zoom_w = (!is_wide && g_ui.steam_focus == 0) ? (10.0f * t) : 0.0f;
             float zoom_h = (!is_wide && g_ui.steam_focus == 0) ? (14.0f * t) : 0.0f;
@@ -968,6 +964,7 @@ static void view_flixish_draw_impl(void) {
         if (row_active) ui_draw_cover_shine(sel_ox, sel_oy, sel_ow, sel_oh, sel_cr, 1.0f);
         ui_mf_cover_outline(sel_ox, sel_oy, sel_ow, sel_oh, sel_cr, ui_steam_hl(row_active ? 255 : 120), sel_bw, sel_bw);
     }
+    fx_mark(2);
     unsigned int white = gfx_rgba(255, 255, 255, 255);
     unsigned int c_label = gfx_rgba(196, 203, 214, 245);
     const GameEntry *shown = focused ? focused : &def->items[p - 1];
@@ -975,11 +972,29 @@ static void view_flixish_draw_impl(void) {
     const char *sysname = sdef ? cat_get_label(apptype_to_showcat(shown->app_type)) : "PS Vita";
     char pt[48] = "";
     bool has_pt = dk_cached_playtime(shown, pt, sizeof(pt));
+    fx_mark(8);
     if (g_ui.steam_focus == 0) {
         bool is_sysapp = (shown->app_type == 42);
         bool show_info = config_show_info_get(shown);
         char desc[320] = "";
-        bool has_desc = (show_info && !is_sysapp && gamedesc_get(shown, desc, sizeof(desc)) == GDESC_READY && desc[0] != '\0');
+        bool want_desc = show_info && !is_sysapp;
+        bool has_desc = want_desc && gamedesc_peek(shown, desc, sizeof(desc)) && desc[0] != '\0';
+        /* not in memory: ask once, only after scrolling has stopped */
+        static const GameEntry *s_desc_asked = NULL;
+        if (g_ui.settle < 10) s_desc_asked = NULL;
+        else if (want_desc && !has_desc && s_desc_asked != shown) {
+            s_desc_asked = shown;
+            char tmp[320];
+            fx_mark(5);
+            char fxp[48];
+            if (fx_info_ready(shown, fxp, sizeof(fxp))) {
+                gamedesc_get(shown, tmp, sizeof(tmp));
+            } else {
+                s_desc_asked = NULL; /* ask again next frame */
+            }
+            fx_mark(9);
+        }
+        fx_mark(5);
         float normal_py0 = (496.0f - DK_TOPH) - 48.0f;
         float idle_py0   = 450.0f;
         float py0      = normal_py0 + (idle_py0 - normal_py0) * im;
@@ -1013,6 +1028,7 @@ static void view_flixish_draw_impl(void) {
             if (lx < 36.0f) lx = 36.0f;
             ui_draw_logo_cropped(shown, ltex, lx, ly, lw, lh, white);
         }
+        fx_mark(6);
         {
             char tfit[128];
             float t_max_w = desc_max_w - (is_rec ? 130.0f : 0.0f);
@@ -1026,6 +1042,7 @@ static void view_flixish_draw_impl(void) {
                 gfx_draw_text_center(rx + 59.0f, ry + 1.0f, 11, gfx_rgba(205, 210, 220, 235), "RECENTLY PLAYED");
             }
         }
+        fx_mark(7);
         if (show_info && !is_sysapp) {
             float mx = 36.0f;
             char meta1[128];
@@ -1063,8 +1080,10 @@ static void view_flixish_draw_impl(void) {
         if (g_ui_assets.btn_triangle) gfx_draw_image_scaled(g_ui_assets.btn_triangle, p2_sx, py0 + 8.0f, 14.0f, 14.0f, white);
         gfx_draw_text(p2_sx + 21.0f, py0 + 7.0f, 14, white, d_lbl);
     }
+    fx_mark(3);
     draw_store_overlay_and_footer();
     draw_deck_veil();
+    fx_mark(4);
 }
 static void steam_nav(int dir) {
     int total = g_app.active_view_list.count;

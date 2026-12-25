@@ -58,7 +58,6 @@ int sys_execute_uri(const char *uri);
 void sys_reboot(void);
 void sys_exit(void) __attribute__((noreturn));
 bool sys_install_vpk(const char *vpk_path);
-bool sys_install_vpk_begin(const char *vpk_path);
 int  sys_install_vpk_poll(void);
 int  sys_install_vpk_percent(void);
 bool sys_uninstall_app(const char *title_id, int *out_rc);

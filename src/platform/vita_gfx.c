@@ -36,6 +36,25 @@ static const char *s_font_paths[FONT_COUNT] = {
     "app0:/DATA/font-NotoSansCJKkr-Regular-Slim.otf"
 };
 static bool s_main_warm_done = false;
+#define PENDING_FREE_MAX 64
+static bool s_in_frame = false;
+static vita2d_texture *s_pend_tex[PENDING_FREE_MAX];
+static vita2d_font *s_pend_font[PENDING_FREE_MAX];
+static int s_pend_tex_n = 0, s_pend_font_n = 0;
+static void flush_pending_frees(void) {
+    if (!s_pend_tex_n && !s_pend_font_n) return;
+    vita2d_wait_rendering_done();
+    while (s_pend_tex_n) vita2d_free_texture(s_pend_tex[--s_pend_tex_n]);
+    while (s_pend_font_n) vita2d_free_font(s_pend_font[--s_pend_font_n]);
+}
+static void free_font_safe(vita2d_font *f) {
+    if (s_in_frame && s_pend_font_n < PENDING_FREE_MAX) {
+        s_pend_font[s_pend_font_n++] = f;
+        return;
+    }
+    vita2d_wait_rendering_done();
+    vita2d_free_font(f);
+}
 static vita2d_font *get_or_alloc_main_sized(unsigned int size) {
     if (size == 0) size = 20;
     for (int i = 0; i < s_main_sized_count; i++) {
@@ -125,21 +144,26 @@ void gfx_shutdown(void) {
         vita2d_free_pgf(s_pgf_fallback);
         s_pgf_fallback = NULL;
     }
+    flush_pending_frees();
     vita2d_fini();
 }
 void gfx_begin_frame(void) {
+    flush_pending_frees();
     if (vita2d_pool_free_space() < 3 * 1024 * 1024) {
         vita2d_wait_rendering_done();
         vita2d_pool_reset();
     }
     vita2d_start_drawing_advanced(NULL, 0);
     vita2d_clear_screen();
+    s_in_frame = true;
 }
 void gfx_end_frame(void) {
+    s_in_frame = false;
     vita2d_end_drawing();
     vita2d_swap_buffers();
 }
 void gfx_end_frame_dialog(void) {
+    s_in_frame = false;
     vita2d_end_drawing();
     vita2d_common_dialog_update();
     vita2d_swap_buffers();
@@ -188,10 +212,13 @@ vita2d_texture *gfx_load_image_mem(const uint8_t *buf, size_t sz) {
     return tex;
 }
 void gfx_free_image(vita2d_texture *tex) {
-    if (tex) {
-        vita2d_wait_rendering_done();
-        vita2d_free_texture(tex);
+    if (!tex) return;
+    if (s_in_frame && s_pend_tex_n < PENDING_FREE_MAX) {
+        s_pend_tex[s_pend_tex_n++] = tex;
+        return;
     }
+    vita2d_wait_rendering_done();
+    vita2d_free_texture(tex);
 }
 void gfx_fill_rect(float x, float y, float w, float h, unsigned int color) {
     if (w <= 0.0f || h <= 0.0f || (color >> 24) == 0) return;
@@ -450,10 +477,9 @@ void gfx_set_active_font(MfFontId id) {
         for (int i = 0; i < FONT_COUNT; i++) {
             if (i == id || (i != FONT_CJK_SC && i != FONT_CJK_TC && i != FONT_CJK_KR)) continue;
             if (s_cjk_sized_count[i] > 1) {
-                vita2d_wait_rendering_done();
                 for (int j = 1; j < s_cjk_sized_count[i]; j++) {
                     if (s_cjk_sized[i][j].font) {
-                        vita2d_free_font(s_cjk_sized[i][j].font);
+                        free_font_safe(s_cjk_sized[i][j].font);
                         s_cjk_sized[i][j].font = NULL;
                     }
                 }

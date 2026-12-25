@@ -1,3 +1,4 @@
+#include "ui/art_index.h"
 #include "platform/dxt_cache.h"
 #include "core/types.h"
 #include "platform/vita_sys.h"
@@ -23,6 +24,8 @@
 #define MFD_MAGIC   0x3144464Du /* "MFD1" */
 #define MFD_VERSION 5u
 #define MFD_MAX_W   960u
+#define MFD_LOGO_W  480u /* widest logo on screen is about 440 px */
+static bool is_logo_path(const char *p) { return p && strstr(p, "/LOGOS/") != NULL; }
 #define DXT_DIR     MF_CACHE_DIR "/dxt1"
 
 typedef struct {
@@ -84,6 +87,32 @@ static bool get_src_size(const char *clean_path, uint64_t *out_size) {
     return true;
 }
 
+/* Source size plus modification time, so a replaced image is noticed even at the same size. */
+static uint64_t src_signature(const SceIoStat *st) {
+    const uint8_t *b = (const uint8_t *)&st->st_mtime;
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < sizeof(st->st_mtime); i++) { h ^= b[i]; h *= 16777619u; }
+    return (uint64_t)(uint32_t)st->st_size | ((uint64_t)(h | 1u) << 32);
+}
+static int cmp_time(const SceDateTime *a, const SceDateTime *b) {
+    const int x[7] = { a->year, a->month, a->day, a->hour, a->minute, a->second, (int)a->microsecond };
+    const int y[7] = { b->year, b->month, b->day, b->hour, b->minute, b->second, (int)b->microsecond };
+    for (int i = 0; i < 7; i++) if (x[i] != y[i]) return (x[i] > y[i]) ? 1 : -1;
+    return 0;
+}
+static bool cache_is_current(const char *src_path, const char *cpath, uint64_t stored) {
+    char clean[512];
+    strip_lr_suffix(src_path, clean, sizeof(clean), NULL);
+    SceIoStat src, cache;
+    memset(&src, 0, sizeof(src));
+    memset(&cache, 0, sizeof(cache));
+    if (sceIoGetstat(clean, &src) < 0) return false;
+    if (stored >> 32) return stored == src_signature(&src);
+    /* Files made before this check stored the size only. */
+    if (stored != (uint64_t)src.st_size) return false;
+    if (sceIoGetstat(cpath, &cache) < 0) return false;
+    return cmp_time(&src.st_mtime, &cache.st_mtime) <= 0;
+}
 static uint32_t next_pow2(uint32_t v) {
     if (v <= 1) return 1;
     v--;
@@ -108,10 +137,7 @@ static uint32_t morton_compact_1(uint32_t x) {
     return x;
 }
 
-static void morton_d2rc(uint32_t d, uint32_t *out_row, uint32_t *out_col) {
-    *out_row = morton_compact_1(d);
-    *out_col = morton_compact_1(d >> 1);
-}
+
 
 void dxt_cache_init(void) {
     sceIoMkdir(MF_CACHE_DIR, 0777);
@@ -134,25 +160,7 @@ bool dxt_cache_eligible_path(const char *path) {
     return false;
 }
 
-bool dxt_cache_is_opaque(const uint8_t *rgba, uint32_t w, uint32_t h) {
-    if (!rgba || w == 0 || h == 0) return false;
-    /* Sample grid + corners to quickly detect alpha cutouts */
-    uint32_t step_x = (w > 64) ? (w / 32) : 1;
-    uint32_t step_y = (h > 64) ? (h / 32) : 1;
-    for (uint32_t y = 0; y < h; y += step_y) {
-        const uint8_t *row = rgba + (size_t)y * w * 4;
-        for (uint32_t x = 0; x < w; x += step_x) {
-            if (row[x * 4 + 3] < 250) return false;
-        }
-    }
-    /* Always check exact corners */
-    const uint32_t cx[4] = { 0, w - 1, 0, w - 1 };
-    const uint32_t cy[4] = { 0, 0, h - 1, h - 1 };
-    for (int i = 0; i < 4; i++) {
-        if (rgba[((size_t)cy[i] * w + cx[i]) * 4 + 3] < 250) return false;
-    }
-    return true;
-}
+
 
 bool dxt_cache_has_entry(const char *src_path) {
     if (!dxt_cache_eligible_path(src_path)) return false;
@@ -171,19 +179,12 @@ bool dxt_cache_has_entry(const char *src_path) {
     return (r == (int)sizeof(hd) &&
             hd.magic == MFD_MAGIC &&
             (hd.version == 4u || hd.version == MFD_VERSION) &&
-            hd.src_size == src_sz &&
+            cache_is_current(src_path, cpath, hd.src_size) &&
             hd.w <= MFD_MAX_W &&
             hd.data_bytes > 0);
 }
 
-bool dxt_cache_file_exists(const char *src_path) {
-    if (!dxt_cache_eligible_path(src_path)) return true;
-    char cpath[256];
-    make_cache_path(src_path, cpath, sizeof(cpath));
-    SceIoStat st;
-    memset(&st, 0, sizeof(st));
-    return (sceIoGetstat(cpath, &st) >= 0 && st.st_size > 0);
-}
+
 
 uint8_t *dxt_cache_load(const char *src_path, uint32_t *out_w, uint32_t *out_h, size_t *out_bytes) {
     if (!dxt_cache_eligible_path(src_path)) return NULL;
@@ -201,6 +202,10 @@ uint8_t *dxt_cache_load(const char *src_path, uint32_t *out_w, uint32_t *out_h, 
         hd.w > MFD_MAX_W || hd.h > 2048 ||
         hd.data_bytes == 0 ||
         hd.data_bytes > 2 * 1024 * 1024) {
+        sceIoClose(fd);
+        return NULL;
+    }
+    if (is_logo_path(src_path) && hd.w > MFD_LOGO_W) { /* baked before the size cap: make again */
         sceIoClose(fd);
         return NULL;
     }
@@ -281,8 +286,9 @@ bool dxt_cache_save_from_rgba(const char *src_path, const uint8_t *rgba, uint32_
     if (!dxt_cache_eligible_path(src_path)) return false;
 
     uint8_t *scaled = NULL;
-    if (w > MFD_MAX_W) {
-        uint32_t nw = MFD_MAX_W;
+    uint32_t max_w = is_logo_path(src_path) ? MFD_LOGO_W : MFD_MAX_W;
+    if (w > max_w) {
+        uint32_t nw = max_w;
         uint32_t nh = (uint32_t)(((uint64_t)h * (uint64_t)nw + (w / 2u)) / w);
         if (nh < 4u) nh = 4u;
         scaled = (uint8_t *)malloc((size_t)nw * nh * 4u);
@@ -387,7 +393,9 @@ bool dxt_cache_save_from_rgba(const char *src_path, const uint8_t *rgba, uint32_
     hd.w = tw;
     hd.h = th;
     hd.data_bytes = (uint32_t)data_bytes;
-    hd.src_size = src_sz;
+    SceIoStat sst;
+    memset(&sst, 0, sizeof(sst));
+    hd.src_size = (sceIoGetstat(clean, &sst) >= 0) ? src_signature(&sst) : src_sz;
 
     SceUID fd = sceIoOpen(tmp, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777);
     if (fd < 0) {
@@ -481,6 +489,18 @@ void dxt_cache_invalidate(const char *src_path) {
     }
 }
 
+/* rescan: drop the baked copy if its source image changed */
+void dxt_cache_drop_if_stale(const char *src_path) {
+    if (!src_path || !src_path[0] || !dxt_cache_eligible_path(src_path)) return;
+    char cpath[256];
+    make_cache_path(src_path, cpath, sizeof(cpath));
+    SceUID fd = sceIoOpen(cpath, SCE_O_RDONLY, 0);
+    if (fd < 0) return;
+    MfdHeader hd;
+    int r = sceIoRead(fd, &hd, sizeof(hd));
+    sceIoClose(fd);
+    if (r != (int)sizeof(hd) || !cache_is_current(src_path, cpath, hd.src_size)) sceIoRemove(cpath);
+}
 void dxt_cache_clear_all(void) {
     SceUID dfd = sceIoDopen(DXT_DIR);
     if (dfd < 0) return;
