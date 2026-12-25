@@ -134,7 +134,7 @@ int main(int argc, char *argv[]) {
     db_system_init();
     net_init();
     gamedesc_init();
-    async_tex_init(40 * 1024 * 1024);
+    async_tex_init(36 * 1024 * 1024);
     char boot_params[512] = "";
     sys_get_boot_params(boot_params, sizeof(boot_params));
     if (strstr(boot_params, "recovery") != NULL) {

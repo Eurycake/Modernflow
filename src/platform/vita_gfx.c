@@ -683,11 +683,28 @@ void gfx_draw_text_clipped(float x, float y, float max_w, unsigned int size, uns
 }
 int gfx_draw_text_wrapped(float x, float y, float max_w, float line_h, unsigned int size, unsigned int color, const char *text, int max_lines) {
     if (!text || !text[0]) return 0;
+    enum { WC_MAX_LINES = 16 };
+    static bool s_wc_valid = false;
+    static float s_wc_max_w = 0.0f;
+    static unsigned int s_wc_size = 0;
+    static int s_wc_max_lines = 0;
+    static char s_wc_text[2048];
+    static char s_wc_lines[WC_MAX_LINES][512];
+    static int s_wc_nlines = 0;
+    if (s_wc_valid && s_wc_max_w == max_w && s_wc_size == size &&
+        s_wc_max_lines == max_lines && strcmp(s_wc_text, text) == 0) {
+        for (int i = 0; i < s_wc_nlines; i++) {
+            gfx_draw_text(x, y + (float)i * line_h, size, color, s_wc_lines[i]);
+        }
+        return s_wc_nlines;
+    }
     char copy[2048];
     snprintf(copy, sizeof(copy), "%s", text);
     int drawn = 0;
     char line[512] = "";
     char *p = copy;
+    bool can_cache = (strlen(text) < sizeof(s_wc_text)) && (max_lines > 0 && max_lines <= WC_MAX_LINES);
+    int cn = 0;
     while (*p && (max_lines <= 0 || drawn < max_lines)) {
         char *nl = strchr(p, '\n');
         char *sp = strchr(p, ' ');
@@ -714,6 +731,7 @@ int gfx_draw_text_wrapped(float x, float y, float max_w, float line_h, unsigned 
         if (line[0]) snprintf(cand, sizeof(cand), "%s %s", line, word);
         else snprintf(cand, sizeof(cand), "%s", word);
         if (line[0] && (float)gfx_text_width(cand, size) > max_w) {
+            if (can_cache && cn < WC_MAX_LINES) snprintf(s_wc_lines[cn++], sizeof(s_wc_lines[0]), "%s", line);
             gfx_draw_text(x, y + drawn * line_h, size, color, line);
             drawn++;
             snprintf(line, sizeof(line), "%s", word);
@@ -721,14 +739,24 @@ int gfx_draw_text_wrapped(float x, float y, float max_w, float line_h, unsigned 
             snprintf(line, sizeof(line), "%s", cand);
         }
         if (has_nl && (max_lines <= 0 || drawn < max_lines)) {
+            if (can_cache && cn < WC_MAX_LINES) snprintf(s_wc_lines[cn++], sizeof(s_wc_lines[0]), "%s", line);
             gfx_draw_text(x, y + drawn * line_h, size, color, line);
             drawn++;
             line[0] = '\0';
         }
     }
     if (line[0] && (max_lines <= 0 || drawn < max_lines)) {
+        if (can_cache && cn < WC_MAX_LINES) snprintf(s_wc_lines[cn++], sizeof(s_wc_lines[0]), "%s", line);
         gfx_draw_text(x, y + drawn * line_h, size, color, line);
         drawn++;
+    }
+    if (can_cache) {
+        s_wc_valid = true;
+        s_wc_max_w = max_w;
+        s_wc_size = size;
+        s_wc_max_lines = max_lines;
+        snprintf(s_wc_text, sizeof(s_wc_text), "%s", text);
+        s_wc_nlines = cn;
     }
     return drawn;
 }
