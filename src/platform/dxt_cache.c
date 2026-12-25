@@ -139,6 +139,45 @@ static uint32_t morton_compact_1(uint32_t x) {
 
 
 
+static bool s_skip_bg = false;
+
+void dxt_cache_set_skip_bg(bool skip) {
+    s_skip_bg = skip;
+}
+
+bool dxt_cache_get_skip_bg(void) {
+    return s_skip_bg;
+}
+
+static bool ci_contains(const char *hay, const char *needle) {
+    if (!hay || !needle || !needle[0]) return false;
+    size_t nlen = strlen(needle);
+    for (const char *p = hay; *p; p++) {
+        size_t i = 0;
+        while (i < nlen && p[i]) {
+            char a = p[i], b = needle[i];
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) break;
+            i++;
+        }
+        if (i == nlen) return true;
+    }
+    return false;
+}
+
+bool dxt_cache_is_bg_path(const char *path) {
+    if (!path || !path[0]) return false;
+    return (ci_contains(path, "/backgrounds/") ||
+            ci_contains(path, "/bg.") ||
+            ci_contains(path, "/bg0.") ||
+            ci_contains(path, "/pic0.") ||
+            ci_contains(path, "_wide.") ||
+            ci_contains(path, "_wide_") ||
+            ci_contains(path, "_hero.") ||
+            ci_contains(path, "_hero_"));
+}
+
 void dxt_cache_init(void) {
     sceIoMkdir(MF_CACHE_DIR, 0777);
     sceIoMkdir(DXT_DIR, 0777);
@@ -146,11 +185,12 @@ void dxt_cache_init(void) {
 
 bool dxt_cache_eligible_path(const char *path) {
     if (!path || !path[0]) return false;
+    bool is_bg = dxt_cache_is_bg_path(path);
+    if (s_skip_bg && is_bg) return false;
     /* Cache COVERS/, BACKGROUNDS/, LOGOS/, and app sce_sys/appmeta art. */
     if (strstr(path, "/COVERS/") != NULL ||
         strncmp(path, MF_COVERS_DIR, strlen(MF_COVERS_DIR)) == 0 ||
-        strstr(path, "/BACKGROUNDS/") != NULL ||
-        strncmp(path, MF_BACKGROUNDS_DIR, strlen(MF_BACKGROUNDS_DIR)) == 0 ||
+        is_bg ||
         strstr(path, "/LOGOS/") != NULL ||
         strncmp(path, MF_LOGOS_DIR, strlen(MF_LOGOS_DIR)) == 0 ||
         strstr(path, "/sce_sys/") != NULL ||

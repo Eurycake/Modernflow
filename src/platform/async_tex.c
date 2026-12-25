@@ -13,7 +13,7 @@
 #include <string.h>
 #define MAX_TEX_CACHE    512
 #define MAX_REQ_QUEUE    512
-#define NUM_TEX_WORKERS  6
+#define NUM_TEX_WORKERS  4
 typedef struct {
     char path[512];
     uint32_t hash;
@@ -281,12 +281,18 @@ static uint8_t *trim_transparent_rgba(uint8_t *rgba, uint32_t *io_w, uint32_t *i
 static uint8_t *decode_image_file(const char *path, uint32_t *out_w, uint32_t *out_h) {
     char clean[512];
     bool lowres = false;
+    bool force_hd = false;
     size_t plen = path ? strlen(path) : 0;
     if (plen > 3 && plen < sizeof(clean) && memcmp(path + plen - 3, "?lr", 3) == 0) {
         memcpy(clean, path, plen - 3);
         clean[plen - 3] = '\0';
         path = clean;
         lowres = true;
+    } else if (plen > 3 && plen < sizeof(clean) && memcmp(path + plen - 3, "?hd", 3) == 0) {
+        memcpy(clean, path, plen - 3);
+        clean[plen - 3] = '\0';
+        path = clean;
+        force_hd = true;
     }
     size_t sz = 0;
     uint8_t *buf = (uint8_t *)sys_read_file_all(path, &sz);
@@ -299,8 +305,9 @@ static uint8_t *decode_image_file(const char *path, uint32_t *out_w, uint32_t *o
     bool is_wide = (path && strstr(path, "_wide.") != NULL);
     bool is_cover = !is_wide && (path && (strncmp(path, MF_COVERS_DIR, strlen(MF_COVERS_DIR)) == 0 ||
                                           strstr(path, "/COVERS/") != NULL));
-    uint32_t cap_w = lowres ? 192 : (is_cover ? 512 : 960);
-    uint32_t cap_h = lowres ? 192 : (is_cover ? 512 : 544);
+    bool is_bg_hd = force_hd || (dxt_cache_get_skip_bg() && dxt_cache_is_bg_path(path));
+    uint32_t cap_w = lowres ? 192 : (is_bg_hd ? 1920 : (is_cover ? 512 : 960));
+    uint32_t cap_h = lowres ? 192 : (is_bg_hd ? 1080 : (is_cover ? 512 : 544));
     uint8_t *rgba = NULL;
     if (buf[0] == 0xFF && buf[1] == 0xD8) {
         rgba = decode_jpeg_mem(buf, sz, cap_w, cap_h, out_w, out_h);
@@ -322,7 +329,17 @@ static uint8_t *decode_image_file(const char *path, uint32_t *out_w, uint32_t *o
     return rgba;
 }
 static volatile bool s_burst = false;
+static volatile bool s_defer_new_req = false;
 static volatile bool s_chunk_bake = false;
+void async_tex_set_defer_requests(bool on) { s_defer_new_req = on; }
+void async_tex_clear_preload_queue(void) {
+    if (s_mutex < 0) return;
+    sceKernelLockMutex(s_mutex, 1, NULL);
+    s_pq_head = 0;
+    s_pq_tail = 0;
+    s_pq_count = 0;
+    sceKernelUnlockMutex(s_mutex, 1);
+}
 void async_tex_set_chunk_bake(bool on) { s_chunk_bake = on; }
 volatile uint32_t g_tex_read_us = 0; /* card read + unpack time, all workers, during boot */
 static int async_worker(SceSize args, void *argp) {
@@ -357,12 +374,14 @@ static int async_worker(SceSize args, void *argp) {
         size_t dbytes = 0;
         bool is_dxt1 = false;
         uint64_t rd0 = sceKernelGetProcessTimeWide();
-        uint8_t *rgba = dxt_cache_load(job.path, &w, &h, &dbytes);
+        size_t jlen = strlen(job.path);
+        bool req_hd = (jlen > 3 && memcmp(job.path + jlen - 3, "?hd", 3) == 0);
+        uint8_t *rgba = req_hd ? NULL : dxt_cache_load(job.path, &w, &h, &dbytes);
         if (rgba) {
             is_dxt1 = true;
         } else {
             rgba = decode_image_file(job.path, &w, &h);
-            if (rgba && s_chunk_bake && dxt_cache_eligible_path(job.path)) {
+            if (!req_hd && rgba && s_chunk_bake && dxt_cache_eligible_path(job.path)) {
                 if (dxt_cache_save_from_rgba(job.path, rgba, w, h)) {
                     uint8_t *dxt = dxt_cache_load(job.path, &w, &h, &dbytes);
                     if (dxt) {
@@ -540,6 +559,7 @@ vita2d_texture *async_tex_request(const char *path) {
         s_cache[idx].last_used = s_frame_tick;
         return s_cache[idx].tex;
     }
+    if (s_defer_new_req) return NULL;
     sceKernelLockMutex(s_mutex, 1, NULL);
     if (is_inflight_or_done_locked(path)) {
         sceKernelUnlockMutex(s_mutex, 1);

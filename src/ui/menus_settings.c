@@ -18,6 +18,7 @@
 #include "platform/vita_audio.h"
 #include "platform/vita_sys.h"
 #include "platform/async_tex.h"
+#include "platform/dxt_cache.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1479,7 +1480,7 @@ void menus_settings_update(void) {
         }
     } else if (m == 5) {
         int o = page_has_back_row(5) ? 1 : 0;
-        int cnt = o + 6 + ((g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 1 : 0);
+        int cnt = o + 7 + ((g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 1 : 0);
         nav_list(cnt, 8);
         if (touched_row >= 0 && touched_row < cnt) s_sel = touched_row;
         if (input_cancel_pressed()) { config_save(); back_to(2); return; }
@@ -1523,18 +1524,31 @@ void menus_settings_update(void) {
                 case 2: g_app.cfg.setCRCScan = 1 - g_app.cfg.setCRCScan; break;
                 case 3: g_app.cfg.setPSPExtractBG = 1 - g_app.cfg.setPSPExtractBG; break;
                 case 4:
+                    if (!g_app.cfg.hdBackgrounds) {
+                        if (input_msg_confirm("Enable HD Backgrounds?\n\nNote: HD backgrounds use more VRAM\nand may cause lower FPS.")) {
+                            g_app.cfg.hdBackgrounds = 1;
+                            dxt_cache_set_skip_bg(true);
+                            async_tex_clear_all();
+                        }
+                    } else {
+                        g_app.cfg.hdBackgrounds = 0;
+                        dxt_cache_set_skip_bg(false);
+                        async_tex_clear_all();
+                    }
+                    break;
+                case 5:
                     if (input_msg_confirm("Build fast DXT1 texture cache for covers & backgrounds?\nSpeeds up scrolling and restarts.\nSkips images already cached.")) {
                         ui_build_fast_cache();
                     }
                     break;
-                case 5:
+                case 6:
                     if (input_msg_confirm(lang_get(LK_Flush_art_cache_q))) {
                         ui_purge_all_artwork();
                         back_to(0);
                         return;
                     }
                     break;
-                case 6:
+                case 7:
                     if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) {
                         config_save();
                         g_app.show_menu = 37;
@@ -2327,7 +2341,7 @@ static void draw_menu4(bool is_preview, int sel, int scroll) {
 static void draw_menu5(bool is_preview, int sel) {
     int o = page_has_back_row(5) ? 1 : 0;
     bool cart_theme = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE);
-    int cnt = o + 6 + (cart_theme ? 1 : 0);
+    int cnt = o + 7 + (cart_theme ? 1 : 0);
     mskin_begin_page(5, lang_get(LK_Artwork), sel, cnt, s_menu2_last, is_preview);
     char dlval[64];
     const char *dl_lbl = (s_dl_mode == 0) ? lang_get(LK_All)
@@ -2353,6 +2367,7 @@ static void draw_menu5(bool is_preview, int sel) {
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, "SteamGridDB API Key", key_val, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Download_using_CRC_colon), on_off(g_app.cfg.setCRCScan), sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Extract_PSP_backgrounds), on_off(g_app.cfg.setPSPExtractBG), sel == r, NULL, false); r++;
+    mskin_draw_row(r, 92.0f + (float)r * 47.0f, "HD Backgrounds", on_off(g_app.cfg.hdBackgrounds), sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Build Fast Cache", NULL, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Flush Downloaded Cache", NULL, sel == r, NULL, false); r++;
     if (cart_theme) {

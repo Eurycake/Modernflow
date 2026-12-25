@@ -250,6 +250,7 @@ const char *ui_get_cached_logo_path(const GameEntry *g);
 const char *ui_get_cached_wide_cover_path(const GameEntry *g);
 const char *ui_get_effective_bg_path(const GameEntry *g);
 const char *ui_get_deckish_enlarged_path(const GameEntry *g);
+const char *ui_hd_tex_key(const char *path, char *buf, size_t max_len);
 const char *ui_resolve_art_source_preview(const GameEntry *g, int kind, int src, int cover_shape, char *buf, size_t max_len);
 bool ui_is_fast_scrolling(void);
 float ui_intro_dt(void);

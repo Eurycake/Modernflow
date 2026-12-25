@@ -109,6 +109,7 @@ typedef struct {
     int showAll;
     int Adrenaline_roms;
     int Game_Backgrounds;
+    int hdBackgrounds;
     int setMusic;
     int setMusicShuffle;
     int setSwap_X_O_buttons;

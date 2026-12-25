@@ -7,6 +7,7 @@
 #include "platform/vita_db.h"
 #include "platform/vita_net.h"
 #include "platform/async_tex.h"
+#include "platform/dxt_cache.h"
 #include "core/debug_log.h"
 #include "core/types.h"
 #include "core/lang.h"
@@ -134,7 +135,7 @@ int main(int argc, char *argv[]) {
     db_system_init();
     net_init();
     gamedesc_init();
-    async_tex_init(36 * 1024 * 1024);
+    async_tex_init(40 * 1024 * 1024);
     char boot_params[512] = "";
     sys_get_boot_params(boot_params, sizeof(boot_params));
     if (strstr(boot_params, "recovery") != NULL) {
@@ -166,6 +167,7 @@ int main(int argc, char *argv[]) {
     if (cores_th < 0) cores_init();
     BOOT_STEP("cores_start");
     config_init();
+    dxt_cache_set_skip_bg(g_app.cfg.hdBackgrounds != 0);
     BOOT_STEP("config_init");
     lang_load(g_app.cfg.setLanguage);
     BOOT_STEP("lang_load");
@@ -240,7 +242,7 @@ int main(int argc, char *argv[]) {
             draw_active_view_frozen();
             ui_boot_cover_bg();
             gfx_end_frame();
-        } while ((++warm < 3 || !ui_boot_must_ready() || async_tex_pending_count() > 0) && sys_get_time_ms() - warm_t0 < 3000);
+        } while ((++warm < 3 || !ui_boot_must_ready()) && sys_get_time_ms() - warm_t0 < 2000);
         ui_views_reset_for_style_change(); /* the animation starts from its first frame */
     }
     BOOT_STEP("main_screen_ready");
@@ -371,9 +373,9 @@ int main(int argc, char *argv[]) {
         } else if (async_tex_set_burst(false), !ui_boot_anim_done()) {
             async_tex_tick_ex(1, 128 * 1024);
         } else if (ui_is_fast_scrolling()) {
-            async_tex_tick_ex(0, 0);
+            async_tex_tick_ex(1, 256 * 1024);
         } else {
-            async_tex_tick(1);
+            async_tex_tick_ex(2, 512 * 1024);
             ui_category_preloader_tick();
         }
         uint64_t t_mu0 = sys_get_time_ms();
@@ -424,7 +426,9 @@ int main(int argc, char *argv[]) {
         uint64_t t_d0 = sys_get_time_ms();
         last_upd_ms = (uint32_t)(t_d0 - t_u0);
         gfx_begin_frame();
-        ui_set_no_resolve(ui_is_fast_scrolling());
+        bool fast_scr = ui_is_fast_scrolling();
+        ui_set_no_resolve(fast_scr);
+        async_tex_set_defer_requests(g_ui.fling.active);
         if (g_app.show_menu != 0) {
             if (is_game_menu(g_app.show_menu)) menus_game_draw();
             else menus_settings_draw();
@@ -441,6 +445,7 @@ int main(int argc, char *argv[]) {
             mskin_dd_draw();
         }
         ui_set_no_resolve(false);
+        async_tex_set_defer_requests(false);
         mskin_bgimp_draw();
         ui_boot_wait_draw();
         uint64_t t_e0 = sys_get_time_ms();

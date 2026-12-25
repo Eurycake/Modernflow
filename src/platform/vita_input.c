@@ -56,7 +56,7 @@ void input_update(bool swap_xo) {
             s_rep_next[bit] = now + 320;
         } else if ((s_in.buttons & m) && now >= s_rep_next[bit]) {
             s_in.repeated |= m;
-            s_rep_next[bit] = now + 75;
+            s_rep_next[bit] = now + 115;
         }
     }
     lang_set_swap_xo(swap_xo);

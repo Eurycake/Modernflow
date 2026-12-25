@@ -1,3 +1,28 @@
+## v0.6.4 - 2026-12-26
+
+Apparently most of you hated the loading screen, so I removed it. Covers now load as you scroll, so browsing stays mostly 60 FPS with occasional dips to 30-50 FPS.
+
+- **No more loading screen:** removed the `"Loading games..."` chunk popup on category switches and 200-game boundaries.
+- **HD backgrounds & enlarged art are back** (default ON under **Settings > Artwork > HD Backgrounds**). Normal covers stay fast in DXT1, and you can download extra wallpapers separately.
+- **Faster startup:** boot only waits for the first visible screen instead of a 200-game chunk.
+- **Better preloading:** preloads covers and logos around where you stop (`24` ahead/behind), plus next category (`20`), previous category (`12`), and Recents (`8`).
+- **Smoother scrolling:** slower max scroll speed (`115 ms` repeat, smaller touch fling), skipped disk lookups and heavy preloading while scrolling, `2 ms`/frame idle preload budget, `4` worker threads, and `40 MB` VRAM cap.
+
+## v0.6.3 - 2026-12-25
+
+### What's New
+- **ReBOX v1.3.0 full-path launch:** Launch arcade games from any ROM folder without moving or copying files into ReBOX's folder.
+- **Set default cartridge art** (Cartridge > Settings > Artwork): Pick a default look per category (`Square`, `Portrait`, `Background`, `Wide`, `Cart Art`, or `Reset to Auto`), applying to unset games or all games.
+- **Game backgrounds as cartridge labels:** Available per category and per game.
+- **Faster restarts & saving:** Saved artwork path indexing (`art_index`), smart Wide artwork fallback, and faster Details/artwork saves.
+- **Clearer Crop & Adjust:** Dimmed cropped-out edges with an accurate preview box and fixed panning past the edge.
+
+### Fixes
+- Fixed the GPU crash and wrapped text stall inside Game Details.
+- Fixed background flickering during chunk loading popups on Flixish and Deckish.
+- Fixed the ~11 second freeze on Deckish startup and when closing Details.
+- Fixed duplicate games from overlapping ROM folders and safer PSP/PS1 scanning.
+
 ## v0.6.2 - 2026-12-22
 
 I sacrificed my balls to make this update possible, and my wife is not happy.

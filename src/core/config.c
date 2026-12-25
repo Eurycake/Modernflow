@@ -143,6 +143,7 @@ static void config_init_defaults(AppConfig *cfg) {
     cfg->showAll = 1;
     cfg->Adrenaline_roms = 5;
     cfg->Game_Backgrounds = 1;
+    cfg->hdBackgrounds = 1;
     cfg->setMusicShuffle = 1;
     cfg->setSwap_X_O_buttons = 0;
     cfg->setAdrPSButton = 0;
@@ -313,6 +314,7 @@ void config_load(void) {
     if (parse_named_int(str, "Cartridge_Pat_Opacity", &tmp) && tmp >= 0 && tmp <= 40) c->cartPatOpacity = tmp;
     if (parse_named_int(str, "Cartridge_Vignette", &tmp) && tmp >= 0 && tmp <= 80) c->cartVignette = tmp;
     if (parse_named_int(str, "Show_Info_Main", &tmp) && (tmp == 0 || tmp == 1)) c->showInfoInMain = tmp;
+    if (parse_named_int(str, "HD_Backgrounds", &tmp) && (tmp == 0 || tmp == 1)) c->hdBackgrounds = tmp;
     for (int v = 0; v < MF_VIEW_COUNT; v++) {
         char kn[32];
         snprintf(kn, sizeof(kn), "Cover_Size_%d", v);
@@ -416,6 +418,7 @@ void config_save(void) {
         "Flixish_BG_Source=%d \n" "Flixish_Wallpaper=%d \n" "Flixish_Cover_Shape=%d \n" "Flixish_Cover_Edge=%d \n"
         "Cartridge_Theme_Mode=%d \n" "Cartridge_Pattern=%d \n" "Cartridge_Pat_Opacity=%d \n" "Cartridge_Vignette=%d \n"
         "Show_Info_Main=%d \n"
+        "HD_Backgrounds=%d \n"
         "Debug_log=%d \n"
         "Startup_Collection=%s",
         c->setReflections, c->setSounds, c->themeColor, c->setBackground, c->setLanguage,
@@ -440,6 +443,7 @@ void config_save(void) {
         c->viewBgMode[5], c->viewWall[5], c->viewCoverShape[5], c->viewCoverEdge[5],
         c->cartThemeMode, c->cartPattern, c->cartPatOpacity, c->cartVignette,
         c->showInfoInMain,
+        c->hdBackgrounds,
         c->debugLog,
         c->startCategory_collection);
     fclose(fp);

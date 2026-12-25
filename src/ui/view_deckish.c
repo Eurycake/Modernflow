@@ -831,8 +831,10 @@ static void view_deckish_draw_impl(void) {
         if (it->is_wide) {
             const char *wcp_use = ui_get_deckish_enlarged_path(g);
             if (wcp_use && wcp_use[0]) {
+                char wcp_key_buf[516];
+                const char *wcp_key = ui_hd_tex_key(wcp_use, wcp_key_buf, sizeof(wcp_key_buf));
                 bool settled = (s_wide_W > 0.70f && fabsf(g_ui.target - g_ui.scroll) < 0.05f && !g_ui.fling.active);
-                vita2d_texture *wc_t = settled ? async_tex_request(wcp_use) : async_tex_get_cached(wcp_use);
+                vita2d_texture *wc_t = settled ? async_tex_request(wcp_key) : async_tex_get_cached(wcp_key);
                 if (wc_t) {
                     using_wide_bg = true;
                     if (s_wide_W > 0.5f) {

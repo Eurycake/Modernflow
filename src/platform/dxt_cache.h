@@ -13,6 +13,11 @@ extern "C" {
 /* Initialize CACHE/dxt1 directory on startup. */
 void dxt_cache_init(void);
 
+/* Skip DXT1 disk caching for BACKGROUNDS/ so full 32-bit RGBA is used. */
+void dxt_cache_set_skip_bg(bool skip);
+bool dxt_cache_get_skip_bg(void);
+bool dxt_cache_is_bg_path(const char *path);
+
 /* True if this image path is eligible for DXT1 disk caching (COVERS/ or BACKGROUNDS/, not LOGOS/). */
 bool dxt_cache_eligible_path(const char *path);
 

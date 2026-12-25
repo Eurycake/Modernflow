@@ -4,9 +4,9 @@
 
 Written in native C (not a Lua fork) and inspired by **RetroFlow Launcher** and **HexFlow Launcher**. If you like RetroFlow's functionality but want a modern look and feel, ModernFlow is for you. Built to stay fast and responsive even with large 3,000+ game libraries thanks to sharded DXT1 caching, saved artwork path indexing, and background asset loading.
 
-- Version: v0.6.3
+- Version: v0.6.4
 - Title ID: `MODFLWC01`
-- App version in the VPK: `00.63`
+- App version in the VPK: `00.64`
 - Language: C, built with VitaSDK
 
 ## Highlights
@@ -38,35 +38,17 @@ Written in native C (not a Lua fork) and inspired by **RetroFlow Launcher** and 
 
 You can change the view, the theme, the cover shape, the background, and the plugins in the settings menu.
 
-## Changes in v0.6.3
+## Changes in v0.6.4
 
-### What's New
-- **Steady 60 FPS target across all themes**, even in large categories.
-- **Much faster saving** when exiting Details, editing games, or downloading artwork.
-- **Smoother Flixish browsing:** game info and playtime load smoothly in the background while you scroll.
-- **Smoother scrolling through big game lists** with less pausing between sections.
-- **Set default cartridge art** (Cartridge theme > Settings > Artwork): pick a default look for each category (**Square, Portrait, Background, Wide, Cart Art, or Reset to Auto**), and choose whether to update only games that aren't set yet or overwrite all of them.
-- **Launch arcade games on ReBOX from any folder:** works with ReBOX v1.3.0 so you don't have to move or copy your arcade ROMs into ReBOX's folder anymore.
-- **Use game backgrounds as cartridge labels:** available in both the new category menu and per-game settings.
+Apparently most of you hated the loading screen, so I removed it. Covers now load as you scroll, so browsing stays mostly 60 FPS with occasional dips to 30-50 FPS.
 
-### What's Fixed
-- **Fixed the long ~11 second freeze** on Deckish startup and when closing the Game Details menu.
-- **Fixed Crop & Adjust stopping cleanly at the edge:** panning back the other way now responds right away instead of getting stuck past the edge.
-- **Fixed duplicate games showing up** when scanning overlapping ROM folders.
-- **More reliable artwork downloads** when grabbing multiple images at once.
-- **Safer PSP/PS1 scanning** so bad or broken game files won't hang the scan.
-- **Cut out unnecessary background reading/saving** in Settings and during startup.
+- **No more loading screen:** switching categories or crossing 200 games is instant now. Fast scrolling shows placeholders and loads where you stop first.
+- **HD backgrounds & enlarged art are back** (default ON under **Settings > Artwork > HD Backgrounds**). Normal tile covers stay fast in DXT1, and you can download extra wallpapers separately.
+- **Faster startup:** only waits for the first screen to be ready.
+- **Better preloading:** preloads covers and logos around where you stop (`24` ahead/behind), plus a few games in the next and previous categories and Recents.
+- **Smoother scrolling:** slower max scroll speed (`115 ms` repeat, toned-down touch fling) and no disk lookups while scrolling.
 
-### Added
-- **Faster restarts:** ModernFlow now remembers where your artwork is saved instead of searching for it again every time you open the app.
-- **Smart Wide artwork fallback:** if a game doesn't have its first wide image, it automatically tries the other wide or hero images available.
-- **Better playtime caching** for larger game libraries.
-
-### Look & Feel
-- **Clearer Crop & Adjust preview:** dims the cropped-out edges and shows a crisp box matching what will actually appear on screen.
-- **Matching Cartridge theme styling** on the new default cartridge art page, with the same icons and button hints.
-
-See `CHANGELOG.md` for full details and all previous releases.
+See `CHANGELOG.md` for full details and previous releases.
 
 ## Install
 
