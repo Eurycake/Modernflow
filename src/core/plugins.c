@@ -380,11 +380,16 @@ bool plugin_remove(MfPluginId id, char *err_buf, int err_max) {
                 out[out_len++] = '\n';
             }
             if (!eol) break;
+            *eol = '\n'; /* cfg is also what gets written as the backup */
             p = eol + 1;
         }
         out[out_len] = '\0';
         if (changed) {
-            sys_write_file_all(bakp, cfg, sz);
+            if (!sys_write_file_all(bakp, cfg, sz)) {
+                free(out); free(cfg);
+                if (err_buf) snprintf(err_buf, (size_t)err_max, "could not back up config.txt");
+                return false;
+            }
             if (!sys_write_file_all(cfgp, out, out_len)) {
                 free(out); free(cfg);
                 if (err_buf) snprintf(err_buf, (size_t)err_max, "could not write config.txt");
@@ -618,6 +623,8 @@ int plugin_autolaunch_select(MfAutoLaunch keep, char *names, int names_max) {
         if (!out) { free(cfg); continue; }
         size_t ol = 0;
         bool changed = false;
+        int prev_total = total;
+        size_t prev_names = names ? strlen(names) : 0;
         char *p = cfg;
         while (*p) {
             char *eol = strchr(p, '\n');
@@ -644,12 +651,17 @@ int plugin_autolaunch_select(MfAutoLaunch keep, char *names, int names_max) {
             if (eol) out[ol++] = '\n';
             changed = changed || pause;
             if (!eol) break;
+            *eol = '\n'; /* cfg is also what gets written as the backup */
             p = eol + 1;
         }
         out[ol] = '\0';
         if (changed) {
-            sys_write_file_all(bakp, cfg, sz);
-            sys_write_file_all(cfgp, out, ol);
+            if (sys_write_file_all(bakp, cfg, sz)) {
+                sys_write_file_all(cfgp, out, ol);
+            } else {
+                total = prev_total;
+                if (names) names[prev_names] = '\0';
+            }
         }
         free(out);
         free(cfg);
