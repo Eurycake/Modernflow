@@ -185,7 +185,8 @@ typedef struct {
     GameList by_apptype[48];
     GameList all_games;
     GameList favorites;
-    GameList recently_played;
+    GameList recently_played;   /* what the views show: recents_all without hidden games */
+    GameList recents_all;
     GameList search_results;
     GameList active_view_list;
     Collection *collections;

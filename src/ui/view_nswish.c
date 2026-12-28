@@ -612,6 +612,10 @@ void view_nswish_draw(void) {
     const GameList *def = &g_app.active_view_list;
     int total = def->count;
     int p = (total > 0) ? (g_app.selected_index + 1) : 1;
+    int rec_n = g_app.recently_played.count;
+    if (rec_n > 5) rec_n = 5;
+    if (g_ui.nsw_rsel > rec_n) g_ui.nsw_rsel = rec_n > 0 ? rec_n : 1;
+    if (g_ui.nsw_focus == 1 && rec_n == 0) g_ui.nsw_focus = 0;
     const GameEntry *focused = NULL;
     if (g_ui.nsw_focus == 1 && g_ui.nsw_rsel >= 1 && g_ui.nsw_rsel <= g_app.recently_played.count) {
         focused = &g_app.recently_played.items[g_ui.nsw_rsel - 1];

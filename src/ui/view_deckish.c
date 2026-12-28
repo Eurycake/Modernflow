@@ -160,9 +160,9 @@ static const GameList *get_secondary_list(int tab, GameList *scratch_list) {
         }
         return scratch_list;
     } else if (tab == 3) {
-        return cache_get_raw_category_list(2);
+        return cache_visible_list(cache_get_raw_category_list(2), scratch_list);
     } else if (tab == 4) {
-        return cache_get_raw_category_list(47);
+        return cache_visible_list(cache_get_raw_category_list(47), scratch_list);
     }
     return &g_app.recently_played;
 }
@@ -981,7 +981,9 @@ static void view_deckish_draw_impl(void) {
     static int s_cached_fav_cnt = 0;
     static int s_cached_fav_total = -1;
     static int s_cached_fav_hid = -1;
+    static unsigned s_cached_fav_gen = 0;
     if (s_cached_fav_total != g_app.all_games.count || s_cached_fav_hid != g_app.cfg.showHidden ||
+        s_cached_fav_gen != cache_hidden_generation() ||
         g_ui.settle <= 1 || g_ui.steam_focus == 1) {
         int fc = 0;
         for (int i = 0; i < g_app.all_games.count; i++) {
@@ -993,6 +995,7 @@ static void view_deckish_draw_impl(void) {
         s_cached_fav_cnt = fc;
         s_cached_fav_total = g_app.all_games.count;
         s_cached_fav_hid = g_app.cfg.showHidden;
+        s_cached_fav_gen = cache_hidden_generation();
     }
     int fav_cnt = s_cached_fav_cnt;
     int wn_cnt = 0;

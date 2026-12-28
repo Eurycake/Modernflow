@@ -245,9 +245,9 @@ static const GameList *get_secondary_list(int tab, GameList *scratch_list) {
         }
         return scratch_list;
     } else if (tab == 3) {
-        return cache_get_raw_category_list(2);
+        return cache_visible_list(cache_get_raw_category_list(2), scratch_list);
     } else if (tab == 4) {
-        return cache_get_raw_category_list(47);
+        return cache_visible_list(cache_get_raw_category_list(47), scratch_list);
     }
     return &g_app.recently_played;
 }

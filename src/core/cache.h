@@ -20,6 +20,7 @@ void cache_load_renamed_games(void);
 void cache_set_renamed_game(const GameEntry *g, const char *new_title);
 void cache_load_hidden_games(void);
 void cache_set_hidden_game(GameEntry *g, bool hidden);
+unsigned cache_hidden_generation(void);
 void cache_apply_category_override(const GameEntry *g, int target_apptype);
 void cache_remove_game_everywhere(const GameEntry *g);
 void cache_load_collections(void);
@@ -35,6 +36,8 @@ bool cache_is_in_collection(int col_idx, const GameEntry *g);
 void cache_rebuild_all_and_favorites(void);
 void cache_rebuild_active_list(void);
 GameList *cache_get_raw_category_list(int showcat);
+/* src without hidden games; scratch is only filled when something has to be left out */
+const GameList *cache_visible_list(const GameList *src, GameList *scratch);
 #ifdef __cplusplus
 }
 #endif

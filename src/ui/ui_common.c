@@ -3306,6 +3306,7 @@ static void sync_game_cover_lists(const GameEntry *src) {
     sync_entry_in_list(&g_app.all_games, src);
     sync_entry_in_list(&g_app.active_view_list, src);
     sync_entry_in_list(&g_app.recently_played, src);
+    sync_entry_in_list(&g_app.recents_all, src);
     sync_entry_in_list(&g_app.favorites, src);
     for (int c = 0; c < g_app.collection_count; c++) {
         sync_entry_in_list(&g_app.collections[c].games, src);

@@ -1,4 +1,5 @@
 ﻿#include "core/config.h"
+#include "core/cache.h"
 #include "core/systems.h"
 #include "core/lang.h"
 #include "platform/vita_sys.h"
@@ -1534,7 +1535,7 @@ const GameList *config_get_whats_new_cached(void) {
     static GameList cache;
     static bool have = false;
     static long sig = -1;
-    long ns = (long)s_new_n * 1000003L + (g_app.cfg.showHidden ? 1 : 0);
+    long ns = (long)s_new_n * 1000003L + (g_app.cfg.showHidden ? 1 : 0) + (long)cache_hidden_generation() * 2L;
     for (int t = 0; t < 48; t++) ns = ns * 31 + g_app.by_apptype[t].count + (long)(uintptr_t)g_app.by_apptype[t].items;
     if (!have) { gamelist_init(&cache); have = true; sig = -1; }
     if (ns != sig) {
