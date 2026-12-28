@@ -255,7 +255,7 @@ static void rebuild_visible_recents(void) {
     for (int i = 0; i < g_app.recents_all.count; i++) {
         GameEntry *e = &g_app.recents_all.items[i];
         e->is_hidden = is_hidden_record(e->app_type, e->name);
-        if (!e->is_hidden || g_app.cfg.showHidden) gamelist_add(&g_app.recently_played, e);
+        if (!e->is_hidden || config_hidden_visible()) gamelist_add(&g_app.recently_played, e);
     }
 }
 static void mark_hidden(GameList *gl, int app_type, const char *name, bool hidden) {
@@ -921,7 +921,7 @@ GameList *cache_get_raw_category_list(int showcat) {
     return &g_app.all_games;
 }
 const GameList *cache_visible_list(const GameList *src, GameList *scratch) {
-    if (!src || g_app.cfg.showHidden) return src;
+    if (!src || config_hidden_visible()) return src;
     int first = 0;
     while (first < src->count && !src->items[first].is_hidden) first++;
     if (first == src->count) return src;
@@ -947,7 +947,7 @@ void cache_rebuild_active_list(void) {
     if (!src) return;
     for (int i = 0; i < src->count; i++) {
         const GameEntry *g = &src->items[i];
-        if (!g_app.cfg.showHidden && g->is_hidden) continue;
+        if (!config_hidden_visible() && g->is_hidden) continue;
         if (g_app.current_category != 49 && !g_app.cfg.showMissingCovers && !g->has_cover) continue;
         if (g_app.cfg.filterGames == 1 && !g->is_favourite) continue;
         else if (g_app.cfg.filterGames == 2 && !g->is_hidden) continue;

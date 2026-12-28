@@ -1459,7 +1459,7 @@ void menus_settings_update(void) {
         }
     } else if (m == 3) {
         int o = page_has_back_row(3) ? 1 : 0;
-        int cnt = o + 7;
+        int cnt = o + 8;
         nav_list(cnt, 8);
         if (touched_row >= 0 && touched_row < cnt) s_sel = touched_row;
         if (input_cancel_pressed()) { config_save(); back_to(2); return; }
@@ -1480,10 +1480,16 @@ void menus_settings_update(void) {
                 case 4: g_app.show_menu = 30; menus_settings_reset(30); break;
                 case 5:
                     g_app.cfg.showHidden = 1 - g_app.cfg.showHidden;
+                    g_app.hidden_peek = false;
                     cache_rebuild_active_list();
                     config_save();
                     break;
                 case 6:
+                    g_app.cfg.hiddenShortcut = 1 - g_app.cfg.hiddenShortcut;
+                    ui_set_hidden_peek(false);
+                    config_save();
+                    break;
+                case 7:
                     g_app.cfg.showMissingCovers = 1 - g_app.cfg.showMissingCovers;
                     cache_rebuild_active_list();
                     config_save();
@@ -2484,7 +2490,7 @@ void menus_settings_update(void) {
 }
 static void draw_menu3(bool is_preview, int sel) {
     int o = page_has_back_row(3) ? 1 : 0;
-    int cnt = o + 7;
+    int cnt = o + 8;
     mskin_begin_page(3, lang_get(LK_Page_Library_Categories), sel, cnt, s_menu2_last, is_preview);
     char start_lbl[96];
     snprintf(start_lbl, sizeof(start_lbl), "%s",
@@ -2501,6 +2507,7 @@ static void draw_menu3(bool is_preview, int sel) {
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Edit_collections), NULL, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Edit_collection_visibility), NULL, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Show_hidden_games_colon), on_off(g_app.cfg.showHidden), sel == r, NULL, false); r++;
+    mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Hold START: show hidden", on_off(g_app.cfg.hiddenShortcut), sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Show_missing_covers_colon), on_off(g_app.cfg.showMissingCovers), sel == r, NULL, false); r++;
     if (!is_preview) {
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());

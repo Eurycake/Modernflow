@@ -151,6 +151,7 @@ static void config_init_defaults(AppConfig *cfg) {
     cfg->setSwap_X_O_buttons = 0;
     cfg->setAdrPSButton = 0;
     cfg->showHidden = 0;
+    cfg->hiddenShortcut = 0;
     cfg->showCollections = 1;
     cfg->filterGames = 0;
     cfg->showMissingCovers = 1;
@@ -318,6 +319,7 @@ void config_load(void) {
     if (parse_named_int(str, "Cartridge_Vignette", &tmp) && tmp >= 0 && tmp <= 80) c->cartVignette = tmp;
     if (parse_named_int(str, "Show_Info_Main", &tmp) && (tmp == 0 || tmp == 1)) c->showInfoInMain = tmp;
     if (parse_named_int(str, "HD_Backgrounds", &tmp) && (tmp == 0 || tmp == 1)) c->hdBackgrounds = tmp;
+    if (parse_named_int(str, "Hidden_Shortcut", &tmp) && (tmp == 0 || tmp == 1)) c->hiddenShortcut = tmp;
     if (parse_named_int(str, "Art_Sources_Mask", &tmp) && tmp > 0 && tmp <= 15) c->artSourcesMask = tmp;
     if (parse_named_int(str, "Use_RetroFlow_Art", &tmp) && (tmp == 0 || tmp == 1)) c->useRetroFlowArt = tmp;
     for (int v = 0; v < MF_VIEW_COUNT; v++) {
@@ -341,6 +343,7 @@ void config_load(void) {
     if (c->themeColor < 0 || c->themeColor >= MF_COLOR_WHEEL_COUNT) c->themeColor = 17;
     free(str);
 }
+bool config_hidden_visible(void) { return g_app.cfg.showHidden || g_app.hidden_peek; }
 unsigned g_tab_vis_rev = 0;
 void config_save(void) {
     g_tab_vis_rev++;
@@ -424,6 +427,7 @@ void config_save(void) {
         "Cartridge_Theme_Mode=%d \n" "Cartridge_Pattern=%d \n" "Cartridge_Pat_Opacity=%d \n" "Cartridge_Vignette=%d \n"
         "Show_Info_Main=%d \n"
         "HD_Backgrounds=%d \n"
+        "Hidden_Shortcut=%d \n"
         "Art_Sources_Mask=%d \n"
         "Use_RetroFlow_Art=%d \n"
         "Debug_log=%d \n"
@@ -451,6 +455,7 @@ void config_save(void) {
         c->cartThemeMode, c->cartPattern, c->cartPatOpacity, c->cartVignette,
         c->showInfoInMain,
         c->hdBackgrounds,
+        c->hiddenShortcut,
         c->artSourcesMask,
         c->useRetroFlowArt,
         c->debugLog,
@@ -1484,7 +1489,7 @@ static int config_get_whats_new_games_ex(GameList *out, int max_items) {
         const GameList *gl = &g_app.by_apptype[t];
         for (int j = 0; j < gl->count; j++) {
             const GameEntry *g = &gl->items[j];
-            if (g->is_hidden && !g_app.cfg.showHidden) continue;
+            if (g->is_hidden && !config_hidden_visible()) continue;
             if (kidx >= g_app.all_games.count) break;
             char *kp = keys + (size_t)kidx * 300u;
             config_make_game_new_key(g, kp, 300u);
@@ -1535,7 +1540,7 @@ const GameList *config_get_whats_new_cached(void) {
     static GameList cache;
     static bool have = false;
     static long sig = -1;
-    long ns = (long)s_new_n * 1000003L + (g_app.cfg.showHidden ? 1 : 0) + (long)cache_hidden_generation() * 2L;
+    long ns = (long)s_new_n * 1000003L + (config_hidden_visible() ? 1 : 0) + (long)cache_hidden_generation() * 2L;
     for (int t = 0; t < 48; t++) ns = ns * 31 + g_app.by_apptype[t].count + (long)(uintptr_t)g_app.by_apptype[t].items;
     if (!have) { gamelist_init(&cache); have = true; sig = -1; }
     if (ns != sig) {

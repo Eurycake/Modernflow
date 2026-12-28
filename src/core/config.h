@@ -89,6 +89,7 @@ void config_set_art_source(const char *game_id, int kind, int src);
 void config_art_sources_batch(bool on);
 const char *config_art_source_name(int src);
 void config_scan_wallpapers(void);
+bool config_hidden_visible(void); /* the setting is on, or START was held to show them for now */
 bool config_delete_all_data(void);
 #ifdef __cplusplus
 }

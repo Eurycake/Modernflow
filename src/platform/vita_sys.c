@@ -31,6 +31,7 @@
 static bool s_sys_inited = false;
 static bool s_shellutil_inited = false;
 static volatile bool s_suspended = false;
+static volatile bool s_slept = false;
 static SceUID s_pwr_cb = -1;
 static int power_cb(int notifyId, int notifyCount, int powerInfo, void *common) {
     (void)notifyId; (void)notifyCount; (void)common;
@@ -39,6 +40,7 @@ static int power_cb(int notifyId, int notifyCount, int powerInfo, void *common) 
                      SCE_POWER_CB_LOW_BATTERY_SUSPEND |
                      SCE_POWER_CB_THERMAL_SUSPEND)) {
         s_suspended = true;
+        s_slept = true;
         audio_set_suspended(true);
         net_close_idle_connections();
     } else if (powerInfo & (SCE_POWER_CB_SYSTEM_RESUMING |
@@ -95,6 +97,11 @@ void sys_set_overclock(void) {
 }
 void sys_poll_power_events(void) {
     sceKernelCheckCallback();
+}
+bool sys_take_slept(void) {
+    bool r = s_slept;
+    s_slept = false;
+    return r;
 }
 bool sys_is_suspended(void) {
     return s_suspended;

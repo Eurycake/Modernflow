@@ -28,6 +28,8 @@ typedef struct {
 } InputState;
 void input_init(void);
 void input_update(bool swap_xo);
+bool input_start_hold_fired(void);
+uint64_t input_last_activity_ms(void);
 const InputState *input_get(void);
 void input_set_blocked(bool b);
 bool input_pressed(uint32_t mask);

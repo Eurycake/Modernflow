@@ -238,7 +238,7 @@ static const GameList *get_secondary_list(int tab, GameList *scratch_list) {
         gamelist_clear(scratch_list);
         for (int i = 0; i < g_app.all_games.count; i++) {
             if (g_app.all_games.items[i].is_favourite) {
-                if (!g_app.all_games.items[i].is_hidden || g_app.cfg.showHidden) {
+                if (!g_app.all_games.items[i].is_hidden || config_hidden_visible()) {
                     gamelist_add(scratch_list, &g_app.all_games.items[i]);
                 }
             }

@@ -126,6 +126,7 @@ typedef struct {
     int setSwap_X_O_buttons;
     int setAdrPSButton;
     int showHidden;
+    int hiddenShortcut;
     int showCollections;
     int filterGames;
     int showMissingCovers;
@@ -205,6 +206,7 @@ typedef struct {
     char rescan_path[512];     /* newly added folder for mode 4 */
     char rescan_old_path[512]; /* old folder to prune for mode 2/3 */
     bool need_full_restart;
+    bool hidden_peek;          /* hidden games shown for now by holding START; never saved */
 } AppState;
 extern AppState g_app;
 void gamelist_init(GameList *gl);

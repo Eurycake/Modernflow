@@ -1258,7 +1258,7 @@ static int preloader_find_adjacent_cat(int cur_cat, int dir) {
 }
 static bool preloader_entry_visible(const GameEntry *g) {
     if (!g) return false;
-    if (!g_app.cfg.showHidden && g->is_hidden) return false;
+    if (!config_hidden_visible() && g->is_hidden) return false;
     if (!g_app.cfg.showMissingCovers && !g->has_cover) return false;
     return true;
 }
@@ -4830,6 +4830,21 @@ static int find_entry_in_list(const GameList *gl, const char *name, const char *
         }
     }
     return -1;
+}
+void ui_set_hidden_peek(bool on) {
+    if (g_app.hidden_peek == on) return;
+    char name_cp[256] = "", path_cp[512] = "";
+    if (g_app.selected_index >= 0 && g_app.selected_index < g_app.active_view_list.count) {
+        const GameEntry *g = &g_app.active_view_list.items[g_app.selected_index];
+        snprintf(name_cp, sizeof(name_cp), "%s", g->name);
+        snprintf(path_cp, sizeof(path_cp), "%s", g->game_path);
+    }
+    g_app.hidden_peek = on;
+    g_ui.fling.active = false;
+    cache_rebuild_active_list();
+    int idx = find_entry_in_list(&g_app.active_view_list, name_cp, path_cp);
+    if (idx >= 0) g_app.selected_index = idx;
+    g_ui.grid_p = g_app.selected_index + 1;
 }
 bool ui_open_game_details(const GameEntry *g) {
     if (!g || (!g->name[0] && !g->game_path[0])) return false;

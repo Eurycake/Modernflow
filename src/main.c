@@ -16,6 +16,7 @@
 #include "core/config.h"
 #include "core/cache.h"
 #include "core/plugins.h"
+#include "core/hidden_mode.h"
 #include "scanner/scanner.h"
 #include "scanner/launcher.h"
 #include "scanner/gamedesc.h"
@@ -424,6 +425,22 @@ int main(int argc, char *argv[]) {
                 ui_views_reset_for_style_change();
             }
             ui_boot_preload();
+        }
+        bool woke_up = sys_take_slept();
+        if (g_app.hidden_peek) {
+            if (woke_up || input_start_hold_fired() || hidden_idle_expired(input_last_activity_ms(), sys_get_time_ms())) {
+                /* close a game's menu first, so it can't act on another game */
+                if (is_game_menu(g_app.show_menu)) {
+                    g_app.show_menu = 0;
+                    menus_game_reset(0);
+                }
+                mskin_dd_close();
+                ui_set_hidden_peek(false);
+            }
+        } else if (input_start_hold_fired() && !g_app.cfg.showHidden && g_app.show_menu == 0 &&
+                   !mskin_dd_is_open() && !boot_busy && ui_boot_anim_done()) {
+            audio_play_click();
+            ui_set_hidden_peek(true);
         }
         uint64_t t_u0 = sys_get_time_ms();
         sync_menu_transition(&prev_menu);

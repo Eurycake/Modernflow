@@ -153,7 +153,7 @@ static const GameList *get_secondary_list(int tab, GameList *scratch_list) {
         gamelist_clear(scratch_list);
         for (int i = 0; i < g_app.all_games.count; i++) {
             if (g_app.all_games.items[i].is_favourite) {
-                if (!g_app.all_games.items[i].is_hidden || g_app.cfg.showHidden) {
+                if (!g_app.all_games.items[i].is_hidden || config_hidden_visible()) {
                     gamelist_add(scratch_list, &g_app.all_games.items[i]);
                 }
             }
@@ -982,19 +982,19 @@ static void view_deckish_draw_impl(void) {
     static int s_cached_fav_total = -1;
     static int s_cached_fav_hid = -1;
     static unsigned s_cached_fav_gen = 0;
-    if (s_cached_fav_total != g_app.all_games.count || s_cached_fav_hid != g_app.cfg.showHidden ||
+    if (s_cached_fav_total != g_app.all_games.count || s_cached_fav_hid != config_hidden_visible() ||
         s_cached_fav_gen != cache_hidden_generation() ||
         g_ui.settle <= 1 || g_ui.steam_focus == 1) {
         int fc = 0;
         for (int i = 0; i < g_app.all_games.count; i++) {
             if (g_app.all_games.items[i].is_favourite &&
-                (!g_app.all_games.items[i].is_hidden || g_app.cfg.showHidden)) {
+                (!g_app.all_games.items[i].is_hidden || config_hidden_visible())) {
                 fc++;
             }
         }
         s_cached_fav_cnt = fc;
         s_cached_fav_total = g_app.all_games.count;
-        s_cached_fav_hid = g_app.cfg.showHidden;
+        s_cached_fav_hid = config_hidden_visible();
         s_cached_fav_gen = cache_hidden_generation();
     }
     int fav_cnt = s_cached_fav_cnt;

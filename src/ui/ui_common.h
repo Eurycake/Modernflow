@@ -347,6 +347,7 @@ void ui_draw_cropped_tex(const vita2d_texture *tex, float x, float y, float w, f
 void ui_draw_logo_cropped(const GameEntry *g, const vita2d_texture *tex, float x, float y, float w, float h, unsigned int tint);
 void ui_draw_compat_pill(float ix, float iy, float dw, float dh, const GameEntry *g, uint8_t alpha);
 void ui_draw_fav_pill(float ix, float iy, float dw, float dh, const GameEntry *g, uint8_t alpha, const char *corner);
+void ui_set_hidden_peek(bool on);
 void ui_draw_new_badge(float ix, float iy, float dw, float dh, const GameEntry *g, float alpha);
 void ui_ps5_track_new_game_view(const GameEntry *focused, bool force_clear);
 bool ui_focus_game_by_new_key(const char *new_key);

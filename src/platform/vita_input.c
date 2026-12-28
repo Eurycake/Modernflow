@@ -11,6 +11,7 @@
 #include <psp2/system_param.h>
 #include <psp2/common_dialog.h>
 #include "core/lang.h"
+#include "core/hidden_mode.h"
 #include "ui/keyboard.h"
 #include "ui/ui_common.h"
 #include <stdio.h>
@@ -26,6 +27,11 @@ void input_init(void) {
 }
 static bool s_blocked = false;
 void input_set_blocked(bool b) { s_blocked = b; }
+static HoldTap s_start_hold;
+static bool s_start_fired = false;
+static uint64_t s_last_activity = 0;
+bool input_start_hold_fired(void) { return s_start_fired; }
+uint64_t input_last_activity_ms(void) { return s_last_activity; }
 void input_update(bool swap_xo) {
     SceCtrlData pad;
     memset(&pad, 0, sizeof(pad));
@@ -46,10 +52,19 @@ void input_update(bool swap_xo) {
         dir = horiz ? (ax > lim ? h : 0) : (ay > lim ? v : 0);
         s_in.buttons |= dir;
     }
+    uint64_t now = sys_get_time_ms();
+    if (s_in.buttons || abs(s_in.rx) > 40 || abs(s_in.ry) > 40) s_last_activity = now;
+    s_start_fired = false;
+    if (g_app.cfg.hiddenShortcut) {
+        /* a short press reaches the menus as START on release */
+        HoldEvent hold = hold_tap_update(&s_start_hold, (pad.buttons & SCE_CTRL_START) != 0, now);
+        s_start_fired = (hold == HOLD_FIRED) && !s_blocked;
+        s_in.buttons &= ~(uint32_t)SCE_CTRL_START;
+        if (hold == HOLD_TAP) s_in.buttons |= SCE_CTRL_START;
+    }
     s_in.pressed  = s_in.buttons & ~s_in.prev_buttons;
     s_in.released = ~s_in.buttons & s_in.prev_buttons;
     s_in.repeated = s_in.pressed;
-    uint64_t now = sys_get_time_ms();
     for (int bit = 0; bit < 32; bit++) {
         uint32_t m = 1U << bit;
         if (s_in.pressed & m) {
@@ -76,6 +91,7 @@ void input_update(bool swap_xo) {
     s_in.touch_dx = 0;
     s_in.touch_dy = 0;
     if (td.reportNum > 0) {
+        s_last_activity = now;
         int tx = (int)((float)td.report[0].x * (float)SCREEN_W / 1920.0f);
         int ty = (int)((float)td.report[0].y * (float)SCREEN_H / 1088.0f);
         if (!prev_down) {
