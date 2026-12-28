@@ -915,7 +915,7 @@ static void draw_dk_grid_footer(const GameList *def, int total) {
         float p3w = (float)gfx_text_width("SELECT", 12) + 16.0f;
         float p4w = (float)gfx_text_width("START", 12) + 16.0f;
         float p5w = 24.0f;
-        float l1w = (float)gfx_text_width("Showcase", 13);
+        float l1w = (float)gfx_text_width(lang_get(LK_Showcase), 13);
         float l2w = (float)gfx_text_width(lang_get(LK_Category), 13);
         float l3w = (float)gfx_text_width(lang_get(LK_Search), 13);
         float l4w = (float)gfx_text_width(lang_get(LK_Menu), 13);
@@ -925,7 +925,7 @@ static void draw_dk_grid_footer(const GameList *def, int total) {
         float hx = floorf((SCREEN_W - tot) * 0.5f);
         ui_ps5_round_rect(hx, py, hx + p1w, py + ph, 12, pill_bg);
         if (g_ui_assets.btn_o) gfx_draw_image_scaled(g_ui_assets.btn_o, hx + 4.0f, py + 4.0f, 16.0f, 16.0f, white);
-        gfx_draw_text(hx + p1w + g1, ty, 13, lbl_col, "Showcase");
+        gfx_draw_text(hx + p1w + g1, ty, 13, lbl_col, lang_get(LK_Showcase));
         g_ui.pill_hits[5] = (UiHitRect){(int)(hx - 4), (int)fy, (int)(hx + p1w + g1 + l1w + 4), 544, 5};
         hx += p1w + g1 + l1w + g2;
         ui_ps5_round_rect(hx, py, hx + p2w, py + ph, 6, pill_bg);
@@ -945,7 +945,7 @@ static void draw_dk_grid_footer(const GameList *def, int total) {
         hx += p4w + g1 + l4w + g2;
         ui_ps5_round_rect(hx, py, hx + p5w, py + ph, 12, pill_bg);
         if (g_ui_assets.btn_triangle) gfx_draw_image_scaled(g_ui_assets.btn_triangle, hx + 4.0f, py + 4.0f, 16.0f, 16.0f, white);
-        gfx_draw_text(hx + p5w + g1, ty, 13, lbl_col, "Details");
+        gfx_draw_text(hx + p5w + g1, ty, 13, lbl_col, lang_get(LK_Details));
         g_ui.pill_hits[2] = (UiHitRect){(int)(hx - 4), (int)fy, (int)(hx + p5w + g1 + l5w + 4), 544, 2};
         return;
     }
@@ -1301,6 +1301,9 @@ static void draw_xg_sidebar(void) {
     s_xg_side_items[s_xg_side_count] = (XgSideItem){3, 0, "", -1, y, y + 30};
     snprintf(s_xg_side_items[s_xg_side_count].label, 128, "%s", lang_get(LK_Files));
     s_xg_side_count++; y += 32;
+    s_xg_side_items[s_xg_side_count] = (XgSideItem){6, 0, "", -1, y, y + 30};
+    snprintf(s_xg_side_items[s_xg_side_count].label, 128, "%s", lang_get(LK_Media));
+    s_xg_side_count++; y += 32;
     s_xg_side_items[s_xg_side_count] = (XgSideItem){4, 0, "", -1, y, y + 30};
     snprintf(s_xg_side_items[s_xg_side_count].label, 128, "%s", lang_get(LK_Settings));
     s_xg_side_count++; y += 32;
@@ -1373,7 +1376,7 @@ static void draw_xg_sidebar(void) {
     }
     if (s_st_valid) {
         gfx_fill_rect(16, 430, XG_SB_W - 32, 1, c_line);
-        gfx_draw_text(26, 440, 20, white, "Storage");
+        gfx_draw_text(26, 440, 20, white, lang_get(LK_Storage));
         gfx_draw_text(26, 464, 20, c_sub, s_st_free_txt);
         draw_xg_ring((float)(XG_SB_W - 48), 462.0f, s_st_pct);
     }
@@ -1652,9 +1655,11 @@ static void activate_xg_side_item(const XgSideItem *it) {
         if (it->cat != g_app.current_category) ui_grid_goto_category(it->cat);
         g_ui.xg_side_focus = false;
     } else if (it->kind == 2) {
-        ui_launch_default_app_at("store", 24.0f, 160.0f, 224.0f, 206.0f, true);
+        ui_launch_default_app_at("store", 24.0f, (float)it->y1, 224.0f, (float)it->y2, true);
     } else if (it->kind == 3) {
-        ui_launch_default_app_at("files", 24.0f, 206.0f, 224.0f, 252.0f, true);
+        ui_launch_default_app_at("files", 24.0f, (float)it->y1, 224.0f, (float)it->y2, true);
+    } else if (it->kind == 6) {
+        ui_launch_default_app_at("media", 24.0f, (float)it->y1, 224.0f, (float)it->y2, true);
     } else if (it->kind == 4) {
         g_app.show_menu = 2;
     } else if (it->kind == 5) {
@@ -1664,16 +1669,16 @@ static void activate_xg_side_item(const XgSideItem *it) {
 }
 static bool handle_grid_top_input(void) {
     if (input_pressed(SCE_CTRL_LEFT)) {
-        if (g_ui.top > 1) { g_ui.top--; audio_play_click(); }
+        if (g_ui.top > 5) { g_ui.top--; audio_play_click(); }
     } else if (input_pressed(SCE_CTRL_RIGHT)) {
-        if (g_ui.top < 5) { g_ui.top++; audio_play_click(); }
+        if (g_ui.top < 6) { g_ui.top++; audio_play_click(); }
     } else if (input_pressed(SCE_CTRL_DOWN)) {
         g_ui.top = 0;
         g_ui.gtab = true;
         audio_play_click();
     } else if (input_accept_pressed()) {
-        if (g_ui.top == 4) { ui_open_search(); }
-        else if (g_ui.top == 5) { g_app.show_menu = 2; audio_play_click(); }
+        if (g_ui.top == 5) { ui_open_search(); }
+        else if (g_ui.top == 6) { g_app.show_menu = 2; audio_play_click(); }
     }
     return true;
 }
@@ -1708,7 +1713,7 @@ static bool handle_grid_tabs_input(void) {
     } else if (input_pressed(SCE_CTRL_DOWN)) {
         g_ui.gtab = false; audio_play_click();
     } else if (input_pressed(SCE_CTRL_UP)) {
-        g_ui.gtab = false; g_ui.top = 1; audio_play_click();
+        g_ui.gtab = false; g_ui.top = 5; audio_play_click();
     } else if (input_accept_pressed()) {
         audio_play_click();
         ui_grid_goto_category(tabs[g_ui.gtab_i].showcat);

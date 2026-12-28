@@ -259,8 +259,8 @@ static void apply_user_metadata_to_entry(GameEntry *g) {
         }
     }
 }
-void mf_boot_mark(const char *name); /* boot timing */
-/* the saved game list is read on its own thread while the other startup steps run */
+void mf_boot_mark(const char *name);
+
 static SceUID s_pre_thread = -1;
 static uint8_t *s_pre_bin = NULL;
 static size_t s_pre_sz = 0;

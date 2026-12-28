@@ -147,9 +147,43 @@ void gfx_shutdown(void) {
     flush_pending_frees();
     vita2d_fini();
 }
+static volatile bool s_gxm_need_recovery = false;
+void gfx_mark_gpu_recovery(void) {
+    s_gxm_need_recovery = true;
+}
+int __real_sceGxmReserveFragmentDefaultUniformBuffer(SceGxmContext *context, void **uniformBuffer);
+int __wrap_sceGxmReserveFragmentDefaultUniformBuffer(SceGxmContext *context, void **uniformBuffer) {
+    if (uniformBuffer) *uniformBuffer = NULL;
+    int rc = __real_sceGxmReserveFragmentDefaultUniformBuffer(context, uniformBuffer);
+    if (rc != SCE_OK) {
+        if (uniformBuffer) *uniformBuffer = NULL;
+        s_gxm_need_recovery = true;
+    }
+    return rc;
+}
+int __real_sceGxmReserveVertexDefaultUniformBuffer(SceGxmContext *context, void **uniformBuffer);
+int __wrap_sceGxmReserveVertexDefaultUniformBuffer(SceGxmContext *context, void **uniformBuffer) {
+    if (uniformBuffer) *uniformBuffer = NULL;
+    int rc = __real_sceGxmReserveVertexDefaultUniformBuffer(context, uniformBuffer);
+    if (rc != SCE_OK) {
+        if (uniformBuffer) *uniformBuffer = NULL;
+        s_gxm_need_recovery = true;
+    }
+    return rc;
+}
+int __real_sceGxmSetUniformDataF(void *uniformBuffer, const SceGxmProgramParameter *parameter,
+                                 unsigned int componentOffset, unsigned int componentCount,
+                                 const float *sourceData);
+int __wrap_sceGxmSetUniformDataF(void *uniformBuffer, const SceGxmProgramParameter *parameter,
+                                 unsigned int componentOffset, unsigned int componentCount,
+                                 const float *sourceData) {
+    if (!uniformBuffer) return SCE_GXM_ERROR_INVALID_POINTER;
+    return __real_sceGxmSetUniformDataF(uniformBuffer, parameter, componentOffset, componentCount, sourceData);
+}
 void gfx_begin_frame(void) {
     flush_pending_frees();
-    if (vita2d_pool_free_space() < 3 * 1024 * 1024) {
+    if (s_gxm_need_recovery || vita2d_pool_free_space() < 3 * 1024 * 1024) {
+        s_gxm_need_recovery = false;
         vita2d_wait_rendering_done();
         vita2d_pool_reset();
     }
@@ -500,8 +534,7 @@ void gfx_set_active_font(MfFontId id) {
 void gfx_set_font_by_lang(const char *lang_code) {
     if (!lang_code) { gfx_set_active_font(FONT_MAIN); return; }
     if (strcmp(lang_code, "CN_S") == 0) gfx_set_active_font(FONT_CJK_SC);
-    else if (strcmp(lang_code, "CN_T") == 0 || strcmp(lang_code, "JA") == 0 || strcmp(lang_code, "JA_ryu") == 0)
-        gfx_set_active_font(FONT_CJK_TC);
+    else if (strcmp(lang_code, "CN_T") == 0) gfx_set_active_font(FONT_CJK_TC);
     else if (strcmp(lang_code, "KO") == 0) gfx_set_active_font(FONT_CJK_KR);
     else gfx_set_active_font(FONT_MAIN);
 }
@@ -609,12 +642,76 @@ void gfx_fit_text(char *out, size_t out_sz, const char *text, unsigned int size,
     }
     snprintf(out, out_sz, "...");
 }
+static uint32_t next_utf8_cp(const char *s, size_t *step) {
+    const unsigned char *p = (const unsigned char *)s;
+    if (p[0] < 0x80) { *step = 1; return p[0]; }
+    if ((p[0] & 0xE0) == 0xC0 && (p[1] & 0xC0) == 0x80) {
+        *step = 2;
+        return ((uint32_t)(p[0] & 0x1F) << 6) | (p[1] & 0x3F);
+    }
+    if ((p[0] & 0xF0) == 0xE0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) {
+        *step = 3;
+        return ((uint32_t)(p[0] & 0x0F) << 12) | ((uint32_t)(p[1] & 0x3F) << 6) | (p[2] & 0x3F);
+    }
+    if ((p[0] & 0xF8) == 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) {
+        *step = 4;
+        return ((uint32_t)(p[0] & 0x07) << 18) | ((uint32_t)(p[1] & 0x3F) << 12) | ((uint32_t)(p[2] & 0x3F) << 6) | (p[3] & 0x3F);
+    }
+    *step = 1;
+    return p[0];
+}
+static bool is_cjk_cp(uint32_t cp) {
+    return (cp >= 0x3000 && cp <= 0x30FF) ||
+           (cp >= 0x3400 && cp <= 0x9FFF) ||
+           (cp >= 0xAC00 && cp <= 0xD7AF) ||
+           (cp >= 0xF900 && cp <= 0xFAFF) ||
+           (cp >= 0xFF00 && cp <= 0xFFEF);
+}
+static size_t fit_utf8_chars_width(const char *s, unsigned int size, float max_w) {
+    size_t len = 0;
+    size_t best = 0;
+    char tmp[512];
+    while (s[len] && s[len] != '\n') {
+        size_t st = 1;
+        next_utf8_cp(s + len, &st);
+        if (len + st >= sizeof(tmp)) break;
+        memcpy(tmp + len, s + len, st);
+        tmp[len + st] = '\0';
+        if (len > 0 && (float)gfx_text_width(tmp, size) > max_w) break;
+        len += st;
+        best = len;
+    }
+    return best > 0 ? best : len;
+}
+static bool text_has_cjk(const char *s) {
+    if (!s) return false;
+    while (*s) {
+        size_t st = 1;
+        uint32_t cp = next_utf8_cp(s, &st);
+        if (is_cjk_cp(cp)) return true;
+        s += st;
+    }
+    return false;
+}
 int gfx_wrap2(const char *text, unsigned int size, float max_w, char *line1, size_t s1, char *line2, size_t s2) {
     if (line1 && s1 > 0) line1[0] = '\0';
     if (line2 && s2 > 0) line2[0] = '\0';
     if (!text || !text[0]) return 0;
     if ((float)gfx_text_width(text, size) <= max_w) {
         snprintf(line1, s1, "%s", text);
+        return 1;
+    }
+    if (text_has_cjk(text) && !strchr(text, ' ')) {
+        size_t cut = fit_utf8_chars_width(text, size, max_w);
+        if (cut == 0) { gfx_fit_text(line1, s1, text, size, max_w); return 1; }
+        size_t c1 = cut < (s1 - 1) ? cut : (s1 - 1);
+        memcpy(line1, text, c1);
+        line1[c1] = '\0';
+        const char *rem = text + cut;
+        if (*rem) {
+            gfx_fit_text(line2, s2, rem, size, max_w);
+            return 2;
+        }
         return 1;
     }
     char copy[512];
@@ -646,6 +743,19 @@ int gfx_wrap2(const char *text, unsigned int size, float max_w, char *line1, siz
         p = sp ? (sp + 1) : (p + strlen(p));
     }
     if (!l1[0]) {
+        if (text_has_cjk(text)) {
+            size_t cut = fit_utf8_chars_width(text, size, max_w);
+            if (cut > 0) {
+                size_t c1 = cut < (s1 - 1) ? cut : (s1 - 1);
+                memcpy(line1, text, c1);
+                line1[c1] = '\0';
+                if (text[cut]) {
+                    gfx_fit_text(line2, s2, text + cut, size, max_w);
+                    return 2;
+                }
+                return 1;
+            }
+        }
         gfx_fit_text(line1, s1, text, size, max_w);
         return 1;
     }
@@ -730,7 +840,31 @@ int gfx_draw_text_wrapped(float x, float y, float max_w, float line_h, unsigned 
         char cand[512];
         if (line[0]) snprintf(cand, sizeof(cand), "%s %s", line, word);
         else snprintf(cand, sizeof(cand), "%s", word);
-        if (line[0] && (float)gfx_text_width(cand, size) > max_w) {
+        if ((float)gfx_text_width(word, size) > max_w && text_has_cjk(word)) {
+            if (line[0] && (max_lines <= 0 || drawn < max_lines)) {
+                if (can_cache && cn < WC_MAX_LINES) snprintf(s_wc_lines[cn++], sizeof(s_wc_lines[0]), "%s", line);
+                gfx_draw_text(x, y + drawn * line_h, size, color, line);
+                drawn++;
+                line[0] = '\0';
+            }
+            const char *wp = word;
+            while (*wp && (max_lines <= 0 || drawn < max_lines)) {
+                size_t cut = fit_utf8_chars_width(wp, size, max_w);
+                if (cut == 0) break;
+                char chunk[512];
+                size_t cl = cut < (sizeof(chunk) - 1) ? cut : (sizeof(chunk) - 1);
+                memcpy(chunk, wp, cl);
+                chunk[cl] = '\0';
+                wp += cut;
+                if (*wp) {
+                    if (can_cache && cn < WC_MAX_LINES) snprintf(s_wc_lines[cn++], sizeof(s_wc_lines[0]), "%s", chunk);
+                    gfx_draw_text(x, y + drawn * line_h, size, color, chunk);
+                    drawn++;
+                } else {
+                    snprintf(line, sizeof(line), "%s", chunk);
+                }
+            }
+        } else if (line[0] && (float)gfx_text_width(cand, size) > max_w) {
             if (can_cache && cn < WC_MAX_LINES) snprintf(s_wc_lines[cn++], sizeof(s_wc_lines[0]), "%s", line);
             gfx_draw_text(x, y + drawn * line_h, size, color, line);
             drawn++;

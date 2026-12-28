@@ -19,6 +19,12 @@ extern "C" {
 #define MF_TITLES_DIR     "ux0:/data/ModernFlow/TITLES"
 #define MF_COLLECTIONS_DIR "ux0:/data/ModernFlow/COLLECTIONS"
 #define MF_DATABASES_DIR  "ux0:/data/ModernFlow/DATABASES"
+#define MF_RETROFLOW_DIR  "ux0:/data/RetroFlow"
+#define ART_DL_SGDB       (1 << 0)
+#define ART_DL_HEXFLOW    (1 << 1)
+#define ART_DL_LIBRETRO   (1 << 2)
+#define ART_DL_LAUNCHBOX  (1 << 3)
+#define ART_DL_DEFAULT    (ART_DL_SGDB | ART_DL_HEXFLOW)
 #define MF_COLOR_WHEEL_COUNT 19
 #define MF_VIEW_COUNT 6
 #define MF_START_CAT_LAST_PLAYED 49
@@ -47,7 +53,10 @@ typedef enum {
     ART_SRC_HERO4     = 13,
     ART_SRC_HERO5     = 14,
     ART_SRC_CART_LB   = 15,
-    ART_SRC_BG_CART   = 16
+    ART_SRC_BG_CART   = 16,
+    ART_SRC_LIBRETRO  = 17,
+    ART_SRC_HEXFLOW   = 18,
+    ART_SRC_LAUNCHBOX = 19
 } ArtSource;
 typedef struct {
     char name[256];
@@ -110,6 +119,8 @@ typedef struct {
     int Adrenaline_roms;
     int Game_Backgrounds;
     int hdBackgrounds;
+    int artSourcesMask;
+    int useRetroFlowArt;
     int setMusic;
     int setMusicShuffle;
     int setSwap_X_O_buttons;
@@ -188,6 +199,10 @@ typedef struct {
     int show_menu;
     bool running;
     bool need_rescan;
+    int rescan_mode;           /* 0/1=full, 2=system, 3=auto-detect, 4=add single folder */
+    int rescan_apptype;        /* app_type for mode 2/4 (-1 = Auto-Detect in mode 4) */
+    char rescan_path[512];     /* newly added folder for mode 4 */
+    char rescan_old_path[512]; /* old folder to prune for mode 2/3 */
     bool need_full_restart;
 } AppState;
 extern AppState g_app;

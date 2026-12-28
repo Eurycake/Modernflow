@@ -2,6 +2,8 @@
 #include <psp2/vshbridge.h>
 #include "platform/vita_sys.h"
 #include "platform/vita_zip.h"
+#include "platform/vita_audio.h"
+#include "platform/vita_net.h"
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/clib.h>
@@ -28,6 +30,26 @@
 #include <ctype.h>
 static bool s_sys_inited = false;
 static bool s_shellutil_inited = false;
+static volatile bool s_suspended = false;
+static SceUID s_pwr_cb = -1;
+static int power_cb(int notifyId, int notifyCount, int powerInfo, void *common) {
+    (void)notifyId; (void)notifyCount; (void)common;
+    /* Ignore APP_SUSPEND so LiveArea switches cannot freeze. */
+    if (powerInfo & (SCE_POWER_CB_SYSTEM_SUSPEND |
+                     SCE_POWER_CB_LOW_BATTERY_SUSPEND |
+                     SCE_POWER_CB_THERMAL_SUSPEND)) {
+        s_suspended = true;
+        audio_set_suspended(true);
+        net_close_idle_connections();
+    } else if (powerInfo & (SCE_POWER_CB_SYSTEM_RESUMING |
+                            SCE_POWER_CB_SYSTEM_RESUME |
+                            SCE_POWER_CB_AFTER_SYSTEM_RESUME |
+                            SCE_POWER_CB_APP_RESUME)) {
+        s_suspended = false;
+        audio_set_suspended(false);
+    }
+    return 0;
+}
 void sys_init(void) {
     if (s_sys_inited) return;
     s_sys_inited = true;
@@ -47,10 +69,19 @@ void sys_init(void) {
     sceCommonDialogSetConfigParam(&cd_param);
     sceShellUtilInitEvents(0);
     s_shellutil_inited = true;
+    s_pwr_cb = sceKernelCreateCallback("mf_pwr_cb", 0, power_cb, NULL);
+    if (s_pwr_cb >= 0) {
+        scePowerRegisterCallback(s_pwr_cb);
+    }
     sys_set_overclock();
 }
 void sys_shutdown(void) {
     if (!s_sys_inited) return;
+    if (s_pwr_cb >= 0) {
+        scePowerUnregisterCallback(s_pwr_cb);
+        sceKernelDeleteCallback(s_pwr_cb);
+        s_pwr_cb = -1;
+    }
     sceAppUtilShutdown();
     s_sys_inited = false;
 }
@@ -61,6 +92,12 @@ void sys_set_overclock(void) {
     scePowerSetBusClockFrequency(222);
     scePowerSetGpuClockFrequency(222);
     scePowerSetGpuXbarClockFrequency(166);
+}
+void sys_poll_power_events(void) {
+    sceKernelCheckCallback();
+}
+bool sys_is_suspended(void) {
+    return s_suspended;
 }
 uint64_t sys_get_time_ms(void) {
     return sceKernelGetProcessTimeWide() / 1000ULL;
@@ -77,7 +114,7 @@ void sys_get_boot_params(char *out, size_t max_len) {
         snprintf(out, max_len, "%s", buf);
     }
 }
-/* drawn every frame: ask the system at most once a second */
+
 static int s_bat_pct = 100;
 static bool s_bat_chg = false;
 static void battery_refresh(void) {
@@ -98,7 +135,7 @@ bool sys_is_battery_charging(void) {
     return s_bat_chg;
 }
 int sys_get_model(void) {
-    static int model = -1; /* cannot change while running */
+    static int model = -1;
     if (model < 0) model = vshSblAimgrIsDolce() ? 2 : 0;
     return model;
 }
@@ -669,14 +706,6 @@ bool sys_install_vpk(const char *vpk_path) {
     return true;
 }
 static volatile int s_vpk_job = 0;
-static char s_vpk_job_path[256];
-static int vpk_install_thread(SceSize args, void *argp) {
-    (void)args;
-    (void)argp;
-    bool ok = sys_install_vpk(s_vpk_job_path);
-    s_vpk_job = ok ? 2 : 3;
-    return sceKernelExitDeleteThread(0);
-}
 
 int sys_install_vpk_poll(void) {
     int st = s_vpk_job;

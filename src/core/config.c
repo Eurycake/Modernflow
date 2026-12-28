@@ -144,6 +144,8 @@ static void config_init_defaults(AppConfig *cfg) {
     cfg->Adrenaline_roms = 5;
     cfg->Game_Backgrounds = 1;
     cfg->hdBackgrounds = 1;
+    cfg->artSourcesMask = ART_DL_DEFAULT;
+    cfg->useRetroFlowArt = 0;
     cfg->setMusicShuffle = 1;
     cfg->setSwap_X_O_buttons = 0;
     cfg->setAdrPSButton = 0;
@@ -315,6 +317,8 @@ void config_load(void) {
     if (parse_named_int(str, "Cartridge_Vignette", &tmp) && tmp >= 0 && tmp <= 80) c->cartVignette = tmp;
     if (parse_named_int(str, "Show_Info_Main", &tmp) && (tmp == 0 || tmp == 1)) c->showInfoInMain = tmp;
     if (parse_named_int(str, "HD_Backgrounds", &tmp) && (tmp == 0 || tmp == 1)) c->hdBackgrounds = tmp;
+    if (parse_named_int(str, "Art_Sources_Mask", &tmp) && tmp > 0 && tmp <= 15) c->artSourcesMask = tmp;
+    if (parse_named_int(str, "Use_RetroFlow_Art", &tmp) && (tmp == 0 || tmp == 1)) c->useRetroFlowArt = tmp;
     for (int v = 0; v < MF_VIEW_COUNT; v++) {
         char kn[32];
         snprintf(kn, sizeof(kn), "Cover_Size_%d", v);
@@ -419,6 +423,8 @@ void config_save(void) {
         "Cartridge_Theme_Mode=%d \n" "Cartridge_Pattern=%d \n" "Cartridge_Pat_Opacity=%d \n" "Cartridge_Vignette=%d \n"
         "Show_Info_Main=%d \n"
         "HD_Backgrounds=%d \n"
+        "Art_Sources_Mask=%d \n"
+        "Use_RetroFlow_Art=%d \n"
         "Debug_log=%d \n"
         "Startup_Collection=%s",
         c->setReflections, c->setSounds, c->themeColor, c->setBackground, c->setLanguage,
@@ -444,9 +450,12 @@ void config_save(void) {
         c->cartThemeMode, c->cartPattern, c->cartPatOpacity, c->cartVignette,
         c->showInfoInMain,
         c->hdBackgrounds,
+        c->artSourcesMask,
+        c->useRetroFlowArt,
         c->debugLog,
         c->startCategory_collection);
     fclose(fp);
+    config_flush_new_games();
 }
 int config_active_view_theme_color(void) {
     switch (g_app.cfg.ps5ViewStyle) {
@@ -716,10 +725,10 @@ static bool cart_crop_is_default(const CartLabelCrop *c) {
 static void cart_crop_clamp(CartLabelCrop *c) {
     if (c->zoom < 0.5f) c->zoom = 0.5f;
     if (c->zoom > 4.0f) c->zoom = 4.0f;
-    if (c->off_x < -0.75f) c->off_x = -0.75f;
-    if (c->off_x >  0.75f) c->off_x =  0.75f;
-    if (c->off_y < -0.75f) c->off_y = -0.75f;
-    if (c->off_y >  0.75f) c->off_y =  0.75f;
+    if (c->off_x < -4.0f) c->off_x = -4.0f;
+    if (c->off_x >  4.0f) c->off_x =  4.0f;
+    if (c->off_y < -4.0f) c->off_y = -4.0f;
+    if (c->off_y >  4.0f) c->off_y =  4.0f;
     c->fit_fill = c->fit_fill ? 1 : 0;
     if (c->art_src > 3) c->art_src = 0;
 }
@@ -1545,6 +1554,12 @@ bool config_is_game_new(const GameEntry *g) {
     ensure_new_set();
     return hs_has(&s_new_set, key);
 }
+static bool s_new_file_dirty = false;
+void config_flush_new_games(void) {
+    if (!s_new_file_dirty) return;
+    s_new_file_dirty = false;
+    save_str_key_file(MF_DATA_DIR "/new_games.dat", s_new_keys, s_new_n);
+}
 void config_mark_game_seen_key(const char *key) {
     if (!key || !key[0] || s_new_n <= 0) return;
     for (int i = 0; i < s_new_n; i++) {
@@ -1554,7 +1569,7 @@ void config_mark_game_seen_key(const char *key) {
             }
             s_new_n--;
             s_new_set_dirty = true;
-            save_str_key_file(MF_DATA_DIR "/new_games.dat", s_new_keys, s_new_n);
+            s_new_file_dirty = true;
             return;
         }
     }
@@ -1579,12 +1594,12 @@ void config_load_art_sources(void) {
             *eq = '\0';
             int c = 0, b = 0, l = 0, e = 0, sq = 0, ct = 0;
             if (sscanf(eq + 1, "%d,%d,%d,%d,%d,%d", &c, &b, &l, &e, &sq, &ct) >= 3) {
-                if (c < 0 || c > 14) c = 0;
-                if (b < 0 || b > 14) b = 0;
+                if (c < 0 || c > 19) c = 0;
+                if (b < 0 || b > 19) b = 0;
                 if (l < 0 || l > 3) l = 0;
-                if (e < 0 || e > 14) e = 0;
-                if (sq < 0 || sq > 14) sq = 0;
-                if (ct < 0 || ct > 16) ct = 0;
+                if (e < 0 || e > 19) e = 0;
+                if (sq < 0 || sq > 19) sq = 0;
+                if (ct < 0 || ct > 19) ct = 0;
                 if (p[0] && (c != 0 || b != 0 || l != 0 || e != 0 || sq != 0 || ct != 0)) {
                     if (s_art_src_n >= s_art_src_cap) {
                         s_art_src_cap = s_art_src_cap == 0 ? 32 : s_art_src_cap * 2;
@@ -1677,7 +1692,7 @@ void config_art_sources_batch(bool on) {
 }
 void config_set_art_source(const char *game_id, int kind, int src) {
     if (!game_id || !game_id[0] || kind < 0 || kind > 5) return;
-    if (src < 0 || src > 16) src = 0;
+    if (src < 0 || src > 19) src = 0;
     s_lk_gen++;
     char scoped[256];
     game_id = art_scope_key(game_id, scoped, sizeof(scoped));
@@ -1720,6 +1735,9 @@ const char *config_art_source_name(int src) {
         case ART_SRC_HERO4:     return "Hero 4";
         case ART_SRC_HERO5:     return "Hero 5";
         case ART_SRC_BG_CART:   return "Background";
+        case ART_SRC_LIBRETRO:  return "Cover (Libretro)";
+        case ART_SRC_HEXFLOW:   return "Cover (HexFlow)";
+        case ART_SRC_LAUNCHBOX: return "Cover (LaunchBox)";
         default:                return "Auto";
     }
 }

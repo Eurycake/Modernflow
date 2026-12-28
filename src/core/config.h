@@ -79,6 +79,7 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len);
 bool config_is_game_new(const GameEntry *g);
 void config_mark_game_seen(const GameEntry *g);
 void config_mark_game_seen_key(const char *key);
+void config_flush_new_games(void);
 bool config_has_whats_new(void);
 int  config_get_whats_new_total(void);
 void config_load_art_sources(void);

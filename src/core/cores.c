@@ -181,7 +181,7 @@ static void load_kv_lua(const char *path, void (*on_kv)(const char *k, const cha
     }
     free(txt);
 }
-static bool s_reading = false; /* no saving while the lists are being read */
+static bool s_reading = false;
 static void save_global_cb(void) {
     if (s_reading) return;
     FILE *fp = fopen(GLOBAL_CORE_FILE, "w");

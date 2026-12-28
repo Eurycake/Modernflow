@@ -34,7 +34,7 @@
 #define XB_CAT_W      248.0f
 #define XB_CAT_X0     480.0f
 #define XB_CAT_PITCH  60.0f
-static UiHitRect s_strip_hits[5];
+static UiHitRect s_strip_hits[6];
 static float s_hint_left = 660.0f;
 static const GameEntry *s_xb_size_file = NULL;
 static char s_xb_size_str[32] = "-";
@@ -163,46 +163,50 @@ static void draw_xg_row_header_and_clock(void) {
     char gcnt[16];
     snprintf(gcnt, sizeof(gcnt), "%d", g_app.all_games.count);
     gfx_draw_text(105.0f, cy + 1.0f, 14, white, gcnt);
-    const char *labels[5] = {
+    const char *labels[6] = {
         lang_get(LK_Library),
         lang_get(LK_Store),
         lang_get(LK_Files),
+        lang_get(LK_Media),
         lang_get(LK_Search),
         lang_get(LK_Settings)
     };
-    vita2d_texture *icons[5] = {
+    vita2d_texture *icons[6] = {
         g_ui_assets.xish_lib,
         g_ui_assets.xish_grid,
         g_ui_assets.fb_folder_closed,
+        NULL,
         g_ui_assets.xish_search,
         g_ui_assets.xish_gear
     };
     int on_i = g_ui.xg_strip_focus ? g_ui.xg_strip_sel : 0;
     static float s_xg_strip_cx = -1000.0f;
-    if (on_i >= 1 && on_i <= 5) {
-        float tgt_cx = 480.0f + (float)(on_i - 3) * 60.0f;
+    if (on_i >= 1 && on_i <= 6) {
+        float tgt_cx = 480.0f + ((float)on_i - 3.5f) * 56.0f;
         if (s_xg_strip_cx < 0.0f) s_xg_strip_cx = tgt_cx;
         else {
             float d = tgt_cx - s_xg_strip_cx;
             s_xg_strip_cx = (fabsf(d) < 0.5f) ? tgt_cx : (s_xg_strip_cx + d * 0.42f);
         }
-        xg_smooth_disc(s_xg_strip_cx, cy, 25, 110);
-        xg_smooth_ring(s_xg_strip_cx, cy, 27, acc);
+        xg_smooth_disc(s_xg_strip_cx, cy, 24, 110);
+        xg_smooth_ring(s_xg_strip_cx, cy, 26, acc);
     } else {
         s_xg_strip_cx = -1000.0f;
     }
-    for (int i = 1; i <= 5; i++) {
-        float cx = 480.0f + (float)(i - 3) * 60.0f;
+    for (int i = 1; i <= 6; i++) {
+        float cx = 480.0f + ((float)i - 3.5f) * 56.0f;
         bool on = (i == on_i);
-        float sz = on ? 32.0f : 28.0f;
-        if (icons[i - 1]) {
+        float sz = on ? 30.0f : 26.0f;
+        if (i == 4) {
+            ui_draw_media_icon(cx, cy, on ? 28.0f : 24.0f, on ? white : c_tab);
+        } else if (icons[i - 1]) {
             gfx_draw_image_scaled(icons[i - 1], cx - floorf(sz * 0.5f), cy - floorf(sz * 0.5f), sz, sz, on ? white : c_tab);
         }
         if (on) {
             int lw = gfx_text_width(labels[i - 1], 14);
             gfx_draw_text(cx - (float)(lw / 2), cy + 29.0f, 14, white, labels[i - 1]);
         }
-        s_strip_hits[i - 1] = (UiHitRect){(int)(cx - 30), (int)(cy - 30), (int)(cx + 30), (int)(cy + 50), i};
+        s_strip_hits[i - 1] = (UiHitRect){(int)(cx - 28), (int)(cy - 28), (int)(cx + 28), (int)(cy + 50), i};
     }
     int y, m, d, hh, mm, ss;
     sys_get_datetime(&y, &m, &d, &hh, &mm, &ss);
@@ -661,8 +665,12 @@ static void activate_strip(int i) {
             (float)s_strip_hits[2].x0, (float)s_strip_hits[2].y0,
             (float)s_strip_hits[2].x1, (float)s_strip_hits[2].y1, false);
     } else if (i == 4) {
-        ui_open_search();
+        ui_launch_default_app_at("media",
+            (float)s_strip_hits[3].x0, (float)s_strip_hits[3].y0,
+            (float)s_strip_hits[3].x1, (float)s_strip_hits[3].y1, false);
     } else if (i == 5) {
+        ui_open_search();
+    } else if (i == 6) {
         g_app.show_menu = 2;
         audio_play_click();
     }
@@ -684,11 +692,11 @@ void view_xish_update(void) {
     if (g_ui.xg_strip_focus) {
         if (input_pressed(SCE_CTRL_LEFT)) {
             g_ui.xg_strip_sel--;
-            if (g_ui.xg_strip_sel < 1) g_ui.xg_strip_sel = 5;
+            if (g_ui.xg_strip_sel < 1) g_ui.xg_strip_sel = 6;
             audio_play_click();
         } else if (input_pressed(SCE_CTRL_RIGHT)) {
             g_ui.xg_strip_sel++;
-            if (g_ui.xg_strip_sel > 5) g_ui.xg_strip_sel = 1;
+            if (g_ui.xg_strip_sel > 6) g_ui.xg_strip_sel = 1;
             audio_play_click();
         } else if (input_pressed(SCE_CTRL_DOWN)) {
             g_ui.xg_strip_focus = false;
@@ -727,7 +735,7 @@ void view_xish_update(void) {
         g_ui.touch_down = false;
         if (!g_ui.touch_moved) {
             float tx = g_ui.touch_sx, ty = g_ui.touch_sy;
-            for (int i = 0; i < 5; i++) {
+            for (int i = 0; i < 6; i++) {
                 if (hit_rect(&s_strip_hits[i], tx, ty)) {
                     g_ui.xg_strip_sel = i + 1;
                     activate_strip(i + 1);

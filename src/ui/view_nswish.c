@@ -313,6 +313,7 @@ static void cart_draw_tile(int art_idx, const vita2d_texture *cover, float x, fl
 static int get_circle_items(int *out_cats, int max_cats, int *out_cur) {
     int n = 0;
     out_cats[n++] = -3;
+    out_cats[n++] = -4;
     int cur = 0;
     if (n < max_cats - 1 && config_is_category_visible(0)) {
         if (g_app.current_category == 0) cur = n;
@@ -991,7 +992,7 @@ void view_nswish_draw(void) {
                 cur_c = g_ui.nsw_csel;
             }
             int hcat = cats[cur_c];
-            const char *clbl = (hcat == -1) ? lang_get(LK_Settings) : ((hcat == -3) ? lang_get(LK_Store) : cat_get_label(hcat));
+            const char *clbl = (hcat == -1) ? lang_get(LK_Settings) : ((hcat == -3) ? lang_get(LK_Store) : ((hcat == -4) ? lang_get(LK_Media) : cat_get_label(hcat)));
             int vis = cn < 11 ? cn : 11;
             int first = cur_c - vis / 2;
             if (first > cn - vis) first = cn - vis;
@@ -1019,6 +1020,8 @@ void view_nswish_draw(void) {
                 g_ui.cat_hits[g_ui.cat_hit_count++] = (UiHitRect){(int)(x1 - 10), (int)(cy0 - 10), (int)(x1 + 70), (int)(cy0 + 70), c};
                 if (c == -3) {
                     g_ui.top_store_hit = (UiHitRect){(int)x1, (int)cy0, (int)(x1 + 60), (int)(cy0 + 60), -3};
+                } else if (c == -4) {
+                    g_ui.top_media_hit = (UiHitRect){(int)x1, (int)cy0, (int)(x1 + 60), (int)(cy0 + 60), -4};
                 }
                 float csc = (sel_c && g_ui.nsw_focus == 1 && input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) ? 0.97f : 1.0f;
                 float csz = 60.0f * csc, coff = (60.0f - csz) * 0.5f;
@@ -1030,6 +1033,8 @@ void view_nswish_draw(void) {
                 vita2d_texture *ic = NULL;
                 if (c == -3) {
                     if (g_ui_assets.nsw_eshop) gfx_draw_image_scaled(g_ui_assets.nsw_eshop, cxp, cyp, csz, csz, white);
+                } else if (c == -4) {
+                    ui_draw_media_icon(cxp + csz * 0.5f, cyp + csz * 0.5f, 34.0f * csc, gfx_rgba(78, 124, 240, 255));
                 } else {
                     if (c > 0) ic = ui_nsw_sys_icon(c);
                     if (!ic) ic = g_ui_assets.nsw_cat[nsw_cat_icon_id(c)][0];
@@ -1182,6 +1187,7 @@ static void nsw_step_item(int dir, bool is_cart, int total) {
 }
 static void activate_nsw_circle(int c) {
     if (c == -3) ui_launch_default_app("store");
+    else if (c == -4) ui_launch_default_app("media");
     else if (c == -1) { audio_play_click(); g_app.show_menu = 2; }
     else {
         if (c == 51 && g_app.collection_count > 0) c = 51;

@@ -138,6 +138,22 @@ void scanner_resolve_artwork_paths(GameEntry *g) {
             }
         }
     }
+    if (!g->has_cover) {
+        static const char *fb_sufs[3] = { "_libretro", "_hexflow", "_lb" };
+        for (int si = 0; si < 3 && !g->has_cover; si++) {
+            for (int ci = 0; ci < 4 && !g->has_cover; ci++) {
+                if (!cands[ci] || !cands[ci][0]) continue;
+                for (int ei = 0; ei < 2 && !g->has_cover; ei++) {
+                    char probe[512];
+                    snprintf(probe, sizeof(probe), "%s%s%s%s", g->cover_path_local, cands[ci], fb_sufs[si], exts[ei]);
+                    if (sys_does_file_exist(probe)) {
+                        snprintf(g->icon_path, sizeof(g->icon_path), "%s", probe);
+                        g->has_cover = true;
+                    }
+                }
+            }
+        }
+    }
     for (int ci = 0; ci < 4 && !g->icon2_path[0]; ci++) {
         if (!cands[ci] || !cands[ci][0]) continue;
         for (int ei = 0; ei < 2 && !g->icon2_path[0]; ei++) {
@@ -860,7 +876,6 @@ static bool is_valid_megadrive_rom(const char *path) {
     size_t got = fread(buf, 1, sizeof(buf), fp);
     fclose(fp);
     if (got < 0x110) return false;
-    /* Standard Genesis/Mega Drive header has "SEGA" at 0x100 (or SMD magic AA BB at 0x08). */
     if (memcmp(buf + 0x100, "SEGA", 4) == 0 || memcmp(buf + 0x101, "SEGA", 4) == 0) return true;
     if (buf[8] == 0xAA && buf[9] == 0xBB) return true;
     return false;
@@ -905,7 +920,40 @@ static bool is_non_rom_zip_entry(const char *name) {
     }
     return false;
 }
-static bool is_likely_rom_zip(const char *path) {
+static int detect_rom_ext_apptype(const char *fname) {
+    if (!fname || !fname[0]) return -1;
+    const char *ext = strrchr(fname, '.');
+    if (!ext) return -1;
+    if (strcasecmp(ext, ".gba") == 0) return 8;
+    if (strcasecmp(ext, ".gbc") == 0) return 9;
+    if (strcasecmp(ext, ".gb") == 0)  return 10;
+    if (strcasecmp(ext, ".sfc") == 0 || strcasecmp(ext, ".smc") == 0) return 6;
+    if (strcasecmp(ext, ".nes") == 0 || strcasecmp(ext, ".fds") == 0) return 7;
+    if (strcasecmp(ext, ".n64") == 0 || strcasecmp(ext, ".z64") == 0 || strcasecmp(ext, ".v64") == 0) return 5;
+    if (strcasecmp(ext, ".gen") == 0 || strcasecmp(ext, ".smd") == 0) return 14;
+    if (strcasecmp(ext, ".md") == 0)  return is_doc_md_file(fname) ? -1 : 14;
+    if (strcasecmp(ext, ".32x") == 0) return 13;
+    if (strcasecmp(ext, ".sms") == 0) return 15;
+    if (strcasecmp(ext, ".gg") == 0)  return 16;
+    if (strcasecmp(ext, ".pce") == 0) return 19;
+    if (strcasecmp(ext, ".wsc") == 0) return 23;
+    if (strcasecmp(ext, ".ws") == 0)  return 24;
+    if (strcasecmp(ext, ".a78") == 0) return 28;
+    if (strcasecmp(ext, ".a52") == 0) return 29;
+    if (strcasecmp(ext, ".a26") == 0) return 30;
+    if (strcasecmp(ext, ".lnx") == 0) return 31;
+    if (strcasecmp(ext, ".col") == 0) return 32;
+    if (strcasecmp(ext, ".vec") == 0) return 33;
+    if (strcasecmp(ext, ".ngc") == 0 || strcasecmp(ext, ".ngp") == 0) return 38;
+    if (strcasecmp(ext, ".adf") == 0) return 21;
+    if (strcasecmp(ext, ".d64") == 0 || strcasecmp(ext, ".t64") == 0 || strcasecmp(ext, ".prg") == 0) return 22;
+    if (strcasecmp(ext, ".mx2") == 0) return 25;
+    if (strcasecmp(ext, ".mx1") == 0) return 26;
+    if (strcasecmp(ext, ".tzx") == 0 || strcasecmp(ext, ".tap") == 0 || strcasecmp(ext, ".z80") == 0) return 27;
+    return -1;
+}
+static bool inspect_rom_zip(const char *path, int *out_apptype) {
+    if (out_apptype) *out_apptype = -1;
     FILE *fp = fopen(path, "rb");
     if (!fp) return false;
     fseek(fp, 0, SEEK_END);
@@ -931,6 +979,7 @@ static bool is_likely_rom_zip(const char *path) {
     fseek(fp, (long)cd_off, SEEK_SET);
     int limit = entries > 32 ? 32 : (int)entries;
     int rom_like = 0;
+    int detected_at = -1;
     bool ok = true;
     for (int i = 0; i < limit; i++) {
         uint8_t ch[46];
@@ -946,10 +995,18 @@ static bool is_likely_rom_zip(const char *path) {
         long skip = (long)(nlen - rlen) + (long)elen + (long)clen;
         if (skip > 0 && fseek(fp, skip, SEEK_CUR) != 0) { ok = false; break; }
         if (rlen > 0 && fname[rlen - 1] != '/') {
-            if (!is_non_rom_zip_entry(fname)) rom_like++;
+            if (!is_non_rom_zip_entry(fname)) {
+                rom_like++;
+                if (detected_at < 0) {
+                    const char *base = strrchr(fname, '/');
+                    base = base ? (base + 1) : fname;
+                    detected_at = detect_rom_ext_apptype(base);
+                }
+            }
         }
     }
     fclose(fp);
+    if (out_apptype) *out_apptype = detected_at;
     return ok && rom_like > 0;
 }
 static DbHandle *s_auto_arc_dbs[4] = { NULL, NULL, NULL, NULL };
@@ -975,7 +1032,6 @@ static int auto_detect_apptype(const char *full_path, const char *filename) {
     if (is_excluded_rom_ext(filename)) return -1;
     const char *ext = strrchr(filename, '.');
     if (!ext) return -1;
-    /* Unique console extensions */
     if (strcasecmp(ext, ".gba") == 0) return 8;
     if (strcasecmp(ext, ".gbc") == 0) return 9;
     if (strcasecmp(ext, ".gb") == 0)  return 10;
@@ -1002,7 +1058,6 @@ static int auto_detect_apptype(const char *full_path, const char *filename) {
     if (strcasecmp(ext, ".3ds") == 0 || strcasecmp(ext, ".cia") == 0) return 47;
     if (strcasecmp(ext, ".lnx") == 0) return 31;
     if (strcasecmp(ext, ".ngc") == 0 || strcasecmp(ext, ".ngp") == 0) return 38;
-    /* Lowercase path for folder-hint matching */
     char lp[512];
     size_t i = 0;
     for (; full_path[i] && i + 1 < sizeof(lp); i++) lp[i] = (char)tolower((unsigned char)full_path[i]);
@@ -1022,11 +1077,11 @@ static int auto_detect_apptype(const char *full_path, const char *filename) {
         else if (strstr(lp, "mame2000") || strstr(lp, "mame 2000")) guess = 36;
         else if (strstr(lp, "mame"))      guess = 35;
         else if (strstr(lp, "fba") || strstr(lp, "cps") || strstr(lp, "arcade")) guess = 34;
-        else if (strstr(lp, "/gba"))      guess = 8;
-        else if (strstr(lp, "/gbc"))      guess = 9;
-        else if (strstr(lp, "/gb/") || strstr(lp, "game boy/")) guess = 10;
-        else if (strstr(lp, "snes") || strstr(lp, "super nintendo")) guess = 6;
-        else if (strstr(lp, "/nes") || strstr(lp, "nintendo entertainment")) guess = 7;
+        else if (strstr(lp, "/gba") || strstr(lp, "game boy advance")) guess = 8;
+        else if (strstr(lp, "/gbc") || strstr(lp, "game boy color"))   guess = 9;
+        else if (strstr(lp, "/gb/") || strstr(lp, "game boy/") || strstr(lp, "gameboy")) guess = 10;
+        else if (strstr(lp, "snes") || strstr(lp, "super nintendo") || strstr(lp, "super famicom")) guess = 6;
+        else if (strstr(lp, "/nes") || strstr(lp, "nintendo entertainment") || strstr(lp, "famicom")) guess = 7;
         else if (strstr(lp, "n64") || strstr(lp, "nintendo 64")) guess = 5;
         else if (strstr(lp, "genesis") || strstr(lp, "mega drive") || strstr(lp, "megadrive")) guess = 14;
         else if (strstr(lp, "master system") || strstr(lp, "/sms")) guess = 15;
@@ -1034,7 +1089,21 @@ static int auto_detect_apptype(const char *full_path, const char *filename) {
         else if (strstr(lp, "turbografx cd") || strstr(lp, "tgcd")) guess = 18;
         else if (strstr(lp, "turbografx") || strstr(lp, "tg16")) guess = 17;
         else if (strstr(lp, "pc engine") || strstr(lp, "/pce")) guess = 19;
-        if (!is_likely_rom_zip(full_path)) return -1;
+        else if (strstr(lp, "wonderswan color") || strstr(lp, "/wsc")) guess = 23;
+        else if (strstr(lp, "wonderswan") || strstr(lp, "/ws/")) guess = 24;
+        else if (strstr(lp, "atari 7800") || strstr(lp, "a7800") || strstr(lp, "/7800")) guess = 28;
+        else if (strstr(lp, "atari 5200") || strstr(lp, "a5200") || strstr(lp, "/5200")) guess = 29;
+        else if (strstr(lp, "atari 2600") || strstr(lp, "a2600") || strstr(lp, "/2600") || strstr(lp, "atari")) guess = 30;
+        else if (strstr(lp, "lynx")) guess = 31;
+        else if (strstr(lp, "coleco")) guess = 32;
+        else if (strstr(lp, "vectrex")) guess = 33;
+        else if (strstr(lp, "ngpc") || strstr(lp, "neo geo pocket") || strstr(lp, "/ngp")) guess = 38;
+        else if (strstr(lp, "c64") || strstr(lp, "commodore 64")) guess = 22;
+        else if (strstr(lp, "msx2")) guess = 25;
+        else if (strstr(lp, "msx")) guess = 26;
+        int zip_at = -1;
+        if (!inspect_rom_zip(full_path, &zip_at)) return -1;
+        if (zip_at >= 0) return zip_at;
         if (guess < 0) guess = lookup_arcade_zip_db(filename);
         return guess;
     }
@@ -1091,80 +1160,53 @@ static void auto_scan_dir_rec(const char *dir_path, int depth, ScanProgressCb pr
     }
     sys_free_dir_list(ents);
 }
-static void scan_auto_rom_roots(ScanProgressCb progress_cb, int step, int total_steps) {
-    const char *auto_dir = sys_get_rom_dir("AUTO_MIXED");
-    if (!auto_dir || !auto_dir[0] || !sys_does_dir_exist(auto_dir)) return;
-    for (int i = 0; i < 4; i++) {
-        char dbp[512];
-        snprintf(dbp, sizeof(dbp), "%s/%s", MF_DATABASES_DIR, s_auto_arc_files[i]);
-        if (!sys_does_file_exist(dbp)) {
-            snprintf(dbp, sizeof(dbp), "app0:/addons/%s", s_auto_arc_files[i]);
+static bool path_under_dir(const char *game_path, const char *dir_prefix) {
+    if (!game_path || !game_path[0] || !dir_prefix || !dir_prefix[0]) return false;
+    size_t dlen = strlen(dir_prefix);
+    while (dlen > 0 && dir_prefix[dlen - 1] == '/') dlen--;
+    if (dlen == 0) return false;
+    if (strncasecmp(game_path, dir_prefix, dlen) != 0) return false;
+    return (game_path[dlen] == '\0' || game_path[dlen] == '/');
+}
+static bool path_is_vita_or_pspemu(const char *p) {
+    if (!p || !p[0]) return false;
+    if (strncasecmp(p, "ux0:/app/", 9) == 0 || strncasecmp(p, "gro0:/app/", 10) == 0) return true;
+    if (strstr(p, "/pspemu/") != NULL || strstr(p, ":/pspemu") != NULL) return true;
+    return false;
+}
+static bool path_in_any_configured_dir(const char *game_path, const char *skip_key) {
+    char dirs[MF_MAX_DIRS_PER_SYS][512];
+    for (int i = 0; i < sys_def_count(); i++) {
+        const SystemDef *sd = sys_def_at(i);
+        if (!sd->rom_dir_key) continue;
+        if (skip_key && strcmp(sd->rom_dir_key, skip_key) == 0) continue;
+        int n = sys_get_rom_dirs_list(sd->rom_dir_key, dirs, MF_MAX_DIRS_PER_SYS);
+        for (int k = 0; k < n; k++) {
+            if (path_under_dir(game_path, dirs[k])) return true;
         }
-        s_auto_arc_dbs[i] = db_open_readonly(dbp);
     }
-    scan_pset_build_from_lists();
-    auto_scan_dir_rec(auto_dir, 0, progress_cb, step, total_steps);
-    scan_pset_free();
-    for (int i = 0; i < 4; i++) {
-        if (s_auto_arc_dbs[i]) {
-            db_close(s_auto_arc_dbs[i]);
-            s_auto_arc_dbs[i] = NULL;
+    if (!skip_key || strcmp(skip_key, "AUTO_MIXED") != 0) {
+        int n = sys_get_rom_dirs_list("AUTO_MIXED", dirs, MF_MAX_DIRS_PER_SYS);
+        for (int k = 0; k < n; k++) {
+            if (path_under_dir(game_path, dirs[k])) return true;
+        }
+    }
+    return false;
+}
+static void prune_entries_under_dir(const char *dir_path, bool keep_vita_and_pspemu, bool skip_other_configured_dirs) {
+    if (!dir_path || !dir_path[0]) return;
+    for (int t = 0; t < 48; t++) {
+        GameList *gl = &g_app.by_apptype[t];
+        for (int i = gl->count - 1; i >= 0; i--) {
+            const char *gp = gl->items[i].game_path;
+            if (!path_under_dir(gp, dir_path)) continue;
+            if (keep_vita_and_pspemu && path_is_vita_or_pspemu(gp)) continue;
+            if (skip_other_configured_dirs && path_in_any_configured_dir(gp, NULL)) continue;
+            gamelist_remove_at(gl, i);
         }
     }
 }
-void scanner_run_full_scan(ScanProgressCb progress_cb) {
-    for (int i = 0; i < 48; i++) gamelist_clear(&g_app.by_apptype[i]);
-    int total_steps = sys_def_count() + 3;
-    int step = 0;
-    if (progress_cb) progress_cb(step * 1000, total_steps * 1000, "Scanning PS Vita apps...");
-    scan_vita_apps(progress_cb, step, total_steps);
-    step++;
-    static const char *parts[] = { "ux0", "ur0", "imc0", "xmc0", "uma0" };
-    if (progress_cb) progress_cb(step * 1000, total_steps * 1000, "Scanning PSP & PS1...");
-    if (g_app.cfg.Adrenaline_roms == 5) {
-        for (int p = 0; p < 5; p++) {
-            char iso[128], game[128];
-            snprintf(iso, sizeof(iso), "%s:/pspemu/ISO", parts[p]);
-            snprintf(game, sizeof(game), "%s:/pspemu/PSP/GAME", parts[p]);
-            scan_psp_dir(iso, true, progress_cb, step, total_steps);
-            scan_psp_dir(game, false, progress_cb, step, total_steps);
-        }
-    } else {
-        int idx = g_app.cfg.Adrenaline_roms - 1;
-        if (idx < 0 || idx >= 5) idx = 0;
-        char iso[128], game[128];
-        snprintf(iso, sizeof(iso), "%s:/pspemu/ISO", parts[idx]);
-        snprintf(game, sizeof(game), "%s:/pspemu/PSP/GAME", parts[idx]);
-        scan_psp_dir(iso, true, progress_cb, step, total_steps);
-        scan_psp_dir(game, false, progress_cb, step, total_steps);
-    }
-    step++;
-    for (int i = 0; i < sys_def_count(); i++) {
-        const SystemDef *sd = sys_def_at(i);
-        if (progress_cb) progress_cb(step * 1000, total_steps * 1000, sd->cover_folder ? sd->cover_folder : "Scanning...");
-        if (sd->rom_dir_key) {
-            const char *rdir = sys_get_rom_dir(sd->rom_dir_key);
-            if (rdir && sys_does_dir_exist(rdir)) {
-                DbHandle *sqldb = NULL;
-                if (sd->sqlite_db_file) {
-                    char dbp[512];
-                    snprintf(dbp, sizeof(dbp), "%s/%s", MF_DATABASES_DIR, sd->sqlite_db_file);
-                    if (!sys_does_file_exist(dbp)) {
-                        snprintf(dbp, sizeof(dbp), "app0:/addons/%s", sd->sqlite_db_file);
-                    }
-                    sqldb = db_open_readonly(dbp);
-                }
-                scan_rom_dir_recursive(sd, rdir, 0, sqldb, progress_cb, step, total_steps);
-                if (sqldb) db_close(sqldb);
-            }
-        }
-        step++;
-    }
-    if (progress_cb) progress_cb(step * 1000, total_steps * 1000, "Auto-scanning ROM folders...");
-    scan_auto_rom_roots(progress_cb, step, total_steps);
-    step++;
-    scan_scummvm();
-    scan_psm_and_sysapps();
+static void finish_partial_scan(void) {
     crc_db_clear_cache();
     for (int t = 0; t < 48; t++) {
         if (g_app.by_apptype[t].count > 1) {
@@ -1174,6 +1216,193 @@ void scanner_run_full_scan(ScanProgressCb progress_cb) {
     cache_save_all();
     cache_load_all();
     art_index_rescan();
+}
+static void scan_auto_rom_roots(ScanProgressCb progress_cb, int step, int total_steps) {
+    char dirs[MF_MAX_DIRS_PER_SYS][512];
+    int nd = sys_get_rom_dirs_list("AUTO_MIXED", dirs, MF_MAX_DIRS_PER_SYS);
+    if (nd <= 0) return;
+    for (int i = 0; i < 4; i++) {
+        char dbp[512];
+        snprintf(dbp, sizeof(dbp), "%s/%s", MF_DATABASES_DIR, s_auto_arc_files[i]);
+        if (!sys_does_file_exist(dbp)) {
+            snprintf(dbp, sizeof(dbp), "app0:/addons/%s", s_auto_arc_files[i]);
+        }
+        s_auto_arc_dbs[i] = db_open_readonly(dbp);
+    }
+    scan_pset_build_from_lists();
+    for (int d = 0; d < nd; d++) {
+        if (dirs[d][0] && sys_does_dir_exist(dirs[d])) {
+            auto_scan_dir_rec(dirs[d], 0, progress_cb, step, total_steps);
+        }
+    }
+    scan_pset_free();
+    for (int i = 0; i < 4; i++) {
+        if (s_auto_arc_dbs[i]) {
+            db_close(s_auto_arc_dbs[i]);
+            s_auto_arc_dbs[i] = NULL;
+        }
+    }
+}
+static DbHandle *open_sys_sqldb(const SystemDef *sd) {
+    if (!sd || !sd->sqlite_db_file) return NULL;
+    char dbp[512];
+    snprintf(dbp, sizeof(dbp), "%s/%s", MF_DATABASES_DIR, sd->sqlite_db_file);
+    if (!sys_does_file_exist(dbp)) {
+        snprintf(dbp, sizeof(dbp), "app0:/addons/%s", sd->sqlite_db_file);
+    }
+    return db_open_readonly(dbp);
+}
+static void scan_adrenaline_configured(ScanProgressCb progress_cb, int step, int total_steps) {
+    static const char *all_parts[] = { "ux0", "ur0", "imc0", "xmc0", "uma0" };
+    /* Matches menus_settings.c: 0=uma0, 1=ux0, 2=ur0, 3=imc0, 4=xmc0, 5=All */
+    static const char *adr_by_cfg[5] = { "uma0", "ux0", "ur0", "imc0", "xmc0" };
+    if (g_app.cfg.Adrenaline_roms == 5) {
+        for (int p = 0; p < 5; p++) {
+            char iso[128], game[128];
+            snprintf(iso, sizeof(iso), "%s:/pspemu/ISO", all_parts[p]);
+            snprintf(game, sizeof(game), "%s:/pspemu/PSP/GAME", all_parts[p]);
+            scan_psp_dir(iso, true, progress_cb, step, total_steps);
+            scan_psp_dir(game, false, progress_cb, step, total_steps);
+        }
+    } else {
+        int idx = g_app.cfg.Adrenaline_roms;
+        if (idx < 0 || idx > 4) idx = 1;
+        char iso[128], game[128];
+        snprintf(iso, sizeof(iso), "%s:/pspemu/ISO", adr_by_cfg[idx]);
+        snprintf(game, sizeof(game), "%s:/pspemu/PSP/GAME", adr_by_cfg[idx]);
+        scan_psp_dir(iso, true, progress_cb, step, total_steps);
+        scan_psp_dir(game, false, progress_cb, step, total_steps);
+    }
+}
+void scanner_scan_system(int app_type, const char *old_dir, ScanProgressCb progress_cb) {
+    if (app_type == 2) {
+        if (progress_cb) progress_cb(0, 1000, "Scanning PSP & PS1...");
+        gamelist_clear(&g_app.by_apptype[2]);
+        GameList *ps1 = &g_app.by_apptype[3];
+        for (int i = ps1->count - 1; i >= 0; i--) {
+            if (path_is_vita_or_pspemu(ps1->items[i].game_path)) {
+                gamelist_remove_at(ps1, i);
+            }
+        }
+        scan_pset_build_from_lists();
+        scan_adrenaline_configured(progress_cb, 0, 1);
+        scan_pset_free();
+        finish_partial_scan();
+        return;
+    }
+    const SystemDef *sd = sys_def_by_apptype(app_type);
+    if (!sd || !sd->rom_dir_key) return;
+    const char *label = sd->cover_folder ? sd->cover_folder : "Scanning...";
+    if (progress_cb) progress_cb(0, 1000, label);
+    if (app_type >= 0 && app_type < 48) {
+        GameList *gl = &g_app.by_apptype[app_type];
+        for (int i = gl->count - 1; i >= 0; i--) {
+            if (app_type == 3 && path_is_vita_or_pspemu(gl->items[i].game_path)) continue;
+            gamelist_remove_at(gl, i);
+        }
+    }
+    if (old_dir && old_dir[0]) {
+        prune_entries_under_dir(old_dir, true, true);
+    }
+    char dirs[MF_MAX_DIRS_PER_SYS][512];
+    int nd = sys_get_rom_dirs_list(sd->rom_dir_key, dirs, MF_MAX_DIRS_PER_SYS);
+    for (int d = 0; d < nd; d++) {
+        prune_entries_under_dir(dirs[d], true, false);
+    }
+    DbHandle *sqldb = open_sys_sqldb(sd);
+    scan_pset_build_from_lists();
+    for (int d = 0; d < nd; d++) {
+        if (progress_cb) progress_cb(d * 1000, (nd > 0 ? nd : 1) * 1000, label);
+        if (dirs[d][0] && sys_does_dir_exist(dirs[d])) {
+            scan_rom_dir_recursive(sd, dirs[d], 0, sqldb, progress_cb, d, nd > 0 ? nd : 1);
+        }
+    }
+    scan_pset_free();
+    if (sqldb) db_close(sqldb);
+    finish_partial_scan();
+}
+void scanner_scan_single_folder(int app_type, const char *dir_path, ScanProgressCb progress_cb) {
+    if (!dir_path || !dir_path[0] || !sys_does_dir_exist(dir_path)) return;
+    if (app_type < 0) {
+        if (progress_cb) progress_cb(0, 1000, "Auto-Detect...");
+        for (int i = 0; i < 4; i++) {
+            char dbp[512];
+            snprintf(dbp, sizeof(dbp), "%s/%s", MF_DATABASES_DIR, s_auto_arc_files[i]);
+            if (!sys_does_file_exist(dbp)) {
+                snprintf(dbp, sizeof(dbp), "app0:/addons/%s", s_auto_arc_files[i]);
+            }
+            s_auto_arc_dbs[i] = db_open_readonly(dbp);
+        }
+        scan_pset_build_from_lists();
+        auto_scan_dir_rec(dir_path, 0, progress_cb, 0, 1);
+        scan_pset_free();
+        for (int i = 0; i < 4; i++) {
+            if (s_auto_arc_dbs[i]) {
+                db_close(s_auto_arc_dbs[i]);
+                s_auto_arc_dbs[i] = NULL;
+            }
+        }
+    } else {
+        const SystemDef *sd = sys_def_by_apptype(app_type);
+        if (!sd) return;
+        const char *label = sd->cover_folder ? sd->cover_folder : "Scanning...";
+        if (progress_cb) progress_cb(0, 1000, label);
+        DbHandle *sqldb = open_sys_sqldb(sd);
+        scan_pset_build_from_lists();
+        scan_rom_dir_recursive(sd, dir_path, 0, sqldb, progress_cb, 0, 1);
+        scan_pset_free();
+        if (sqldb) db_close(sqldb);
+    }
+    finish_partial_scan();
+}
+void scanner_scan_auto_roots(const char *old_dir, ScanProgressCb progress_cb) {
+    if (progress_cb) progress_cb(0, 1000, "Auto-Detect...");
+    if (old_dir && old_dir[0]) {
+        prune_entries_under_dir(old_dir, true, true);
+    }
+    scan_auto_rom_roots(progress_cb, 0, 1);
+    finish_partial_scan();
+}
+void scanner_remove_folder_entries(int app_type, const char *removed_dir) {
+    (void)app_type;
+    if (!removed_dir || !removed_dir[0]) return;
+    prune_entries_under_dir(removed_dir, true, true);
+    finish_partial_scan();
+}
+void scanner_run_full_scan(ScanProgressCb progress_cb) {
+    for (int i = 0; i < 48; i++) gamelist_clear(&g_app.by_apptype[i]);
+    int total_steps = sys_def_count() + 3;
+    int step = 0;
+    if (progress_cb) progress_cb(step * 1000, total_steps * 1000, "Scanning PS Vita apps...");
+    scan_vita_apps(progress_cb, step, total_steps);
+    step++;
+    if (progress_cb) progress_cb(step * 1000, total_steps * 1000, "Scanning PSP & PS1...");
+    scan_adrenaline_configured(progress_cb, step, total_steps);
+    step++;
+    for (int i = 0; i < sys_def_count(); i++) {
+        const SystemDef *sd = sys_def_at(i);
+        if (progress_cb) progress_cb(step * 1000, total_steps * 1000, sd->cover_folder ? sd->cover_folder : "Scanning...");
+        if (sd->rom_dir_key) {
+            char dirs[MF_MAX_DIRS_PER_SYS][512];
+            int nd = sys_get_rom_dirs_list(sd->rom_dir_key, dirs, MF_MAX_DIRS_PER_SYS);
+            if (nd > 0) {
+                DbHandle *sqldb = open_sys_sqldb(sd);
+                for (int d = 0; d < nd; d++) {
+                    if (dirs[d][0] && sys_does_dir_exist(dirs[d])) {
+                        scan_rom_dir_recursive(sd, dirs[d], 0, sqldb, progress_cb, step, total_steps);
+                    }
+                }
+                if (sqldb) db_close(sqldb);
+            }
+        }
+        step++;
+    }
+    if (progress_cb) progress_cb(step * 1000, total_steps * 1000, "Auto-Detect...");
+    scan_auto_rom_roots(progress_cb, step, total_steps);
+    step++;
+    scan_scummvm();
+    scan_psm_and_sysapps();
+    finish_partial_scan();
 }
 static bool cache_has_vita_id(const char *id) {
     if (!id || !id[0]) return false;
@@ -1208,7 +1437,7 @@ bool scanner_quick_detect_new_vita_apps(void) {
     for (int t = 0; t < 48; t++) {
         GameList *gl = &g_app.by_apptype[t];
         for (int i = gl->count - 1; i >= 0; i--) {
-            bool listed = false; /* check the list already read before asking the card again */
+            bool listed = false;
             if (strncmp(gl->items[i].game_path, "ux0:/app/", 9) == 0) {
                 for (int k = 0; k < n && !listed; k++)
                     listed = ents[k].is_dir && strcasecmp(ents[k].name, gl->items[i].game_path + 9) == 0;
@@ -1257,7 +1486,7 @@ bool scanner_get_inserted_cartridge_id(char *out_id, int max_len) {
     return found;
 }
 static char s_last_cart_id[32] = "";
-/* Card reads run on their own thread; the main loop only picks up the result. */
+
 static char s_poll_id[32];
 static volatile int s_poll_state = 0; /* 0 idle, 1 reading, 2 result ready */
 static int cart_poll_thread(SceSize args, void *argp) {

@@ -3,7 +3,9 @@
 #include "ui/menus_skin.h"
 #include "ui/menus_game.h"
 #include "ui/cam_apikey.h"
+#include "ui/phone_key.h"
 #include "ui/ui_common.h"
+#include "core/retroflow_import.h"
 #include "core/config.h"
 #include "core/systems.h"
 #include "core/cores.h"
@@ -12,6 +14,7 @@
 #include "core/plugins.h"
 #include "core/debug_log.h"
 #include "scanner/launcher.h"
+#include "scanner/scanner.h"
 #include "scanner/steamgrid.h"
 #include "platform/vita_gfx.h"
 #include "platform/vita_input.h"
@@ -33,9 +36,132 @@ static int s_menu2_off = 0;
 static bool s_reset_armed = false;
 static int s_dl_mode = 0;
 static bool s_show_timer = false;
-static int s_rom_types[40];
+static int s_rom_types[64];
 static int s_rom_cnt = 0;
 static int s_rom_sys_idx = 0;
+static int s_rom_edit_idx = -1; /* -1 = add folder, >= 0 = replace slot */
+static const char *cur_rom_dir_key(void) {
+    if (s_rom_sys_idx == -1) return "AUTO_MIXED";
+    if (s_rom_sys_idx >= 0 && s_rom_sys_idx < s_rom_cnt) {
+        const SystemDef *sd = sys_def_by_apptype(s_rom_types[s_rom_sys_idx]);
+        if (sd && sd->rom_dir_key) return sd->rom_dir_key;
+    }
+    return NULL;
+}
+static int cur_rom_apptype(void) {
+    if (s_rom_sys_idx == -1) return -1;
+    if (s_rom_sys_idx >= 0 && s_rom_sys_idx < s_rom_cnt) return s_rom_types[s_rom_sys_idx];
+    return -1;
+}
+static void settings_ink_colors(unsigned int *pri, unsigned int *mut);
+static void format_rom_sys_label(int ap, char *out, size_t out_sz) {
+    const char *base = cat_get_label(apptype_to_showcat(ap));
+    if (ap == 3) snprintf(out, out_sz, "%s (PS1)", base);
+    else snprintf(out, out_sz, "%s", base);
+}
+static void fit_dir_path_left(const char *path, unsigned int fsz, float max_w, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return;
+    if (!path || !path[0]) { out[0] = '\0'; return; }
+    if ((float)gfx_text_width(path, fsz) <= max_w) {
+        snprintf(out, out_sz, "%s", path);
+        return;
+    }
+    const char *colon = strstr(path, ":/");
+    char prefix[32] = "";
+    const char *rest = path;
+    if (colon && (size_t)(colon - path + 2) < sizeof(prefix)) {
+        size_t plen = (size_t)(colon - path + 2);
+        memcpy(prefix, path, plen);
+        prefix[plen] = '\0';
+        rest = colon + 2;
+    }
+    const char *seg = strchr(rest, '/');
+    while (seg) {
+        const char *tail = seg + 1;
+        if (!*tail) break;
+        char cand[600];
+        snprintf(cand, sizeof(cand), "%s.../%s", prefix, tail);
+        if ((float)gfx_text_width(cand, fsz) <= max_w) {
+            snprintf(out, out_sz, "%s", cand);
+            return;
+        }
+        seg = strchr(tail, '/');
+    }
+    const char *last = strrchr(rest, '/');
+    const char *tail = last ? (last + 1) : rest;
+    while (*tail) {
+        char cand[600];
+        snprintf(cand, sizeof(cand), "%s.../%s", prefix, tail);
+        if ((float)gfx_text_width(cand, fsz) <= max_w) {
+            snprintf(out, out_sz, "%s", cand);
+            return;
+        }
+        unsigned char c = (unsigned char)*tail;
+        if ((c & 0x80) == 0) tail += 1;
+        else if ((c & 0xE0) == 0xC0 && tail[1]) tail += 2;
+        else if ((c & 0xF0) == 0xE0 && tail[1] && tail[2]) tail += 3;
+        else if ((c & 0xF8) == 0xF0 && tail[1] && tail[2] && tail[3]) tail += 4;
+        else tail += 1;
+    }
+    snprintf(out, out_sz, "%s...", prefix);
+}
+static int get_psp_adrenaline_display_dirs(char out[][512], int max_out) {
+    if (!out || max_out <= 0) return 0;
+    /* Matches menus_settings.c: 0=uma0, 1=ux0, 2=ur0, 3=imc0, 4=xmc0, 5=All */
+    static const char *adr_by_cfg[5] = { "uma0", "ux0", "ur0", "imc0", "xmc0" };
+    static const char *all_check[5] = { "ux0", "uma0", "ur0", "imc0", "xmc0" };
+    int av = g_app.cfg.Adrenaline_roms;
+    if (av >= 0 && av <= 4) {
+        int n = 0;
+        if (n < max_out) snprintf(out[n++], 512, "%s:/pspemu/ISO", adr_by_cfg[av]);
+        if (n < max_out) snprintf(out[n++], 512, "%s:/pspemu/PSP/GAME", adr_by_cfg[av]);
+        return n;
+    }
+    const char *found[5];
+    int nf = 0;
+    for (int i = 0; i < 5; i++) {
+        char probe[64];
+        snprintf(probe, sizeof(probe), "%s:/pspemu", all_check[i]);
+        if (sys_does_dir_exist(probe)) found[nf++] = all_check[i];
+    }
+    if (nf == 0) {
+        int n = 0;
+        if (n < max_out) snprintf(out[n++], 512, "ux0:/pspemu/ISO");
+        if (n < max_out) snprintf(out[n++], 512, "ux0:/pspemu/PSP/GAME");
+        return n;
+    }
+    if (nf == 1) {
+        int n = 0;
+        if (n < max_out) snprintf(out[n++], 512, "%s:/pspemu/ISO", found[0]);
+        if (n < max_out) snprintf(out[n++], 512, "%s:/pspemu/PSP/GAME", found[0]);
+        return n;
+    }
+    int n = 0;
+    for (int i = 0; i < nf && n < max_out; i++) {
+        snprintf(out[n++], 512, "%s:/pspemu/ISO & PSP/GAME", found[i]);
+    }
+    return n;
+}
+static void draw_rom_dir_sys_note(float below_abs_y) {
+    int ap = cur_rom_apptype();
+    const char *msg = NULL;
+    if (ap == 3) msg = lang_get(LK_PS1_RetroArch_note);
+    else if (ap == 2) msg = lang_get(LK_PSP_Adrenaline_note);
+    else return;
+    float nx0, nx1;
+    mskin_content_x(&nx0, &nx1);
+    float nw = (nx1 - nx0) - 36.0f;
+    if (nw < 180.0f) nw = 180.0f;
+    unsigned int nip, nim;
+    settings_ink_colors(&nip, &nim);
+    float cy_off = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 30.0f : 0.0f;
+    float ny = below_abs_y + cy_off - g_mskin.scroll;
+    float cy0 = (g_mskin.content_y0 > 0.0f) ? g_mskin.content_y0 : 80.0f;
+    float cy1 = (g_mskin.content_y1 > cy0) ? g_mskin.content_y1 : 484.0f;
+    gfx_set_clip(0, (int)cy0, 960, (int)(cy1 - cy0));
+    gfx_draw_text_wrapped(nx0 + 18.0f, ny, nw, 19.0f, 14, nim, msg, 3);
+    gfx_clear_clip();
+}
 static char s_browser_path[512] = "ux0:/";
 static DirEntryInfo *s_browser_ents = NULL;
 static int s_browser_count = 0;
@@ -299,9 +425,9 @@ static void refresh_browser_dir(void) {
 }
 static void build_rom_sys_list(void) {
     s_rom_cnt = 0;
-    for (int i = 0; i < sys_def_count() && s_rom_cnt < 40; i++) {
+    for (int i = 0; i < sys_def_count() && s_rom_cnt < 64; i++) {
         const SystemDef *sd = sys_def_at(i);
-        if (sd->rom_dir_key) s_rom_types[s_rom_cnt++] = sd->app_type;
+        if (sd->rom_dir_key || sd->app_type == 2) s_rom_types[s_rom_cnt++] = sd->app_type;
     }
     if (s_rom_sys_idx >= s_rom_cnt) s_rom_sys_idx = 0;
 }
@@ -564,7 +690,7 @@ static bool bak_restore_entry(const BakEntry *b) {
     copy_art(b->path, MF_DATA_DIR);
     config_load_art_sources();
     config_load_cart_crops();
-    art_index_mark_stale(); /* restore replaces many games' art */
+    art_index_mark_stale();
     ui_invalidate_art_caches();
     return true;
 }
@@ -824,15 +950,26 @@ static void dd_sgdb_key_action(int sel, void *u) {
     char key[128] = "";
     sgdb_get_api_key(key, sizeof(key));
     if (sel == 1) {
-        cam_scan_sgdb_api_key(key, sizeof(key));
+        ui_phone_sgdb_key_popup();
     } else if (sel == 2) {
+        cam_scan_sgdb_api_key(key, sizeof(key));
+    } else if (sel == 3) {
+        char found[160] = "";
+        if (sgdb_reload_api_key_from_txt(found, sizeof(found))) {
+            char smsg[240];
+            snprintf(smsg, sizeof(smsg), "Loaded API key from:\n%s", found);
+            ui_themed_alert("SteamGridDB API Key", smsg);
+        } else {
+            ui_themed_alert("SteamGridDB API Key", lang_get(LK_No_Key_Txt_Found));
+        }
+    } else if (sel == 4) {
         if (input_ime_run("SteamGridDB API Key", key, key, sizeof(key))) {
             sgdb_set_api_key(key);
-            input_msg_alert(sgdb_has_api_key() ? lang_get(LK_API_key_saved) : lang_get(LK_API_key_cleared));
+            ui_themed_alert("SteamGridDB API Key", sgdb_has_api_key() ? lang_get(LK_API_key_saved) : lang_get(LK_API_key_cleared));
         }
-    } else if (sel == 3) {
+    } else if (sel == 5) {
         sgdb_set_api_key("");
-        input_msg_alert(lang_get(LK_API_key_cleared));
+        ui_themed_alert("SteamGridDB API Key", lang_get(LK_API_key_cleared));
     }
 }
 static void dd_set_rom_sys(int sel, void *u) {
@@ -975,7 +1112,7 @@ static void open_language_dd(int menu_id, int row_idx) {
         if (!lang_is_available(i)) continue;
         memset(&opts[s_lang_cnt], 0, sizeof(MskinDdOpt));
         snprintf(opts[s_lang_cnt].label, sizeof(opts[s_lang_cnt].label), "%s", lang_get_display_name(i));
-        if (i == 9 || i == 10 || i == 19) opts[s_lang_cnt].font_override = (uint8_t)(FONT_CJK_TC + 1);
+        if (i == 10) opts[s_lang_cnt].font_override = (uint8_t)(FONT_CJK_TC + 1);
         else if (i == 18) opts[s_lang_cnt].font_override = (uint8_t)(FONT_CJK_SC + 1);
         else if (i == 17) opts[s_lang_cnt].font_override = (uint8_t)(FONT_CJK_KR + 1);
         else opts[s_lang_cnt].font_override = (uint8_t)(FONT_MAIN + 1);
@@ -996,14 +1133,45 @@ static int s_dcat_row = 0;
 static int s_dcat_src = 0;
 static int s_dcat_mode = 0;
 static int s_dcat_stage = 0;
-static const int s_dcat_srcs[6] = { ART_SRC_SQUARE, ART_SRC_STEAMGRID, ART_SRC_BG_CART, ART_SRC_WIDE, ART_SRC_CART_LB, ART_SRC_AUTO };
+static int s_dcat_kind = 5;
+static const int s_dcat_srcs_cart[9] = {
+    ART_SRC_SQUARE, ART_SRC_STEAMGRID, ART_SRC_LIBRETRO, ART_SRC_HEXFLOW, ART_SRC_LAUNCHBOX,
+    ART_SRC_BG_CART, ART_SRC_WIDE, ART_SRC_CART_LB, ART_SRC_AUTO
+};
+static const int s_dcat_srcs_gen[10] = {
+    ART_SRC_STEAMGRID, ART_SRC_LIBRETRO, ART_SRC_HEXFLOW, ART_SRC_LAUNCHBOX,
+    ART_SRC_SQUARE, ART_SRC_WIDE, ART_SRC_HERO, ART_SRC_ORIGINAL, ART_SRC_CUSTOM, ART_SRC_AUTO
+};
+static const int s_dcat_srcs_logo[4] = {
+    ART_SRC_STEAMGRID, ART_SRC_CUSTOM, ART_SRC_ORIGINAL, ART_SRC_AUTO
+};
+static const int *dcat_src_table(int *out_n) {
+    if (s_dcat_kind == 5) { *out_n = 9; return s_dcat_srcs_cart; }
+    if (s_dcat_kind == 2) { *out_n = 4; return s_dcat_srcs_logo; }
+    *out_n = 10; return s_dcat_srcs_gen;
+}
+static const char *dcat_kind_name(int k) {
+    switch (k) {
+        case 0: return "Cover";
+        case 1: return "Background";
+        case 2: return "Logo";
+        case 3: return "Enlarged Art";
+        default: return "Cartridge Art";
+    }
+}
 static const char *dcat_src_label(int src) {
     switch (src) {
         case ART_SRC_SQUARE:    return "Square";
-        case ART_SRC_STEAMGRID: return "Portrait";
+        case ART_SRC_STEAMGRID: return (s_dcat_kind == 2) ? "SteamGridDB" : "Portrait (SteamGridDB)";
+        case ART_SRC_LIBRETRO:  return "Libretro";
+        case ART_SRC_HEXFLOW:   return "HexFlow";
+        case ART_SRC_LAUNCHBOX: return "LaunchBox";
         case ART_SRC_BG_CART:   return "Background";
         case ART_SRC_WIDE:      return "Wide";
+        case ART_SRC_HERO:      return "Hero";
         case ART_SRC_CART_LB:   return "Cart Art";
+        case ART_SRC_ORIGINAL:  return "Original App";
+        case ART_SRC_CUSTOM:    return "Custom";
         case ART_SRC_AUTO:      return "Auto";
         default:                return config_art_source_name(src);
     }
@@ -1019,7 +1187,7 @@ static void dcat_build(void) {
         if (g->app_type == 39 || g->app_type == 42) continue;
         int sc = apptype_to_showcat(g->app_type);
         if (sc < 0 || sc >= 51) continue;
-        int s = config_get_art_source(g->name, 5);
+        int s = config_get_art_source(g->name, s_dcat_kind);
         if (cnt[sc] == 0) cur[sc] = s;
         else if (cur[sc] != s) cur[sc] = -1;
         cnt[sc]++;
@@ -1035,8 +1203,10 @@ static void dcat_build(void) {
 }
 static void dd_dcat_src(int sel, void *u) {
     (void)u;
-    if (sel < 1 || sel > 6) return;
-    s_dcat_src = s_dcat_srcs[sel - 1];
+    int n = 0;
+    const int *tbl = dcat_src_table(&n);
+    if (sel < 1 || sel > n) return;
+    s_dcat_src = tbl[sel - 1];
     s_dcat_stage = 1;
 }
 static void dd_dcat_mode(int sel, void *u) {
@@ -1045,20 +1215,31 @@ static void dd_dcat_mode(int sel, void *u) {
     s_dcat_mode = sel - 1;
     s_dcat_stage = 2;
 }
+static void dd_open_cat_art_kind(int sel, void *u) {
+    (void)u;
+    static const int kinds[4] = { 0, 1, 2, 3 };
+    if (sel < 1 || sel > 4) return;
+    s_dcat_kind = kinds[sel - 1];
+    config_save();
+    g_app.show_menu = 37;
+    menus_settings_reset(37);
+}
 static void dcat_open_src_dd(int row) {
     if (row < 0 || row >= s_dcat_n) return;
     s_dcat_row = row;
-    MskinDdOpt opts[6];
+    int n = 0;
+    const int *tbl = dcat_src_table(&n);
+    MskinDdOpt opts[12];
     memset(opts, 0, sizeof(opts));
-    for (int i = 0; i < 6; i++) {
-        if (i == 5) snprintf(opts[i].label, 96, "Reset to Auto");
-        else snprintf(opts[i].label, 96, "%s", dcat_src_label(s_dcat_srcs[i]));
+    for (int i = 0; i < n; i++) {
+        if (tbl[i] == ART_SRC_AUTO) snprintf(opts[i].label, 96, "Reset to Auto");
+        else snprintf(opts[i].label, 96, "%s", dcat_src_label(tbl[i]));
     }
     int cur1 = 1;
-    for (int i = 0; i < 6; i++) if (s_dcat_srcs[i] == s_dcat[row].cur) cur1 = i + 1;
-    mskin_dd_open(37, row + 1, opts, 6, cur1, false, true, dd_dcat_src, NULL, NULL);
+    for (int i = 0; i < n; i++) if (tbl[i] == s_dcat[row].cur) cur1 = i + 1;
+    mskin_dd_open(37, row + 1, opts, n, cur1, false, true, dd_dcat_src, NULL, NULL);
     char hdr[128];
-    snprintf(hdr, sizeof(hdr), "Default cartridge art: %s", cat_get_label(s_dcat[row].showcat));
+    snprintf(hdr, sizeof(hdr), "Default %s: %s", dcat_kind_name(s_dcat_kind), cat_get_label(s_dcat[row].showcat));
     mskin_dd_set_header(hdr);
 }
 static void dcat_open_mode_dd(void) {
@@ -1077,7 +1258,7 @@ static void dcat_confirm_and_apply(void) {
     for (int i = 0; i < g_app.all_games.count; i++) {
         const GameEntry *g = &g_app.all_games.items[i];
         if (!dcat_game_eligible(g, sc)) continue;
-        if (only_unset && config_get_art_source(g->name, 5) != ART_SRC_AUTO) continue;
+        if (only_unset && config_get_art_source(g->name, s_dcat_kind) != ART_SRC_AUTO) continue;
         n++;
     }
     if (n <= 0) {
@@ -1087,25 +1268,27 @@ static void dcat_confirm_and_apply(void) {
     char msg[480];
     const char *cat = cat_get_label(sc);
     const char *srcn = (s_dcat_src == ART_SRC_AUTO) ? "Auto" : dcat_src_label(s_dcat_src);
+    const char *kn = dcat_kind_name(s_dcat_kind);
     if (only_unset) {
         snprintf(msg, sizeof(msg),
-                 "Set cartridge art to %s for %d games in %s that have no cartridge art set?\nGames you set yourself are kept. You can still change any game later.",
-                 srcn, n, cat);
+                 "Set %s to %s for %d games in %s that are unset?\nGames you set yourself are kept.",
+                 kn, srcn, n, cat);
     } else {
         snprintf(msg, sizeof(msg),
-                 "WARNING: This will overwrite the cartridge art already set on %d games in %s, including ones you set yourself.\nApply %s to all of them?",
-                 n, cat, srcn);
+                 "Overwrite %s on %d games in %s?\nThis includes ones you set yourself.",
+                 kn, n, cat);
     }
-    if (!input_msg_confirm(msg)) return;
+    if (!ui_themed_confirm(lang_get(LK_Apply_Category_Art), msg, lang_get(LK_Yes), lang_get(LK_No))) return;
     config_art_sources_batch(true);
     for (int i = 0; i < g_app.all_games.count; i++) {
         const GameEntry *g = &g_app.all_games.items[i];
         if (!dcat_game_eligible(g, sc)) continue;
-        if (only_unset && config_get_art_source(g->name, 5) != ART_SRC_AUTO) continue;
-        config_set_art_source(g->name, 5, s_dcat_src);
+        if (only_unset && config_get_art_source(g->name, s_dcat_kind) != ART_SRC_AUTO) continue;
+        config_set_art_source(g->name, s_dcat_kind, s_dcat_src);
     }
     config_art_sources_batch(false);
     ui_invalidate_art_caches();
+    if (s_dcat_kind == 2) ui_invalidate_logo_cache();
     dcat_build();
     char done[96];
     snprintf(done, sizeof(done), "Applied to %d games.", n);
@@ -1287,6 +1470,7 @@ void menus_settings_update(void) {
             switch (item) {
                 case 0:
                     config_save();
+                    g_app.rescan_mode = 1;
                     g_app.need_rescan = true;
                     back_to(0);
                     return;
@@ -1480,7 +1664,7 @@ void menus_settings_update(void) {
         }
     } else if (m == 5) {
         int o = page_has_back_row(5) ? 1 : 0;
-        int cnt = o + 7 + ((g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 1 : 0);
+        int cnt = o + 8 + ((g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 1 : 0);
         nav_list(cnt, 8);
         if (touched_row >= 0 && touched_row < cnt) s_sel = touched_row;
         if (input_cancel_pressed()) { config_save(); back_to(2); return; }
@@ -1509,14 +1693,16 @@ void menus_settings_update(void) {
                     break;
                 }
                 case 1: {
-                    MskinDdOpt opts[3];
+                    MskinDdOpt opts[5];
                     memset(opts, 0, sizeof(opts));
-                    snprintf(opts[0].label, 96, "%s", lang_get(LK_Scan_with_Camera));
-                    snprintf(opts[1].label, 96, "%s", lang_get(LK_Enter_Manually));
-                    int nopts = 2;
+                    snprintf(opts[0].label, 96, "Send from Phone (QR Code)");
+                    snprintf(opts[1].label, 96, "%s", lang_get(LK_Scan_with_Camera));
+                    snprintf(opts[2].label, 96, "Read from .txt file");
+                    snprintf(opts[3].label, 96, "%s", lang_get(LK_Enter_Manually));
+                    int nopts = 4;
                     if (sgdb_has_api_key()) {
-                        snprintf(opts[2].label, 96, "%s", lang_get(LK_Clear_Key));
-                        nopts = 3;
+                        snprintf(opts[4].label, 96, "%s", lang_get(LK_Clear_Key));
+                        nopts = 5;
                     }
                     mskin_dd_open(5, s_sel, opts, nopts, 1, false, false, dd_sgdb_key_action, NULL, NULL);
                     break;
@@ -1525,7 +1711,7 @@ void menus_settings_update(void) {
                 case 3: g_app.cfg.setPSPExtractBG = 1 - g_app.cfg.setPSPExtractBG; break;
                 case 4:
                     if (!g_app.cfg.hdBackgrounds) {
-                        if (input_msg_confirm("Enable HD Backgrounds?\n\nNote: HD backgrounds use more VRAM\nand may cause lower FPS.")) {
+                        if (ui_themed_confirm("HD Backgrounds", lang_get(LK_Enable_HD_BG_Confirm), lang_get(LK_Yes), lang_get(LK_No))) {
                             g_app.cfg.hdBackgrounds = 1;
                             dxt_cache_set_skip_bg(true);
                             async_tex_clear_all();
@@ -1537,19 +1723,30 @@ void menus_settings_update(void) {
                     }
                     break;
                 case 5:
-                    if (input_msg_confirm("Build fast DXT1 texture cache for covers & backgrounds?\nSpeeds up scrolling and restarts.\nSkips images already cached.")) {
+                    if (ui_themed_confirm("Build Fast Cache", lang_get(LK_Build_DXT1_Confirm), lang_get(LK_Yes), lang_get(LK_No))) {
                         ui_build_fast_cache();
                     }
                     break;
                 case 6:
-                    if (input_msg_confirm(lang_get(LK_Flush_art_cache_q))) {
+                    if (ui_themed_confirm(lang_get(LK_Flush_Artwork_Cache), lang_get(LK_Flush_art_cache_q), lang_get(LK_Yes), lang_get(LK_No))) {
                         ui_purge_all_artwork();
                         back_to(0);
                         return;
                     }
                     break;
-                case 7:
+                case 7: {
+                    MskinDdOpt opts[4];
+                    memset(opts, 0, sizeof(opts));
+                    snprintf(opts[0].label, 96, "Cover");
+                    snprintf(opts[1].label, 96, "Background");
+                    snprintf(opts[2].label, 96, "Logo");
+                    snprintf(opts[3].label, 96, "Enlarged Art");
+                    mskin_dd_open(5, s_sel, opts, 4, 1, false, false, dd_open_cat_art_kind, NULL, NULL);
+                    break;
+                }
+                case 8:
                     if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) {
+                        s_dcat_kind = 5;
                         config_save();
                         g_app.show_menu = 37;
                         menus_settings_reset(37);
@@ -1626,6 +1823,7 @@ void menus_settings_update(void) {
                     return;
                 case 7:
                     config_save();
+                    g_app.rescan_mode = 1;
                     g_app.need_rescan = true;
                     back_to(0);
                     return;
@@ -1650,31 +1848,74 @@ void menus_settings_update(void) {
             menus_settings_reset(gm);
         }
     } else if (m == 8) {
-        nav_list(4, 8);
-        if (touched_row >= 0 && touched_row < 4) s_sel = touched_row;
+        bool is_psp = (cur_rom_apptype() == 2);
+        const char *rkey = cur_rom_dir_key();
+        char dirs[MF_MAX_DIRS_PER_SYS][512];
+        int ndirs = is_psp ? get_psp_adrenaline_display_dirs(dirs, MF_MAX_DIRS_PER_SYS)
+                           : (rkey ? sys_get_rom_dirs_list(rkey, dirs, MF_MAX_DIRS_PER_SYS) : 0);
+        int tot = is_psp ? (3 + ndirs) : (4 + ndirs);
+        nav_list(tot, 8);
+        if (s_sel >= tot) s_sel = tot - 1;
+        if (touched_row >= 0 && touched_row < tot) s_sel = touched_row;
         if (input_cancel_pressed()) { back_to(6); return; }
+        if (!is_psp && input_pressed(SCE_CTRL_TRIANGLE) && s_sel >= 3 && s_sel < 3 + ndirs && rkey) {
+            char removed[512] = "";
+            if (sys_remove_rom_dir_at(rkey, s_sel - 3, removed, sizeof(removed))) {
+                audio_play_click();
+                sys_save_rom_dirs();
+                scanner_remove_folder_entries(cur_rom_apptype(), removed);
+                if (s_sel >= tot - 1 && s_sel > 0) s_sel--;
+            }
+            return;
+        }
         if (input_accept_pressed() || touched_row >= 0) {
-            audio_play_click();
-            if (s_sel == 0) { back_to(6); return; }
+            if (s_sel == 0) { audio_play_click(); back_to(6); return; }
             if (s_sel == 1 && s_rom_cnt > 0) {
+                audio_play_click();
                 MskinDdOpt opts[MSKIN_DD_MAX_OPTS];
                 int cnt = (s_rom_cnt + 1 < MSKIN_DD_MAX_OPTS) ? (s_rom_cnt + 1) : MSKIN_DD_MAX_OPTS;
                 memset(&opts[0], 0, sizeof(MskinDdOpt));
                 snprintf(opts[0].label, sizeof(opts[0].label), "%s", lang_get(LK_Auto_Detect_Subfolders));
                 for (int i = 0; i + 1 < cnt; i++) {
                     memset(&opts[i + 1], 0, sizeof(MskinDdOpt));
-                    snprintf(opts[i + 1].label, sizeof(opts[i + 1].label), "%s", cat_get_label(apptype_to_showcat(s_rom_types[i])));
+                    format_rom_sys_label(s_rom_types[i], opts[i + 1].label, sizeof(opts[i + 1].label));
                 }
                 mskin_dd_open(8, 1, opts, cnt, s_rom_sys_idx + 2, false, false, dd_set_rom_sys, NULL, NULL);
                 return;
             }
+            if (is_psp) {
+                if (s_sel == 2 + ndirs) {
+                    audio_play_click();
+                    g_app.rescan_mode = 2;
+                    g_app.rescan_apptype = 2;
+                    g_app.rescan_old_path[0] = '\0';
+                    g_app.rescan_path[0] = '\0';
+                    g_app.need_rescan = true;
+                    back_to(0);
+                }
+                return;
+            }
+            audio_play_click();
             if (s_sel == 2) {
+                if (ndirs < MF_MAX_DIRS_PER_SYS) {
+                    s_rom_edit_idx = -1;
+                    g_app.show_menu = 9;
+                    menus_settings_reset(9);
+                }
+                return;
+            }
+            if (s_sel >= 3 && s_sel < 3 + ndirs) {
+                s_rom_edit_idx = s_sel - 3;
                 g_app.show_menu = 9;
                 menus_settings_reset(9);
                 return;
             }
-            if (s_sel == 3) {
+            if (s_sel == 3 + ndirs) {
                 sys_save_rom_dirs();
+                g_app.rescan_mode = (s_rom_sys_idx == -1) ? 3 : 2;
+                g_app.rescan_apptype = cur_rom_apptype();
+                g_app.rescan_old_path[0] = '\0';
+                g_app.rescan_path[0] = '\0';
                 g_app.need_rescan = true;
                 back_to(0);
                 return;
@@ -1720,16 +1961,31 @@ void menus_settings_update(void) {
         if (input_accept_pressed() || touched_row >= 0) {
             audio_play_click();
             if (s_sel == 0) {
-                if (s_rom_sys_idx == -1) {
-                    sys_set_rom_dir("AUTO_MIXED", s_browser_path);
-                    sys_save_rom_dirs();
-                    g_app.need_rescan = true;
-                } else if (s_rom_sys_idx >= 0 && s_rom_sys_idx < s_rom_cnt) {
-                    const SystemDef *sd = sys_def_by_apptype(s_rom_types[s_rom_sys_idx]);
-                    if (sd && sd->rom_dir_key) {
-                        sys_set_rom_dir(sd->rom_dir_key, s_browser_path);
-                        sys_save_rom_dirs();
-                        g_app.need_rescan = true;
+                const char *rkey = cur_rom_dir_key();
+                if (rkey) {
+                    int ap = cur_rom_apptype();
+                    if (s_rom_edit_idx < 0) {
+                        if (sys_add_rom_dir(rkey, s_browser_path)) {
+                            sys_save_rom_dirs();
+                            g_app.rescan_mode = 4;
+                            g_app.rescan_apptype = ap;
+                            snprintf(g_app.rescan_path, sizeof(g_app.rescan_path), "%s", s_browser_path);
+                            g_app.rescan_old_path[0] = '\0';
+                            g_app.need_rescan = true;
+                        }
+                    } else {
+                        char dirs[MF_MAX_DIRS_PER_SYS][512];
+                        int ndirs = sys_get_rom_dirs_list(rkey, dirs, MF_MAX_DIRS_PER_SYS);
+                        char old_dir[512] = "";
+                        if (s_rom_edit_idx < ndirs) snprintf(old_dir, sizeof(old_dir), "%s", dirs[s_rom_edit_idx]);
+                        if (sys_replace_rom_dir_at(rkey, s_rom_edit_idx, s_browser_path)) {
+                            sys_save_rom_dirs();
+                            g_app.rescan_mode = (ap < 0) ? 3 : 2;
+                            g_app.rescan_apptype = ap;
+                            snprintf(g_app.rescan_old_path, sizeof(g_app.rescan_old_path), "%s", old_dir);
+                            g_app.rescan_path[0] = '\0';
+                            g_app.need_rescan = true;
+                        }
                     }
                 }
                 back_to(8);
@@ -2104,8 +2360,8 @@ void menus_settings_update(void) {
             }
         }
     } else if (m == 33) {
-        nav_list(4, 8);
-        if (touched_row >= 0 && touched_row < 4) s_sel = touched_row;
+        nav_list(7, 8);
+        if (touched_row >= 0 && touched_row < 7) s_sel = touched_row;
         if (input_cancel_pressed()) { s_data_confirm = false; back_to(19); return; }
         if (input_accept_pressed() || touched_row >= 0) {
             audio_play_click();
@@ -2124,6 +2380,36 @@ void menus_settings_update(void) {
                     snprintf(s_data_msg, sizeof(s_data_msg), "No backup found. Use 'Back up theme & settings' first.");
                 }
             } else if (s_sel == 3) {
+                s_data_confirm = false;
+                g_app.cfg.useRetroFlowArt = 1 - g_app.cfg.useRetroFlowArt;
+                config_save();
+                art_index_mark_stale();
+                ui_invalidate_art_caches();
+                async_tex_clear_all();
+                snprintf(s_data_msg, sizeof(s_data_msg),
+                         g_app.cfg.useRetroFlowArt ? "RetroFlow art fallback enabled (read-only)."
+                                                   : "RetroFlow art fallback disabled.");
+            } else if (s_sel == 4) {
+                s_data_confirm = false;
+                char sum[256];
+                rf_import_data(sum, sizeof(sum));
+                ui_themed_alert("RetroFlow Import", sum);
+            } else if (s_sel == 5) {
+                s_data_confirm = false;
+                if (!rf_is_installed()) {
+                    ui_themed_alert("RetroFlow Copy", "RetroFlow folder not found at\nux0:/data/RetroFlow/.");
+                } else if (ui_themed_confirm(lang_get(LK_Copy_RetroFlow_Art),
+                                             "Copy missing covers & backgrounds from\nRetroFlow into ModernFlow?",
+                                             lang_get(LK_Yes), lang_get(LK_No))) {
+                    int copied = rf_copy_art_to_modernflow();
+                    art_index_mark_stale();
+                    ui_invalidate_art_caches();
+                    async_tex_clear_all();
+                    char cmsg[160];
+                    snprintf(cmsg, sizeof(cmsg), "Copied %d art files to ModernFlow.\nExisting ModernFlow art was kept.", copied);
+                    ui_themed_alert("RetroFlow Copy", cmsg);
+                }
+            } else if (s_sel == 6) {
                 if (s_data_confirm) {
                     config_delete_all_data();
                     sys_exit();
@@ -2162,7 +2448,7 @@ void menus_settings_update(void) {
                 if (s_bak_confirm_kind == 1 && s_bak_confirm_idx == s_bak_sel) {
                     s_bak_confirm_kind = 0;
                     if (bak_restore_entry(&s_bak_list[bi])) {
-                        input_msg_alert("Backup restored. Reloading settings...");
+                        ui_themed_alert("Backup Restored", "Backup restored. Reloading settings...");
                         config_load();
                         config_scan_wallpapers();
                         lang_load(g_app.cfg.setLanguage);
@@ -2341,7 +2627,7 @@ static void draw_menu4(bool is_preview, int sel, int scroll) {
 static void draw_menu5(bool is_preview, int sel) {
     int o = page_has_back_row(5) ? 1 : 0;
     bool cart_theme = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE);
-    int cnt = o + 7 + (cart_theme ? 1 : 0);
+    int cnt = o + 8 + (cart_theme ? 1 : 0);
     mskin_begin_page(5, lang_get(LK_Artwork), sel, cnt, s_menu2_last, is_preview);
     char dlval[64];
     const char *dl_lbl = (s_dl_mode == 0) ? lang_get(LK_All)
@@ -2370,6 +2656,7 @@ static void draw_menu5(bool is_preview, int sel) {
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, "HD Backgrounds", on_off(g_app.cfg.hdBackgrounds), sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Build Fast Cache", NULL, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Flush Downloaded Cache", NULL, sel == r, NULL, false); r++;
+    mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Set_Default_Category_Art), NULL, sel == r, NULL, false); r++;
     if (cart_theme) {
         mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Set default cartridge art", NULL, sel == r, NULL, false); r++;
     }
@@ -2562,26 +2849,61 @@ void menus_settings_draw(void) {
     } else if (m == 7) {
         draw_menu7(false, s_sel);
     } else if (m == 8) {
-        mskin_begin_page(8, lang_get(LK_Game_directories), s_sel, 4, s_menu2_last, false);
+        bool is_psp = (cur_rom_apptype() == 2);
+        char sname_buf[128];
         const char *sname = lang_get(LK_Auto_Detect_Subfolders);
-        const char *spath = "";
-        if (s_rom_sys_idx == -1) {
-            const char *ad = sys_get_rom_dir("AUTO_MIXED");
-            if (ad) spath = ad;
-        } else if (s_rom_sys_idx >= 0 && s_rom_sys_idx < s_rom_cnt) {
-            int ap = s_rom_types[s_rom_sys_idx];
-            const SystemDef *sd = sys_def_by_apptype(ap);
-            sname = cat_get_label(apptype_to_showcat(ap));
-            if (sd && sd->rom_dir_key) spath = sys_get_rom_dir(sd->rom_dir_key);
+        if (s_rom_sys_idx >= 0 && s_rom_sys_idx < s_rom_cnt) {
+            format_rom_sys_label(s_rom_types[s_rom_sys_idx], sname_buf, sizeof(sname_buf));
+            sname = sname_buf;
         }
+        const char *rkey = cur_rom_dir_key();
+        char dirs[MF_MAX_DIRS_PER_SYS][512];
+        int ndirs = is_psp ? get_psp_adrenaline_display_dirs(dirs, MF_MAX_DIRS_PER_SYS)
+                           : (rkey ? sys_get_rom_dirs_list(rkey, dirs, MF_MAX_DIRS_PER_SYS) : 0);
+        int tot = is_psp ? (3 + ndirs) : (4 + ndirs);
+        mskin_begin_page(8, lang_get(LK_Game_directories), s_sel, tot, s_menu2_last, false);
         mskin_draw_row(0, 92.0f, lang_get(LK_Back_Chevron), NULL, s_sel == 0, NULL, false);
         mskin_mark_dropdown();
         mskin_draw_row(1, 139.0f, "System:", sname, s_sel == 1, NULL, false);
-        mskin_draw_row(2, 186.0f, "Directory:", spath, s_sel == 2, NULL, false);
-        mskin_draw_row(3, 233.0f, lang_get(LK_Rescan), NULL, s_sel == 3, NULL, false);
-        mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
-        mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
-        mskin_end_page(8, 0, 4);
+        float px0, px1;
+        mskin_content_x(&px0, &px1);
+        unsigned int pfs = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 20 : 22;
+        float pmax = (px1 - px0) - 96.0f;
+        if (is_psp) {
+            for (int i = 0; i < ndirs; i++) {
+                int r = 2 + i;
+                char disp[512];
+                fit_dir_path_left(dirs[i], pfs, pmax, disp, sizeof(disp));
+                mskin_draw_row(r, 92.0f + (float)r * 47.0f, disp, NULL, s_sel == r,
+                               g_ui_assets.fb_folder_closed, true);
+            }
+            mskin_draw_row(2 + ndirs, 92.0f + (float)(2 + ndirs) * 47.0f, lang_get(LK_Rescan), NULL,
+                           s_sel == 2 + ndirs, NULL, false);
+            draw_rom_dir_sys_note(92.0f + (float)(3 + ndirs) * 47.0f - 4.0f);
+            mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
+            if (s_sel == 0 || s_sel == 1 || s_sel == 2 + ndirs) {
+                mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
+            }
+        } else {
+            mskin_draw_row(2, 186.0f, lang_get(LK_Add_folder), NULL, s_sel == 2,
+                           g_ui_assets.fb_folder_open, ndirs >= MF_MAX_DIRS_PER_SYS);
+            for (int i = 0; i < ndirs; i++) {
+                int r = 3 + i;
+                char disp[512];
+                fit_dir_path_left(dirs[i], pfs, pmax, disp, sizeof(disp));
+                mskin_draw_row(r, 92.0f + (float)r * 47.0f, disp, NULL, s_sel == r,
+                               g_ui_assets.fb_folder_closed, false);
+            }
+            mskin_draw_row(3 + ndirs, 92.0f + (float)(3 + ndirs) * 47.0f, lang_get(LK_Rescan), NULL,
+                           s_sel == 3 + ndirs, NULL, false);
+            draw_rom_dir_sys_note(92.0f + (float)(4 + ndirs) * 47.0f - 4.0f);
+            mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
+            mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
+            if (s_sel >= 3 && s_sel < 3 + ndirs) {
+                mskin_add_footer(g_ui_assets.btn_triangle, lang_get(LK_Remove_word));
+            }
+        }
+        mskin_end_page(8, 0, tot);
     } else if (m == 9) {
         static const char *parts[5] = { "ux0:", "uma0:", "imc0:", "xmc0:", "grw0:" };
         mskin_begin_page(9, lang_get(LK_Game_directories), s_sel, 6, s_menu2_last, false);
@@ -2593,6 +2915,7 @@ void menus_settings_draw(void) {
             mskin_draw_row(i + 1, 139.0f + (float)i * 47.0f, parts[i], NULL, s_sel == i + 1,
                            g_ui_assets.setting_icon[SET_IC_SCANNING], !ok);
         }
+        draw_rom_dir_sys_note(139.0f + 5.0f * 47.0f + 4.0f);
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
         mskin_end_page(8, 0, 6);
@@ -2611,7 +2934,19 @@ void menus_settings_draw(void) {
         for (int i = 0; i < s_browser_count; i++) if (s_browser_ents[i].is_dir) dir_cnt++;
         int tot = dir_cnt + 2;
         mskin_begin_page(11, lang_get(LK_Game_directories), s_sel, tot, s_menu2_last, false);
-        mskin_draw_row(0, 92.0f, lang_get(LK_Use_this_directory), s_browser_path, s_sel == 0, NULL, false);
+        {
+            float px0, px1;
+            mskin_content_x(&px0, &px1);
+            unsigned int pfs = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 20 : 22;
+            const char *use_lbl = lang_get(LK_Use_this_directory);
+            float pmax = (px1 - px0) - 48.0f;
+            float rem_w = pmax - (float)gfx_text_width(use_lbl, pfs) - (float)gfx_text_width(": ", pfs);
+            if (rem_w < 60.0f) rem_w = 60.0f;
+            char disp[512], use_row[600];
+            fit_dir_path_left(s_browser_path, pfs, rem_w, disp, sizeof(disp));
+            snprintf(use_row, sizeof(use_row), "%s: %s", use_lbl, disp);
+            mskin_draw_row(0, 92.0f, use_row, NULL, s_sel == 0, NULL, false);
+        }
         mskin_draw_row(1, 139.0f, "..", NULL, s_sel == 1, g_ui_assets.fb_folder_open, false);
         int di = 0;
         for (int j = 0; j < s_browser_count; j++) {
@@ -2619,6 +2954,9 @@ void menus_settings_draw(void) {
             int idx = di + 2;
             di++;
             mskin_draw_row(idx, 92.0f + (float)idx * 47.0f, s_browser_ents[j].name, NULL, s_sel == idx, g_ui_assets.fb_folder_closed, false);
+        }
+        if (tot <= 6) {
+            draw_rom_dir_sys_note(92.0f + (float)tot * 47.0f - 4.0f);
         }
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
@@ -2678,7 +3016,9 @@ void menus_settings_draw(void) {
         mskin_end_page(8, 0, 6);
     } else if (m == 37) {
         int cnt37 = s_dcat_n + 1;
-        mskin_begin_page(37, "Set default cartridge art", s_sel, cnt37, s_menu2_last, false);
+        char title37[96];
+        snprintf(title37, sizeof(title37), "Set default %s", dcat_kind_name(s_dcat_kind));
+        mskin_begin_page(37, title37, s_sel, cnt37, s_menu2_last, false);
         for (int r = 0; r < cnt37; r++) {
             float y = 92.0f + (float)r * 47.0f;
             if (r == 0) {
@@ -2959,7 +3299,7 @@ void menus_settings_draw(void) {
         unsigned int dip, dim; settings_ink_colors(&dip, &dim);
         float dy_off = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 30.0f : 0.0f;
         char log_line[160];
-        snprintf(log_line, sizeof(log_line), "%s%s", lang_get(LK_Log_file_prefix), MF_DEBUG_LOG_PATH);
+        snprintf(log_line, sizeof(log_line), "%s%s", lang_get(LK_Log_file_prefix), debug_log_get_path());
         gfx_draw_text_clipped(dx0 + 8.0f, 204.0f + dy_off, dw, 16, dip, log_line);
         gfx_draw_text_wrapped(dx0 + 8.0f, 232.0f + dy_off, dw, 21.0f, 15, dim,
                               lang_get(LK_Debug_log_note), 4);
@@ -2967,28 +3307,32 @@ void menus_settings_draw(void) {
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
         mskin_end_page(8, 0, 2);
     } else if (m == 33) {
-        mskin_begin_page(33, lang_get(LK_Data_and_Backup), s_sel, 4, s_menu2_last, false);
+        mskin_begin_page(33, lang_get(LK_Data_and_Backup), s_sel, 7, s_menu2_last, false);
         mskin_draw_row(0, 92.0f, lang_get(LK_Back_Chevron), NULL, s_sel == 0, NULL, false);
         mskin_draw_row(1, 139.0f, lang_get(LK_Backup_theme_settings), NULL, s_sel == 1, NULL, false);
         mskin_draw_row(2, 186.0f, lang_get(LK_Restore_theme_settings), NULL, s_sel == 2, NULL, false);
-        mskin_draw_row(3, 233.0f, s_data_confirm ? lang_xo("Press X again to DELETE ALL DATA") : lang_get(LK_Delete_all_data),
-                       NULL, s_sel == 3, NULL, false);
+        mskin_draw_row(3, 233.0f, lang_get(LK_Use_RetroFlow_Art), on_off(g_app.cfg.useRetroFlowArt), s_sel == 3, NULL, false);
+        mskin_draw_row(4, 280.0f, lang_get(LK_Import_RetroFlow_Data), NULL, s_sel == 4, NULL, false);
+        mskin_draw_row(5, 327.0f, lang_get(LK_Copy_RetroFlow_Art), NULL, s_sel == 5, NULL, false);
+        mskin_draw_row(6, 374.0f, s_data_confirm ? lang_xo("Press X again to DELETE ALL DATA") : lang_get(LK_Delete_all_data),
+                       NULL, s_sel == 6, NULL, false);
         float dx0, dx1; mskin_content_x(&dx0, &dx1);
         float dw = dx1 - dx0 - 16.0f;
         if (dw < 180.0f) dw = 180.0f;
         unsigned int dip, dim; settings_ink_colors(&dip, &dim);
-        float dy_off = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 30.0f : 0.0f;
-        char df_line[160];
-        snprintf(df_line, sizeof(df_line), "%s%s/", lang_get(LK_Data_folder_prefix), MF_DATA_DIR);
-        gfx_draw_text_clipped(dx0 + 8.0f, 294.0f + dy_off, dw, 16, dip, df_line);
-        gfx_draw_text_wrapped(dx0 + 8.0f, 320.0f + dy_off, dw, 21.0f, 15, dim,
-                              lang_get(LK_Backup_desc), 4);
-        if (s_data_msg[0]) {
-            gfx_draw_text_wrapped(dx0 + 8.0f, 404.0f + dy_off, dw, 20.0f, 16, dip, s_data_msg, 2);
+        if (g_app.cfg.useRetroFlowArt || (s_sel >= 3 && s_sel <= 5)) {
+            gfx_draw_text_wrapped(dx0 + 8.0f, 430.0f, dw, 19.0f, 14, dim,
+                                  "Reads art from ux0:/data/RetroFlow/. Use Copy to ModernFlow before deleting RetroFlow.", 2);
+        } else if (s_data_msg[0]) {
+            gfx_draw_text_wrapped(dx0 + 8.0f, 430.0f, dw, 19.0f, 15, dip, s_data_msg, 2);
+        } else {
+            char df_line[160];
+            snprintf(df_line, sizeof(df_line), "%s%s/", lang_get(LK_Data_folder_prefix), MF_DATA_DIR);
+            gfx_draw_text_clipped(dx0 + 8.0f, 434.0f, dw, 14, dim, df_line);
         }
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
-        mskin_end_page(8, 0, 4);
+        mskin_end_page(8, 0, 7);
     } else if (m == 34) {
         mskin_begin_page(34, "Choose a backup to restore", s_bak_sel, s_bak_count + 1, s_menu2_last, false);
         mskin_draw_row(0, 92.0f, lang_get(LK_Back_Chevron), NULL, s_bak_sel == 0, NULL, false);

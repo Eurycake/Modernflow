@@ -473,38 +473,43 @@ static void ct_pill(float x, float y, float w, float h, unsigned int fill, unsig
     gfx_draw_rounded_rect_outline(x, y, w, h, h * 0.5f, 1.0f, line);
 }
 static int s_ct_menu_sel = 0;
-static float s_ct_menu_hl_y = 74.0f;
+static float s_ct_menu_hl_y = 72.0f;
 static const char *ct_menu_lbl(int idx) {
     switch (idx) {
         case 0: return lang_get(LK_Home);
         case 1: return lang_get(LK_Library);
         case 2: return lang_get(LK_Store);
         case 3: return lang_get(LK_Files);
-        case 4: return lang_get(LK_Search);
-        case 5: return lang_get(LK_Settings);
-        case 6: return lang_get(LK_PS_Vita);
-        case 7: return lang_get(LK_Exit);
+        case 4: return lang_get(LK_Media);
+        case 5: return lang_get(LK_Search);
+        case 6: return lang_get(LK_Settings);
+        case 7: return lang_get(LK_PS_Vita);
+        case 8: return lang_get(LK_Exit);
         default: return "";
     }
 }
 static void ct_menu_activate(int idx) {
     audio_play_ps_click();
-    if (idx != 2 && idx != 3) g_ui.store_open = false;
+    if (idx != 2 && idx != 3 && idx != 4) g_ui.store_open = false;
     switch (idx) {
         case 0: g_app.current_category = 0; g_app.selected_index = 0; break;
         case 1: ui_grid_toggle_layout(false); break;
         case 2:
-            ui_launch_default_app_at("store", 20.0f, 174.0f, 300.0f, 218.0f, true);
+            ui_launch_default_app_at("store", 20.0f, 164.0f, 300.0f, 204.0f, true);
             if (!mskin_dd_is_open()) g_ui.store_open = false;
             break;
         case 3:
-            ui_launch_default_app_at("files", 20.0f, 224.0f, 300.0f, 268.0f, true);
+            ui_launch_default_app_at("files", 20.0f, 210.0f, 300.0f, 250.0f, true);
             if (!mskin_dd_is_open()) g_ui.store_open = false;
             break;
-        case 4: ui_open_search(); break;
-        case 5: g_app.show_menu = 2; break;
-        case 6: launcher_launch_default_app("NPXS10015"); break;
-        case 7: g_app.running = false; break;
+        case 4:
+            ui_launch_default_app_at("media", 20.0f, 256.0f, 300.0f, 296.0f, true);
+            if (!mskin_dd_is_open()) g_ui.store_open = false;
+            break;
+        case 5: ui_open_search(); break;
+        case 6: g_app.show_menu = 2; break;
+        case 7: launcher_launch_default_app("NPXS10015"); break;
+        case 8: g_app.running = false; break;
         default: break;
     }
 }
@@ -703,15 +708,19 @@ static void draw_cart_menu_icon(int idx, float x, float y, unsigned int col) {
         gfx_fill_rect(cx + 2, y + 15, 4, 5, col);
         return;
     }
+    if (idx == 4) {
+        ui_draw_media_icon(x + 12.0f, y + 12.0f, 20.0f, col);
+        return;
+    }
     vita2d_texture *img = NULL;
     switch (idx) {
         case 1: img = g_ui_assets.xish_lib; break;
         case 2: img = g_ui_assets.xish_grid; break;
         case 3: img = g_ui_assets.fb_folder_closed; break;
-        case 4: img = g_ui_assets.xish_search; break;
-        case 5: img = g_ui_assets.xish_gear; break;
-        case 6: img = g_ui_assets.setting_icon[SET_IC_OTHER]; break;
-        case 7: img = g_ui_assets.mf_ic_exit; break;
+        case 5: img = g_ui_assets.xish_search; break;
+        case 6: img = g_ui_assets.xish_gear; break;
+        case 7: img = g_ui_assets.setting_icon[SET_IC_OTHER]; break;
+        case 8: img = g_ui_assets.mf_ic_exit; break;
         default: break;
     }
     if (!img) return;
@@ -733,22 +742,22 @@ static void draw_cart_slide_menu(void) {
     float px = g_ui.store_px;
     gfx_fill_rect(px, 0, 324.0f, SCREEN_H, p.surface_bg);
     gfx_fill_rect(px + 324.0f, 0, 1.0f, SCREEN_H, p.surface_border);
-    gfx_draw_text(px + 24.0f, GFX_TEXT_MID(33, 18), 18, p.ink_primary, "Menu");
+    gfx_draw_text(px + 24.0f, GFX_TEXT_MID(33, 18), 18, p.ink_primary, lang_get(LK_Menu));
     ui_ps5_round_rect(px + 198.0f, 23.0f, px + 246.0f, 43.0f, 10, p.pill_bg);
     gfx_draw_text_center(px + 222.0f, GFX_TEXT_MID(33, 11), 11, p.pill_text, "START");
     gfx_draw_text(px + 252.0f, GFX_TEXT_MID(33, 14), 14, p.ink_primary, lang_get(LK_Close));
-    float tgt_hl = 74.0f + (float)s_ct_menu_sel * 50.0f;
+    float tgt_hl = 72.0f + (float)s_ct_menu_sel * 46.0f;
     { float x = 0, w = 0, h = 0; ui_glide_rect(&x, &s_ct_menu_hl_y, &w, &h, 0, tgt_hl, 0, 0); }
-    ct_pill(px + 20.0f, floorf(s_ct_menu_hl_y + 0.5f), 284.0f, 42.0f, p.pill_bg, p.pill_bg);
-    for (int i = 0; i < 8; i++) {
-        float ry = 74.0f + (float)i * 50.0f;
+    ct_pill(px + 20.0f, floorf(s_ct_menu_hl_y + 0.5f), 284.0f, 40.0f, p.pill_bg, p.pill_bg);
+    for (int i = 0; i < 9; i++) {
+        float ry = 72.0f + (float)i * 46.0f;
         bool sel = (s_ct_menu_sel == i);
         unsigned int fg = sel ? p.pill_text : p.ink_primary;
-        draw_cart_menu_icon(i, px + 32.0f, ry + 9.0f, fg);
-        gfx_draw_text(px + 64.0f, GFX_TEXT_MID(ry + 21.0f, 22), 22, fg, ct_menu_lbl(i));
+        draw_cart_menu_icon(i, px + 32.0f, ry + 8.0f, fg);
+        gfx_draw_text(px + 64.0f, GFX_TEXT_MID(ry + 20.0f, 22), 22, fg, ct_menu_lbl(i));
         unsigned int tc = sel ? p.pill_text : p.ink_muted;
         for (int k = 0; k <= 5; k++) {
-            gfx_fill_rect(px + 282.0f + (float)k, ry + 15.0f + (float)k, 1.0f, 11.0f - 2.0f * (float)k, tc);
+            gfx_fill_rect(px + 282.0f + (float)k, ry + 14.0f + (float)k, 1.0f, 11.0f - 2.0f * (float)k, tc);
         }
     }
 }
@@ -1460,14 +1469,14 @@ void view_cartridge_update(void) {
     }
     if (is_cart && g_ui.store_open) {
         if (input_cancel_pressed() || input_pressed(SCE_CTRL_LEFT)) { audio_play_click(); g_ui.store_open = false; return; }
-        if (input_repeated(SCE_CTRL_UP))   { s_ct_menu_sel = (s_ct_menu_sel + 7) % 8; audio_play_click(); return; }
-        if (input_repeated(SCE_CTRL_DOWN)) { s_ct_menu_sel = (s_ct_menu_sel + 1) % 8; audio_play_click(); return; }
+        if (input_repeated(SCE_CTRL_UP))   { s_ct_menu_sel = (s_ct_menu_sel + 8) % 9; audio_play_click(); return; }
+        if (input_repeated(SCE_CTRL_DOWN)) { s_ct_menu_sel = (s_ct_menu_sel + 1) % 9; audio_play_click(); return; }
         if (input_accept_pressed()) { ct_menu_activate(s_ct_menu_sel); return; }
         const InputState *in_m = input_get();
         if (in_m->touch_just_pressed) {
             if (in_m->touch_x < 324) {
-                int row = (in_m->touch_y - 74) / 50;
-                if (row >= 0 && row < 8) { s_ct_menu_sel = row; ct_menu_activate(row); }
+                int row = (in_m->touch_y - 72) / 46;
+                if (row >= 0 && row < 9) { s_ct_menu_sel = row; ct_menu_activate(row); }
             } else {
                 g_ui.store_open = false;
             }

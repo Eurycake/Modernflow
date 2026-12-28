@@ -8,7 +8,7 @@
 static pthread_mutex_t s_m = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_c = PTHREAD_COND_INITIALIZER;
 static bool s_started = false, s_want = false;
-static GameEntry s_req;            /* copy: the list may change under us */
+static GameEntry s_req;
 static char s_req_key[512], s_done_key[512], s_done_pt[48];
 
 static void *worker(void *arg) {

@@ -1,5 +1,5 @@
 #include <psp2/kernel/processmgr.h>
-#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 #include "platform/vita_sys.h"
 #include "platform/vita_gfx.h"
 #include "platform/vita_input.h"
@@ -31,6 +31,7 @@
 #include "ui/menus_game.h"
 #include "ui/menus_skin.h"
 #include "ui/recovery.h"
+#include <stdio.h>
 #include <string.h>
 static bool is_game_menu(int menu_id) {
     return menu_id == 1 || (menu_id >= 20 && menu_id <= 27);
@@ -73,7 +74,7 @@ static void boot_prebuild_masks(void) {
 }
 static void boot_build_list(void) {
     int sc = g_app.cfg.startCategory;
-    if (sc == 50) sc = 0; /* Last Played Game: launcher_restore_last_launched switches category */
+    if (sc == 50) sc = 0;
     if (sc >= 51 && (sc - 51 >= g_app.collection_count)) sc = 0;
     if (sc != 49 && !config_is_category_visible(sc)) sc = 0;
     g_app.current_category = sc;
@@ -96,7 +97,7 @@ static void boot_build_list(void) {
         cache_rebuild_active_list();
     }
 }
-/* kept until the log is ready, then written together */
+
 static const char *s_bs_name[48];
 static unsigned long s_bs_at[48];
 static int s_bs_n = 0;
@@ -107,7 +108,7 @@ void mf_boot_mark(const char *name) {
 #define BOOT_STEP(n) mf_boot_mark(n)
 static unsigned long s_cores_ms = 0;
 static uint32_t g_boot_screen_us = 0;
-extern volatile uint32_t g_boot_find_ms, g_boot_save_ms, g_tex_read_us;
+extern volatile uint32_t g_tex_read_us;
 static int cores_thread(SceSize args, void *argp) {
     (void)args; (void)argp;
     uint64_t t0 = sceKernelGetProcessTimeWide();
@@ -154,7 +155,6 @@ int main(int argc, char *argv[]) {
     BOOT_STEP("plugin_repair");
     systems_init();
     BOOT_STEP("systems_init");
-    /* emulator choices and the game list file load beside the settings; not on a first start */
     SceUID cores_th = -1;
     if (!first_boot) {
         cache_prefetch_start();
@@ -231,8 +231,6 @@ int main(int argc, char *argv[]) {
     BOOT_STEP("boot_prebuild_masks");
     ui_ensure_view_icons();
     BOOT_STEP("ui_ensure_view_icons");
-    /* draw the main screen hidden under the default background until what it shows is loaded,
-       so nothing has to load while the cutout animation plays */
     {
         uint64_t warm_t0 = sys_get_time_ms();
         int warm = 0;
@@ -243,7 +241,7 @@ int main(int argc, char *argv[]) {
             ui_boot_cover_bg();
             gfx_end_frame();
         } while ((++warm < 3 || !ui_boot_must_ready()) && sys_get_time_ms() - warm_t0 < 2000);
-        ui_views_reset_for_style_change(); /* the animation starts from its first frame */
+        ui_views_reset_for_style_change();
     }
     BOOT_STEP("main_screen_ready");
     debug_log_init();
@@ -258,25 +256,32 @@ int main(int argc, char *argv[]) {
     uint32_t last_in_ms = 0, last_cart_ms = 0, last_tex_ms = 0, last_mus_ms = 0;
     int up_calm = 0;
     uint32_t last_end_ms = 0;
-    /* slow-frame timing: frames of 20 ms or more, summed and written every 5 s */
     uint32_t sf_frames = 0, sf_slow = 0, sf_worst = 0, sf_ms = 0, sf_sum[8] = {0};
     uint64_t sf_since = sys_get_time_ms();
     bool sf_skip = false;
+    bool prev_boot_busy = false;
     extern uint32_t g_fx_part_us[10];
     float sf_fx[10] = {0};
     for (int i = 0; i < s_bs_n; i++) debug_log_ram("boot_step: %s at=%lu", s_bs_name[i], s_bs_at[i]);
     debug_log_ram("boot_parallel: cores_ms=%lu cache_read_ms=%lu", s_cores_ms, cache_prefetch_ms);
-    debug_log_flush_ram(); /* one write instead of one per line */
+    debug_log_flush_ram();
     debug_log_flush("boot: ms=%lu", (unsigned long)((sceKernelGetProcessTimeWide() - boot_t0) / 1000ULL));
     while (g_app.running) {
+        sys_poll_power_events();
+        if (sys_is_suspended()) {
+            sceKernelDelayThreadCB(50000);
+            gfx_mark_gpu_recovery();
+            prev_frame_ms = sys_get_time_ms();
+            continue;
+        }
         {
             uint64_t fnow = sys_get_time_ms();
             uint64_t ft = fnow - prev_frame_ms;
             prev_frame_ms = fnow;
             if (ft >= 20) { if (up_budget_ms > 1) up_budget_ms--; up_calm = 0; }
             else if (ft <= 17 && ++up_calm >= 8) { if (up_budget_ms < 8) up_budget_ms++; up_calm = 0; }
-            if (sf_skip || g_app.show_menu != 0 || last_pre_ms >= 250) {
-                sf_skip = false; /* not scrolling: menu, chunk load, or our own log write */
+            if (sf_skip || g_app.show_menu != 0 || prev_menu != 0 || prev_boot_busy || last_pre_ms >= 250) {
+                sf_skip = false;
             } else {
                 sf_frames++;
                 if (ft >= 20) {
@@ -316,7 +321,7 @@ int main(int argc, char *argv[]) {
                 for (int i = 0; i < 8; i++) sf_sum[i] = 0;
                 sf_since = fnow;
             }
-            if (ft >= 250 && fnow - last_spike_log >= 2000) {
+            if (ft >= 250 && !prev_boot_busy && g_app.show_menu == 0 && prev_menu == 0 && fnow - last_spike_log >= 2000) {
                 last_spike_log = fnow;
                 debug_log_flush("frame_spike: %lums view=%d cat=%d idx=%d menu=%d u=%lu d=%lu p=%lu vram=%luKB in=%lu cart=%lu tex=%lu mus=%lu",
                                 (unsigned long)ft, g_app.cfg.ps5ViewStyle,
@@ -331,13 +336,14 @@ int main(int argc, char *argv[]) {
         uint64_t t_in0 = sys_get_time_ms();
         input_update(g_app.cfg.setSwap_X_O_buttons != 0);
         bool boot_busy = ui_boot_wait_update();
+        prev_boot_busy = boot_busy;
         uint64_t now = sys_get_time_ms();
         last_in_ms = (uint32_t)(now - t_in0);
         if (now - last_cart_poll > 1000 && !boot_busy && ui_boot_anim_done()) {
             scanner_poll_cartridge();
             last_cart_poll = now;
         }
-        { /* log how long the loading circle ran and its slowest frame */
+        {
             static uint64_t circle_t0 = 0;
             static uint32_t circle_worst = 0;
             static uint64_t circle_prev = 0;
@@ -350,9 +356,9 @@ int main(int argc, char *argv[]) {
                 debug_log_flush("boot_circle: ms=%lu worst_frame=%lu since_start=%lu",
                                 (unsigned long)(now - circle_t0), (unsigned long)circle_worst,
                                 (unsigned long)((sceKernelGetProcessTimeWide() - boot_t0) / 1000ULL));
-                debug_log_flush("boot_circle_parts: find_ms=%lu read_ms_all_workers=%lu screen_ms=%lu save_ms=%lu",
-                                (unsigned long)g_boot_find_ms, (unsigned long)(g_tex_read_us / 1000u),
-                                (unsigned long)(g_boot_screen_us / 1000u), (unsigned long)g_boot_save_ms);
+                debug_log_flush("boot_circle_parts: read_ms_all_workers=%lu screen_ms=%lu",
+                                (unsigned long)(g_tex_read_us / 1000u),
+                                (unsigned long)(g_boot_screen_us / 1000u));
                 circle_t0 = 0;
                 circle_worst = 0;
             }
@@ -364,11 +370,10 @@ int main(int argc, char *argv[]) {
             async_tex_set_burst(anim_over);
             if (anim_over) {
                 uint64_t up0 = sceKernelGetProcessTimeWide();
-                async_tex_tick_ex(8, 8 * 1024 * 1024);
+                async_tex_tick_ex(4, 2 * 1024 * 1024);
                 g_boot_screen_us += (uint32_t)(sceKernelGetProcessTimeWide() - up0);
-                ui_category_preloader_tick();
             } else {
-                async_tex_tick_ex(1, 128 * 1024); /* nothing else loads during the animation */
+                async_tex_tick_ex(1, 128 * 1024);
             }
         } else if (async_tex_set_burst(false), !ui_boot_anim_done()) {
             async_tex_tick_ex(1, 128 * 1024);
@@ -383,9 +388,26 @@ int main(int argc, char *argv[]) {
         ui_music_tick();
         last_mus_ms = (uint32_t)(sys_get_time_ms() - t_mu0);
         if (g_app.need_rescan) {
+            int rmode = g_app.rescan_mode;
+            int rap = g_app.rescan_apptype;
+            char rpath[512], rold[512];
+            snprintf(rpath, sizeof(rpath), "%s", g_app.rescan_path);
+            snprintf(rold, sizeof(rold), "%s", g_app.rescan_old_path);
             g_app.need_rescan = false;
+            g_app.rescan_mode = 0;
+            g_app.rescan_apptype = 0;
+            g_app.rescan_path[0] = '\0';
+            g_app.rescan_old_path[0] = '\0';
             async_tex_bump_generation();
-            scanner_run_full_scan(ui_render_scan_progress);
+            if (rmode == 2) {
+                scanner_scan_system(rap, rold, ui_render_scan_progress);
+            } else if (rmode == 3) {
+                scanner_scan_auto_roots(rold, ui_render_scan_progress);
+            } else if (rmode == 4) {
+                scanner_scan_single_folder(rap, rpath, ui_render_scan_progress);
+            } else {
+                scanner_run_full_scan(ui_render_scan_progress);
+            }
             char rescan_new[300] = "";
             bool got_new = config_sync_new_games_after_scan(rescan_new, sizeof(rescan_new));
             if (g_app.active_view_list.count == 0 && g_app.all_games.count > 0) {
@@ -411,7 +433,7 @@ int main(int argc, char *argv[]) {
             else menus_settings_update();
         } else if (mskin_dd_is_open()) {
             mskin_dd_update();
-        } else if (!boot_busy && ui_boot_anim_done()) { /* views stay frozen until the cursor is free */
+        } else if (!boot_busy && ui_boot_anim_done()) {
             switch (g_app.cfg.ps5ViewStyle) {
                 case VIEW_DECKISH:   view_deckish_update(); break;
                 case VIEW_FLIXISH:   view_flixish_update(); break;
@@ -428,6 +450,7 @@ int main(int argc, char *argv[]) {
         gfx_begin_frame();
         bool fast_scr = ui_is_fast_scrolling();
         ui_set_no_resolve(fast_scr);
+        ui_set_resolve_budget(fast_scr ? 0 : 1);
         async_tex_set_defer_requests(g_ui.fling.active);
         if (g_app.show_menu != 0) {
             if (is_game_menu(g_app.show_menu)) menus_game_draw();
@@ -445,6 +468,7 @@ int main(int argc, char *argv[]) {
             mskin_dd_draw();
         }
         ui_set_no_resolve(false);
+        ui_set_resolve_budget(-1);
         async_tex_set_defer_requests(false);
         mskin_bgimp_draw();
         ui_boot_wait_draw();
@@ -459,6 +483,7 @@ int main(int argc, char *argv[]) {
         last_pre_ms = (uint32_t)(sys_get_time_ms() - t_p0);
     }
     debug_log_shutdown();
+    config_flush_new_games();
     ui_common_shutdown();
     cache_shutdown();
     lang_shutdown();

@@ -433,7 +433,7 @@ void cart_3d_init(void) {
     s_inited = true;
     memset(s_meshes, 0, sizeof(s_meshes));
 }
-/* each cartridge type is loaded the first time it is drawn, not at boot */
+
 static void cart_load_mesh(int i) {
     static bool s_loaded[CART_MESH_COUNT];
     if (s_loaded[i]) return;

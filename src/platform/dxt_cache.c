@@ -21,10 +21,10 @@
 #include "stb_dxt.h"
 #pragma GCC diagnostic pop
 
-#define MFD_MAGIC   0x3144464Du /* "MFD1" */
+#define MFD_MAGIC   0x3144464Du
 #define MFD_VERSION 5u
 #define MFD_MAX_W   960u
-#define MFD_LOGO_W  480u /* widest logo on screen is about 440 px */
+#define MFD_LOGO_W  480u
 static bool is_logo_path(const char *p) { return p && strstr(p, "/LOGOS/") != NULL; }
 #define DXT_DIR     MF_CACHE_DIR "/dxt1"
 
@@ -87,7 +87,7 @@ static bool get_src_size(const char *clean_path, uint64_t *out_size) {
     return true;
 }
 
-/* Source size plus modification time, so a replaced image is noticed even at the same size. */
+
 static uint64_t src_signature(const SceIoStat *st) {
     const uint8_t *b = (const uint8_t *)&st->st_mtime;
     uint32_t h = 2166136261u;
@@ -108,7 +108,6 @@ static bool cache_is_current(const char *src_path, const char *cpath, uint64_t s
     memset(&cache, 0, sizeof(cache));
     if (sceIoGetstat(clean, &src) < 0) return false;
     if (stored >> 32) return stored == src_signature(&src);
-    /* Files made before this check stored the size only. */
     if (stored != (uint64_t)src.st_size) return false;
     if (sceIoGetstat(cpath, &cache) < 0) return false;
     return cmp_time(&src.st_mtime, &cache.st_mtime) <= 0;
@@ -123,21 +122,6 @@ static uint32_t next_pow2(uint32_t v) {
     v |= v >> 16;
     return v + 1;
 }
-
-/*
- * Exact SGX543/GXM Morton (Z-order) decoder matching vitaGL's dxt_compress().
- * NOTE: On SGX543, ROW (y) uses even bits (0,2,4,...) and COL (x) uses odd bits (1,3,5,...).
- */
-static uint32_t morton_compact_1(uint32_t x) {
-    x &= 0x55555555u;
-    x = (x | (x >> 1)) & 0x33333333u;
-    x = (x | (x >> 2)) & 0x0F0F0F0Fu;
-    x = (x | (x >> 4)) & 0x00FF00FFu;
-    x = (x | (x >> 8)) & 0x0000FFFFu;
-    return x;
-}
-
-
 
 static bool s_skip_bg = false;
 
@@ -185,9 +169,11 @@ void dxt_cache_init(void) {
 
 bool dxt_cache_eligible_path(const char *path) {
     if (!path || !path[0]) return false;
+    char clean[512];
+    strip_lr_suffix(path, clean, sizeof(clean), NULL);
+    if (ci_contains(clean, "/icon0.png")) return false;
     bool is_bg = dxt_cache_is_bg_path(path);
     if (s_skip_bg && is_bg) return false;
-    /* Cache COVERS/, BACKGROUNDS/, LOGOS/, and app sce_sys/appmeta art. */
     if (strstr(path, "/COVERS/") != NULL ||
         strncmp(path, MF_COVERS_DIR, strlen(MF_COVERS_DIR)) == 0 ||
         is_bg ||
@@ -245,7 +231,7 @@ uint8_t *dxt_cache_load(const char *src_path, uint32_t *out_w, uint32_t *out_h, 
         sceIoClose(fd);
         return NULL;
     }
-    if (is_logo_path(src_path) && hd.w > MFD_LOGO_W) { /* baked before the size cap: make again */
+    if (is_logo_path(src_path) && hd.w > MFD_LOGO_W) {
         sceIoClose(fd);
         return NULL;
     }
@@ -277,7 +263,7 @@ static void from565(uint16_t c, int *r, int *g, int *b) {
     *b = (c & 31) * 255 / 31;
 }
 
-/* Exact CoverFlowVita DXT1 1-bit cutout block encoder (c0 <= c1: index 3 = transparent) */
+/* DXT1 1-bit cutout encoder (c0 <= c1) */
 static void dxt1_cutout_block(uint8_t *dst, const uint8_t *px) {
     int lo[3] = { 255, 255, 255 }, hi[3] = { 0, 0, 0 }, any = 0, pal[3][3];
     for (int i = 0; i < 16; i++) {
@@ -372,7 +358,7 @@ bool dxt_cache_save_from_rgba(const char *src_path, const uint8_t *rgba, uint32_
     uint64_t src_sz = 0;
     if (!get_src_size(clean, &src_sz)) { free(scaled); return false; }
 
-    /* vitaGL Morton swizzle + STB DXT1 on a full pow2 block grid. */
+    /* Morton-swizzled DXT1 */
     uint32_t tw = (w + 3u) & ~3u;
     uint32_t th = (h + 3u) & ~3u;
     uint32_t bw = tw / 4u;
@@ -529,7 +515,7 @@ void dxt_cache_invalidate(const char *src_path) {
     }
 }
 
-/* rescan: drop the baked copy if its source image changed */
+
 void dxt_cache_drop_if_stale(const char *src_path) {
     if (!src_path || !src_path[0] || !dxt_cache_eligible_path(src_path)) return;
     char cpath[256];

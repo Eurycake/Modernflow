@@ -280,12 +280,20 @@ static void draw_ps5_top_overlay(void) {
     const char *title = cat_get_label(g_app.current_category);
     const char *lab   = lang_get(LK_Store);
     const char *flab  = lang_get(LK_Files);
-    int tw = gfx_text_width(title, 22);
-    int sw = gfx_text_width(lab, 22);
+    const char *mlab  = lang_get(LK_Media);
+    int sw  = gfx_text_width(lab, 22);
     int fw2 = gfx_text_width(flab, 22);
+    int mw  = gfx_text_width(mlab, 22);
     float x1 = 52.0f;
-    float x2 = x1 + (float)tw + 52.0f;
-    float x3 = x2 + (float)sw + 41.0f;
+    float gap1 = 42.0f, gap2 = 32.0f, gap3 = 32.0f;
+    float max_tw = 626.0f - x1 - gap1 - (float)sw - gap2 - (float)fw2 - gap3 - (float)mw;
+    if (max_tw < 110.0f) max_tw = 110.0f;
+    char tfit[128];
+    gfx_fit_text(tfit, sizeof(tfit), title, 22, max_tw);
+    int tw = gfx_text_width(tfit, 22);
+    float x2 = x1 + (float)tw + gap1;
+    float x3 = x2 + (float)sw + gap2;
+    float x4 = x3 + (float)fw2 + gap3;
     float y  = 21.0f + hdy;
     s_cat_prev_hit = (UiHitRect){0, 0, 0, 0, 0};
     s_cat_next_hit = (UiHitRect){0, 0, 0, 0, 0};
@@ -313,13 +321,16 @@ static void draw_ps5_top_overlay(void) {
             s_cat_prev_hit = (UiHitRect){(int)(lx - aw - 10.0f), 8, (int)(x1 - 2.0f), 56, -1};
             s_cat_next_hit = (UiHitRect){(int)(x1 + (float)tw + 2.0f), 8, (int)(rx + aw + 10.0f), 56, 1};
         }
-        gfx_draw_text(x1, y, 22, fw, title);
+        gfx_draw_text(x1, y, 22, fw, tfit);
         if (g_ui.top == 3) ui_ps5_round_rect(x3 - 14, y - 2, x3 + (float)fw2 + 14, y + 31, 16, fp);
+        if (g_ui.top == 4) ui_ps5_round_rect(x4 - 14, y - 2, x4 + (float)mw + 14, y + 31, 16, fp);
         gfx_draw_text(x2, y, 22, (g_ui.top == 2) ? fw : fd, lab);
         gfx_draw_text(x3, y, 22, (g_ui.top == 3) ? fw : fd, flab);
+        gfx_draw_text(x4, y, 22, (g_ui.top == 4) ? fw : fd, mlab);
         g_ui.top_cat_hit   = (UiHitRect){(int)(x1 - 2.0f), 8, (int)(x1 + tw + 2.0f), 56, 1};
         g_ui.top_store_hit = (UiHitRect){(int)(x2 - 14), 8, (int)(x2 + sw + 14), 56, 2};
         g_ui.top_files_hit = (UiHitRect){(int)(x3 - 14), 8, (int)(x3 + fw2 + 14), 56, 3};
+        g_ui.top_media_hit = (UiHitRect){(int)(x4 - 14), 8, (int)(x4 + mw + 14), 56, 4};
     }
     ui_draw_ps5_top_status(he, hdy);
     draw_store_cm();
@@ -1068,7 +1079,7 @@ void view_psish_update(void) {
         if (input_pressed(SCE_CTRL_LEFT)) {
             if (g_ui.top > 1) { g_ui.top--; audio_play_click(); }
         } else if (input_pressed(SCE_CTRL_RIGHT)) {
-            if (g_ui.top < 5) { g_ui.top++; audio_play_click(); }
+            if (g_ui.top < 6) { g_ui.top++; audio_play_click(); }
         } else if (input_pressed(SCE_CTRL_DOWN)) {
             g_ui.top = 0; audio_play_click();
         } else if (input_pressed(SCE_CTRL_UP)) {
@@ -1077,8 +1088,9 @@ void view_psish_update(void) {
             if (g_ui.top == 1) open_store_cm();
             else if (g_ui.top == 2) ui_launch_default_app("store");
             else if (g_ui.top == 3) ui_launch_default_app("files");
-            else if (g_ui.top == 4) ui_open_search();
-            else if (g_ui.top == 5) { g_app.show_menu = 2; audio_play_click(); }
+            else if (g_ui.top == 4) ui_launch_default_app("media");
+            else if (g_ui.top == 5) ui_open_search();
+            else if (g_ui.top == 6) { g_app.show_menu = 2; audio_play_click(); }
         }
         return;
     }
@@ -1151,6 +1163,7 @@ void view_psish_update(void) {
             if (hit_rect(&g_ui.top_cat_hit, tx, ty)) { open_store_cm(); return; }
             if (hit_rect(&g_ui.top_store_hit, tx, ty)) { ui_launch_default_app("store"); return; }
             if (hit_rect(&g_ui.top_files_hit, tx, ty)) { ui_launch_default_app("files"); return; }
+            if (hit_rect(&g_ui.top_media_hit, tx, ty)) { ui_launch_default_app("media"); return; }
             if (hit_rect(&g_ui.top_search_hit, tx, ty)) { ui_open_search(); return; }
             if (hit_rect(&g_ui.top_gear_hit, tx, ty)) { g_app.show_menu = 2; audio_play_click(); return; }
             if (hit_rect(&g_ui.layout_btn_hit, tx, ty)) { ui_grid_toggle_layout(true); return; }

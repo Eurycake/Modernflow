@@ -840,7 +840,7 @@ GameDescState gamedesc_get(const GameEntry *g, char *out_buf, size_t max_len) {
         if (s_ram[i].key[0] && strcmp(s_ram[i].key, key) == 0) {
             s_ram[i].stamp = ++s_stamp;
             GameDescState st = s_ram[i].state;
-            if (st == GDESC_NONE) break; /* known: no saved file */
+            if (st == GDESC_NONE) break;
             if (st == GDESC_READY && out_buf && max_len > 0) {
                 snprintf(out_buf, max_len, "%s", s_ram[i].text);
             }
@@ -849,14 +849,23 @@ GameDescState gamedesc_get(const GameEntry *g, char *out_buf, size_t max_len) {
         }
     }
     bool no_file = false;
+    bool offline_miss = false;
     for (int i = 0; i < DESC_RAM_SLOTS; i++) {
-        if (s_ram[i].state == GDESC_NONE && strcmp(s_ram[i].key, key) == 0) { no_file = true; break; }
+        if (s_ram[i].state == GDESC_NONE && strcmp(s_ram[i].key, key) == 0) {
+            no_file = true;
+            offline_miss = (s_ram[i].text[0] == 'O');
+            break;
+        }
     }
     pthread_mutex_unlock(&s_mtx);
+    bool wifi_on = s_inited && net_is_wifi_enabled();
+    if (no_file && !wifi_on) {
+        return GDESC_UNAVAILABLE;
+    }
     char cpath[512];
     snprintf(cpath, sizeof(cpath), "%s/v3_%s.txt", DESC_CACHE_DIR, key);
     size_t sz = 0;
-    char *disk = no_file ? NULL : (char *)sys_read_file_all(cpath, &sz);
+    char *disk = (no_file && !offline_miss) ? NULL : (no_file ? NULL : (char *)sys_read_file_all(cpath, &sz));
     if (disk && sz > 0) {
         char buf[DESC_MAX_LEN];
         size_t cl = sz < (sizeof(buf) - 1) ? sz : (sizeof(buf) - 1);
@@ -872,7 +881,10 @@ GameDescState gamedesc_get(const GameEntry *g, char *out_buf, size_t max_len) {
         return valid ? GDESC_READY : GDESC_UNAVAILABLE;
     }
     free(disk);
-    if (!s_inited || !net_is_wifi_enabled()) {
+    if (!wifi_on) {
+        pthread_mutex_lock(&s_mtx);
+        store_ram_slot(key, GDESC_NONE, "O");
+        pthread_mutex_unlock(&s_mtx);
         return GDESC_UNAVAILABLE;
     }
     pthread_mutex_lock(&s_mtx);
@@ -888,7 +900,7 @@ GameDescState gamedesc_get(const GameEntry *g, char *out_buf, size_t max_len) {
     return GDESC_LOADING;
 }
 
-/* memory only: never touches storage or the network */
+
 bool gamedesc_peek(const GameEntry *g, char *out_buf, size_t max_len) {
     if (!g || !g->apptitle[0] || !out_buf || max_len == 0) return false;
     out_buf[0] = '\0';
@@ -910,7 +922,7 @@ bool gamedesc_peek(const GameEntry *g, char *out_buf, size_t max_len) {
     return ok;
 }
 
-/* reads an already saved description into memory; never downloads */
+
 void gamedesc_preload(const GameEntry *g) {
     if (!g || !g->apptitle[0]) return;
     char key[160];

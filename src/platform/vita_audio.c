@@ -31,9 +31,17 @@ static SfxClip s_sfx_cart_insert = { NULL, 0 };
 static volatile bool s_sfx_enabled = true;
 static volatile bool s_deck_mode = false;
 static volatile bool s_running = false;
+static volatile bool s_suspended = false;
 static SceUID s_audio_mutex = -1;
-static SceUID s_audio_thread = -1;
-static int s_audio_port = -1;
+static SceUID s_sfx_wake_sema = -1;
+static SceUID s_bgm_wake_sema = -1;
+static SceUID s_sfx_thread = -1;
+static SceUID s_bgm_thread = -1;
+static int s_sfx_port = -1;
+static int s_bgm_port = -1;
+static const int16_t s_zero_buf[AUDIO_SAMPLES * 2] __attribute__((aligned(64))) = { 0 };
+static int16_t s_sfx_mix[2][AUDIO_SAMPLES * 2] __attribute__((aligned(64)));
+static int16_t s_bgm_mix[2][AUDIO_SAMPLES * 2] __attribute__((aligned(64)));
 typedef struct {
     const SfxClip *clip;
     int pos;
@@ -164,6 +172,30 @@ static bool load_wav_clip(const char *path, SfxClip *out) {
     out->frames = out_frames;
     return true;
 }
+static void sfx_wake(void) {
+    if (s_sfx_wake_sema >= 0) sceKernelSignalSema(s_sfx_wake_sema, 1);
+}
+static void bgm_wake(void) {
+    if (s_bgm_wake_sema >= 0) sceKernelSignalSema(s_bgm_wake_sema, 1);
+}
+static void release_bgm_port(void) {
+    if (s_bgm_port >= 0) {
+        sceAudioOutOutput(s_bgm_port, s_zero_buf);
+        sceAudioOutOutput(s_bgm_port, NULL);
+        sceAudioOutReleasePort(s_bgm_port);
+        s_bgm_port = -1;
+    }
+}
+static int ensure_bgm_port(void) {
+    if (s_bgm_port >= 0) return s_bgm_port;
+    int p = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM, AUDIO_SAMPLES, AUDIO_RATE, SCE_AUDIO_OUT_MODE_STEREO);
+    if (p >= 0) {
+        int vols[2] = { SCE_AUDIO_VOLUME_0DB, SCE_AUDIO_VOLUME_0DB };
+        sceAudioOutSetVolume(p, SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH, vols);
+        s_bgm_port = p;
+    }
+    return s_bgm_port;
+}
 static void stop_bgm_locked(void) {
     if (s_bgm_ogg) {
         stb_vorbis_close(s_bgm_ogg);
@@ -235,36 +267,43 @@ static void consume_sfx_queue(void) {
         s_sfx_next = (slot + 1) % SFX_VOICES;
     }
 }
-static int audio_thread_fn(SceSize args, void *argp) {
+static int sfx_thread_fn(SceSize args, void *argp) {
     (void)args; (void)argp;
     int32_t acc[AUDIO_SAMPLES * 2];
-    int16_t mix[AUDIO_SAMPLES * 2];
-    int16_t bgm_tmp[AUDIO_SAMPLES * 2];
+    int buf_idx = 0;
+    bool was_suspended = false;
     while (s_running) {
-        memset(acc, 0, sizeof(acc));
-        sceKernelLockMutex(s_audio_mutex, 1, NULL);
-        if (s_bgm_kind == BGM_OGG && s_bgm_ogg) {
-            int got = stb_vorbis_get_samples_short_interleaved(s_bgm_ogg, 2, bgm_tmp, AUDIO_SAMPLES * 2);
-            if (got <= 0) {
-                stop_bgm_locked();
-            } else {
-                for (int i = 0; i < got * 2; i++) {
-                    acc[i] = ((int32_t)bgm_tmp[i] * 3) >> 2;
-                }
+        if (s_suspended) {
+            for (int i = 0; i < SFX_VOICES; i++) s_active_sfx[i].active = false;
+            s_sfx_q_r = s_sfx_q_w;
+            if (!was_suspended && s_sfx_port >= 0) {
+                sceAudioOutOutput(s_sfx_port, s_zero_buf);
+                sceAudioOutOutput(s_sfx_port, NULL);
+                was_suspended = true;
             }
-        } else if (s_bgm_kind == BGM_MP3 && s_bgm_mp3) {
-            size_t done = 0;
-            int err = mpg123_read(s_bgm_mp3, (unsigned char *)bgm_tmp, sizeof(bgm_tmp), &done);
-            int frames = (int)(done / (2 * sizeof(int16_t)));
-            for (int i = 0; i < frames * 2; i++) {
-                acc[i] = ((int32_t)bgm_tmp[i] * 3) >> 2;
+            if (s_running && s_suspended && s_sfx_wake_sema >= 0) {
+                sceKernelWaitSema(s_sfx_wake_sema, 1, NULL);
             }
-            if (err == MPG123_DONE || (err != MPG123_OK && frames == 0)) {
-                stop_bgm_locked();
+            continue;
+        }
+        if (was_suspended) {
+            was_suspended = false;
+            if (s_sfx_port >= 0) {
+                sceAudioOutOutput(s_sfx_port, s_zero_buf);
             }
         }
-        sceKernelUnlockMutex(s_audio_mutex, 1);
         consume_sfx_queue();
+        bool any_sfx = false;
+        for (int s = 0; s < SFX_VOICES; s++) {
+            if (s_active_sfx[s].active && s_active_sfx[s].clip) { any_sfx = true; break; }
+        }
+        if (!any_sfx) {
+            if (s_sfx_port >= 0) {
+                sceAudioOutOutput(s_sfx_port, s_zero_buf);
+            }
+            continue;
+        }
+        memset(acc, 0, sizeof(acc));
         for (int s = 0; s < SFX_VOICES; s++) {
             ActiveSfx *v = &s_active_sfx[s];
             if (!v->active || !v->clip) continue;
@@ -292,11 +331,93 @@ static int audio_thread_fn(SceSize args, void *argp) {
                 v->active = false;
             }
         }
+        int16_t *out = s_sfx_mix[buf_idx];
         for (int i = 0; i < AUDIO_SAMPLES * 2; i++) {
-            mix[i] = soft_limit_s16(acc[i]);
+            out[i] = soft_limit_s16(acc[i]);
         }
-        sceAudioOutOutput(s_audio_port, mix);
+        if (s_sfx_port >= 0) {
+            sceAudioOutOutput(s_sfx_port, out);
+            buf_idx ^= 1;
+        }
     }
+    if (s_sfx_port >= 0) {
+        sceAudioOutOutput(s_sfx_port, s_zero_buf);
+        sceAudioOutOutput(s_sfx_port, NULL);
+    }
+    return 0;
+}
+static int bgm_thread_fn(SceSize args, void *argp) {
+    (void)args; (void)argp;
+    int16_t bgm_tmp[AUDIO_SAMPLES * 2];
+    int buf_idx = 0;
+    while (s_running) {
+        if (s_suspended) {
+            release_bgm_port();
+            if (s_running && s_suspended && s_bgm_wake_sema >= 0) {
+                sceKernelWaitSema(s_bgm_wake_sema, 1, NULL);
+            }
+            continue;
+        }
+        sceKernelLockMutex(s_audio_mutex, 1, NULL);
+        bool have_bgm = (s_bgm_kind != BGM_NONE);
+        sceKernelUnlockMutex(s_audio_mutex, 1);
+        if (!have_bgm) {
+            release_bgm_port();
+            if (s_running && !s_suspended && s_bgm_wake_sema >= 0) {
+                sceKernelWaitSema(s_bgm_wake_sema, 1, NULL);
+            }
+            continue;
+        }
+        /* Yield when another app owns BGM. */
+        if (sceAudioOutGetAdopt(SCE_AUDIO_OUT_PORT_TYPE_BGM) == 0) {
+            release_bgm_port();
+            for (int i = 0; i < 10 && s_running && !s_suspended; i++) {
+                sceKernelDelayThread(50000);
+            }
+            continue;
+        }
+        int bp = ensure_bgm_port();
+        if (bp < 0) {
+            for (int i = 0; i < 10 && s_running && !s_suspended; i++) {
+                sceKernelDelayThread(50000);
+            }
+            continue;
+        }
+        int16_t *out = s_bgm_mix[buf_idx];
+        memset(out, 0, sizeof(s_bgm_mix[0]));
+        bool wrote = false;
+        sceKernelLockMutex(s_audio_mutex, 1, NULL);
+        if (s_bgm_kind == BGM_OGG && s_bgm_ogg) {
+            int got = stb_vorbis_get_samples_short_interleaved(s_bgm_ogg, 2, bgm_tmp, AUDIO_SAMPLES * 2);
+            if (got <= 0) {
+                stop_bgm_locked();
+            } else {
+                for (int i = 0; i < got * 2; i++) {
+                    out[i] = soft_limit_s16(((int32_t)bgm_tmp[i] * 3) >> 2);
+                }
+                wrote = true;
+            }
+        } else if (s_bgm_kind == BGM_MP3 && s_bgm_mp3) {
+            size_t done = 0;
+            int err = mpg123_read(s_bgm_mp3, (unsigned char *)bgm_tmp, sizeof(bgm_tmp), &done);
+            int frames = (int)(done / (2 * sizeof(int16_t)));
+            for (int i = 0; i < frames * 2; i++) {
+                out[i] = soft_limit_s16(((int32_t)bgm_tmp[i] * 3) >> 2);
+            }
+            if (frames > 0) wrote = true;
+            if (err == MPG123_DONE || (err != MPG123_OK && frames == 0)) {
+                stop_bgm_locked();
+            }
+        }
+        sceKernelUnlockMutex(s_audio_mutex, 1);
+        if (wrote) {
+            sceAudioOutOutput(bp, out);
+            buf_idx ^= 1;
+        } else {
+            release_bgm_port();
+        }
+    }
+    release_bgm_port();
     return 0;
 }
 void audio_init(void) {
@@ -311,34 +432,51 @@ void audio_init(void) {
     load_wav_clip("app0:/DATA/deck_ui_hide_modal.wav", &s_sfx_dk_mclose);
     load_wav_clip("app0:/DATA/deck_ui_launch_game.wav", &s_sfx_dk_launch);
     load_wav_clip("app0:/DATA/cart_insert.wav", &s_sfx_cart_insert);
-    s_audio_port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM, AUDIO_SAMPLES, AUDIO_RATE, SCE_AUDIO_OUT_MODE_STEREO);
-    if (s_audio_port < 0) {
-        s_audio_port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, AUDIO_SAMPLES, AUDIO_RATE, SCE_AUDIO_OUT_MODE_STEREO);
-    }
-    if (s_audio_port < 0) return;
+    /* MAIN port avoids blocking standby or Music app. */
+    s_sfx_port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, AUDIO_SAMPLES, AUDIO_RATE, SCE_AUDIO_OUT_MODE_STEREO);
+    if (s_sfx_port < 0) return;
     int vols[2] = { SCE_AUDIO_VOLUME_0DB, SCE_AUDIO_VOLUME_0DB };
-    sceAudioOutSetVolume(s_audio_port, SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH, vols);
+    sceAudioOutSetVolume(s_sfx_port, SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH, vols);
     s_audio_mutex = sceKernelCreateMutex("mf_aud_mtx", 0, 0, NULL);
+    s_sfx_wake_sema = sceKernelCreateSema("mf_sfx_sem", 0, 0, 1, NULL);
+    s_bgm_wake_sema = sceKernelCreateSema("mf_bgm_sem", 0, 0, 1, NULL);
+    s_suspended = false;
     s_running = true;
-    s_audio_thread = sceKernelCreateThread("mf_audio", audio_thread_fn, 0x40, 0x10000, 0, 0, NULL);
-    if (s_audio_thread >= 0) {
-        sceKernelStartThread(s_audio_thread, 0, NULL);
-    }
+    s_sfx_thread = sceKernelCreateThread("mf_sfx", sfx_thread_fn, 0x40, 0x10000, 0, 0, NULL);
+    if (s_sfx_thread >= 0) sceKernelStartThread(s_sfx_thread, 0, NULL);
+    s_bgm_thread = sceKernelCreateThread("mf_bgm", bgm_thread_fn, 0x41, 0x8000, 0, 0, NULL);
+    if (s_bgm_thread >= 0) sceKernelStartThread(s_bgm_thread, 0, NULL);
 }
 void audio_shutdown(void) {
     if (!s_running) return;
     s_running = false;
-    if (s_audio_thread >= 0) {
-        sceKernelWaitThreadEnd(s_audio_thread, NULL, NULL);
-        sceKernelDeleteThread(s_audio_thread);
-        s_audio_thread = -1;
+    sfx_wake();
+    bgm_wake();
+    if (s_sfx_thread >= 0) {
+        sceKernelWaitThreadEnd(s_sfx_thread, NULL, NULL);
+        sceKernelDeleteThread(s_sfx_thread);
+        s_sfx_thread = -1;
+    }
+    if (s_bgm_thread >= 0) {
+        sceKernelWaitThreadEnd(s_bgm_thread, NULL, NULL);
+        sceKernelDeleteThread(s_bgm_thread);
+        s_bgm_thread = -1;
     }
     sceKernelLockMutex(s_audio_mutex, 1, NULL);
     stop_bgm_locked();
     sceKernelUnlockMutex(s_audio_mutex, 1);
-    if (s_audio_port >= 0) {
-        sceAudioOutReleasePort(s_audio_port);
-        s_audio_port = -1;
+    release_bgm_port();
+    if (s_sfx_port >= 0) {
+        sceAudioOutReleasePort(s_sfx_port);
+        s_sfx_port = -1;
+    }
+    if (s_sfx_wake_sema >= 0) {
+        sceKernelDeleteSema(s_sfx_wake_sema);
+        s_sfx_wake_sema = -1;
+    }
+    if (s_bgm_wake_sema >= 0) {
+        sceKernelDeleteSema(s_bgm_wake_sema);
+        s_bgm_wake_sema = -1;
     }
     if (s_audio_mutex >= 0) {
         sceKernelDeleteMutex(s_audio_mutex);
@@ -360,14 +498,20 @@ void audio_set_sfx_enabled(bool enabled) {
 void audio_set_deck_mode(bool enabled) {
     s_deck_mode = enabled;
 }
+void audio_set_suspended(bool suspended) {
+    s_suspended = suspended;
+    sfx_wake();
+    bgm_wake();
+}
 static void trigger_sfx(const SfxClip *clip, bool force) {
-    if (!s_sfx_enabled || !s_running || !clip || !clip->pcm) return;
+    if (!s_sfx_enabled || !s_running || s_suspended || !clip || !clip->pcm) return;
     uint32_t w = s_sfx_q_w;
     if ((w - s_sfx_q_r) >= SFX_QUEUE_SZ) return;
     s_sfx_q[w & SFX_QUEUE_MSK].clip = clip;
     s_sfx_q[w & SFX_QUEUE_MSK].force = force;
     __sync_synchronize();
     s_sfx_q_w = w + 1;
+    sfx_wake();
 }
 void audio_play_click(void) {
     uint64_t now = sys_get_time_ms();
@@ -428,6 +572,7 @@ void audio_play_bgm(const char *path) {
         }
     }
     sceKernelUnlockMutex(s_audio_mutex, 1);
+    if (s_bgm_kind != BGM_NONE && !s_suspended) bgm_wake();
 }
 void audio_stop_bgm(void) {
     if (!s_running) return;

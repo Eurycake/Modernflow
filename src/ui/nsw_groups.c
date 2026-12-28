@@ -51,11 +51,11 @@ void nsw_grid_header_draw(bool groups) {
     gfx_draw_text_clipped(98, cy - 13, s_page ? 820 : 170, 22, white, title);
     gfx_fill_rect(22, 65, 916, 1, gfx_rgba(225, 225, 225, 205));
     if (s_page) return;
-    float ws = (float)gfx_text_width("Software", 22), wg = (float)gfx_text_width("Groups", 22);
+    float ws = (float)gfx_text_width(lang_get(LK_Software), 22), wg = (float)gfx_text_width(lang_get(LK_Groups), 22);
     if (lt) gfx_draw_image(lt, 300, cy - (float)vita2d_texture_get_height(lt) * 0.5f);
     if (rt) gfx_draw_image(rt, 800, cy - (float)vita2d_texture_get_height(rt) * 0.5f);
-    gfx_draw_text(SW_CX - ws * 0.5f, cy - 13, 22, groups ? white : teal, "Software");
-    gfx_draw_text(GR_CX - wg * 0.5f, cy - 13, 22, groups ? teal : white, "Groups");
+    gfx_draw_text(SW_CX - ws * 0.5f, cy - 13, 22, groups ? white : teal, lang_get(LK_Software));
+    gfx_draw_text(GR_CX - wg * 0.5f, cy - 13, 22, groups ? teal : white, lang_get(LK_Groups));
     gfx_fill_rect((groups ? GR_CX : SW_CX) - TAB_W * 0.5f, 60, TAB_W, 4, teal);
     if (s_hf == 0) gfx_draw_rect_outline(42, 18, 232, 40, 2.0f, white);
     else if (s_hf > 0) gfx_draw_rect_outline((s_hf == 2 ? GR_CX : SW_CX) - TAB_W * 0.5f, 16, TAB_W, 40, 2.0f, white);

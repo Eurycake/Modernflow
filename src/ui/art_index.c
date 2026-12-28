@@ -7,7 +7,7 @@
 #include "core/config.h"
 #include "platform/dxt_cache.h"
 
-#define IDX_SLOTS 131072u /* power of two */
+#define IDX_SLOTS 131072u
 #define IDX_MAX   100000u
 #define IDX_FILE  MF_CACHE_DIR "/art_paths.idx"
 
@@ -47,7 +47,7 @@ static void prepare(void) {
     char line[700];
     while (fgets(line, sizeof(line), fp)) {
         char *tab = strchr(line, '\t'), *nl = strchr(line, '\n');
-        if (!tab || !nl) continue; /* damaged or cut-off line */
+        if (!tab || !nl) continue;
         *nl = '\0';
         uint64_t key = strtoull(line, NULL, 16);
         if (key) insert(key, tab + 1);
@@ -71,7 +71,7 @@ static uint64_t make_key(int kind, int shape, int src, const GameEntry *g) {
 bool art_index_get(int kind, int shape, int src, const GameEntry *g, char *out, size_t max) {
     prepare();
     IdxSlot *s = slot_for(make_key(kind, shape, src, g));
-    if (!s->key || !s->path) return false; /* NULL path: game was refreshed */
+    if (!s->key || !s->path) return false;
     snprintf(out, max, "%s", s->path);
     return true;
 }
@@ -116,15 +116,5 @@ void art_index_forget(const GameEntry *g) {
             s_dirty = true;
         }
     }
-}
-#define IDX_DONE_KEY 1ULL /* present once every game has been listed */
-bool art_index_complete(void) {
-    prepare();
-    return slot_for(IDX_DONE_KEY)->key == IDX_DONE_KEY;
-}
-void art_index_set_complete(void) {
-    prepare();
-    insert(IDX_DONE_KEY, "all");
-    s_dirty = true;
 }
 void art_index_mark_stale(void) { s_stale = true; }

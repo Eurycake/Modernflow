@@ -69,7 +69,7 @@ static float    s_fx_idle_a = 0.0f;
 float view_flixish_idle_mix(void) {
     return (g_app.cfg.ps5ViewStyle == VIEW_FLIXISH) ? s_fx_idle_a : 0.0f;
 }
-static UiHitRect s_store_items[8];
+static UiHitRect s_store_items[9];
 static UiHitRect s_store_panel = {0};
 static UiHitRect s_top_tab_hits[20];
 static int       s_top_tab_hit_cnt = 0;
@@ -303,15 +303,19 @@ static void draw_store_menu_icon(int idx, float x, float y, unsigned int col) {
         gfx_fill_rect(cx + 2, y + 24, 6, 6, col);
         return;
     }
+    if (idx == 4) {
+        ui_draw_media_icon(x + 20.0f, y + 20.0f, 24.0f, col);
+        return;
+    }
     vita2d_texture *img = NULL;
     switch (idx) {
         case 1: img = g_ui_assets.xish_lib; break;
         case 2: img = g_ui_assets.xish_grid; break;
         case 3: img = g_ui_assets.fb_folder_closed; break;
-        case 4: img = g_ui_assets.xish_search; break;
-        case 5: img = g_ui_assets.xish_gear; break;
-        case 6: img = g_ui_assets.setting_icon[SET_IC_OTHER]; break;
-        case 7: img = g_ui_assets.mf_ic_exit; break;
+        case 5: img = g_ui_assets.xish_search; break;
+        case 6: img = g_ui_assets.xish_gear; break;
+        case 7: img = g_ui_assets.setting_icon[SET_IC_OTHER]; break;
+        case 8: img = g_ui_assets.mf_ic_exit; break;
         default: break;
     }
     if (!img) return;
@@ -325,16 +329,17 @@ static const char *store_menu_lbl(int idx) {
         case 1: return lang_get(LK_Library);
         case 2: return lang_get(LK_Store);
         case 3: return lang_get(LK_Files);
-        case 4: return lang_get(LK_Search);
-        case 5: return lang_get(LK_Settings);
-        case 6: return "PSVita Settings";
-        case 7: return lang_get(LK_Exit);
+        case 4: return lang_get(LK_Media);
+        case 5: return lang_get(LK_Search);
+        case 6: return lang_get(LK_Settings);
+        case 7: return "PSVita Settings";
+        case 8: return lang_get(LK_Exit);
         default: return "";
     }
 }
 static void activate_store_item(int idx) {
     audio_play_ps_click();
-    if (idx != 2 && idx != 3) g_ui.store_open = false;
+    if (idx != 2 && idx != 3 && idx != 4) g_ui.store_open = false;
     switch (idx) {
         case 0:
             if (g_ui.grid_mode) ui_grid_toggle_layout(true);
@@ -357,10 +362,16 @@ static void activate_store_item(int idx) {
                 (float)s_store_items[3].x1, (float)s_store_items[3].y1, true);
             if (!mskin_dd_is_open()) g_ui.store_open = false;
             break;
-        case 4: ui_open_search(); break;
-        case 5: g_app.show_menu = 2; break;
-        case 6: launcher_launch_default_app("NPXS10015"); break;
-        case 7: g_app.running = false; break;
+        case 4:
+            ui_launch_default_app_at("media",
+                (float)s_store_items[4].x0, (float)s_store_items[4].y0,
+                (float)s_store_items[4].x1, (float)s_store_items[4].y1, true);
+            if (!mskin_dd_is_open()) g_ui.store_open = false;
+            break;
+        case 5: ui_open_search(); break;
+        case 6: g_app.show_menu = 2; break;
+        case 7: launcher_launch_default_app("NPXS10015"); break;
+        case 8: g_app.running = false; break;
         default: break;
     }
 }
@@ -390,8 +401,8 @@ static void draw_store_overlay_and_footer(void) {
         }
         gfx_draw_text_clipped(px + 54.0f, 17.0f, STORE_PANEL_W - 72.0f, 17, white, uname);
         gfx_fill_rect(px, 52.0f, STORE_PANEL_W, 1.0f, gfx_rgba(40, 44, 56, 220));
-        if (g_ui.store_item >= 0 && g_ui.store_item < 8) {
-            float tgt = 58.0f + (float)g_ui.store_item * 54.0f;
+        if (g_ui.store_item >= 0 && g_ui.store_item < 9) {
+            float tgt = 56.0f + (float)g_ui.store_item * 48.0f;
             if (s_store_hl_y < 0.0f) s_store_hl_y = tgt;
             else {
                 float d = tgt - s_store_hl_y;
@@ -400,18 +411,18 @@ static void draw_store_overlay_and_footer(void) {
             }
             float hy = floorf(s_store_hl_y + 0.5f);
             float pin = input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS) ? 4.0f : 0.0f;
-            gfx_fill_rect(px + pin, hy + pin * 0.12f, STORE_PANEL_W - 2.0f * pin, 50.0f - pin * 0.24f, gfx_rgba(32, 36, 46, 255));
-            gfx_fill_rect(px + pin, hy + pin * 0.12f, 4.0f, 50.0f - pin * 0.24f, acc);
+            gfx_fill_rect(px + pin, hy + pin * 0.12f, STORE_PANEL_W - 2.0f * pin, 44.0f - pin * 0.24f, gfx_rgba(32, 36, 46, 255));
+            gfx_fill_rect(px + pin, hy + pin * 0.12f, 4.0f, 44.0f - pin * 0.24f, acc);
         }
-        for (int i = 0; i < 8; i++) {
-            float y1 = 58.0f + (float)i * 54.0f;
+        for (int i = 0; i < 9; i++) {
+            float y1 = 56.0f + (float)i * 48.0f;
             bool sel = (g_ui.store_item == i);
             unsigned int col = sel ? white : gfx_rgba(205, 210, 222, 235);
             unsigned int icol = sel ? acc : ui_steam_accent(220);
-            draw_store_menu_icon(i, px + 18.0f, y1 + 5.0f, icol);
-            gfx_draw_text(px + 66.0f, y1 + 13.0f, 22, col, store_menu_lbl(i));
-            gfx_fill_rect(px + 16.0f, y1 + 52.0f, STORE_PANEL_W - 32.0f, 1.0f, gfx_rgba(32, 36, 46, 180));
-            s_store_items[i] = (UiHitRect){(int)px, (int)y1, (int)(px + STORE_PANEL_W), (int)(y1 + 50), i};
+            draw_store_menu_icon(i, px + 18.0f, y1 + 2.0f, icol);
+            gfx_draw_text(px + 66.0f, y1 + 10.0f, 22, col, store_menu_lbl(i));
+            gfx_fill_rect(px + 16.0f, y1 + 46.0f, STORE_PANEL_W - 32.0f, 1.0f, gfx_rgba(32, 36, 46, 180));
+            s_store_items[i] = (UiHitRect){(int)px, (int)y1, (int)(px + STORE_PANEL_W), (int)(y1 + 44), i};
         }
         s_store_panel = (UiHitRect){(int)px, 0, (int)(px + STORE_PANEL_W), (int)BAR_Y, 0};
     }
@@ -439,7 +450,7 @@ static void draw_store_overlay_and_footer(void) {
             float p2w = (float)gfx_text_width("L / R", 12) + 16.0f;
             float p3w = (float)gfx_text_width("SELECT", 12) + 16.0f;
             float p4w = (float)gfx_text_width("START", 12) + 16.0f;
-            float l1w = (float)gfx_text_width("Grid", 13);
+            float l1w = (float)gfx_text_width(lang_get(LK_Grid), 13);
             float l2w = (float)gfx_text_width(lang_get(LK_Category), 13);
             float l3w = (float)gfx_text_width(lang_get(LK_Search), 13);
             float l4w = (float)gfx_text_width(lang_get(LK_Menu), 13);
@@ -448,7 +459,7 @@ static void draw_store_overlay_and_footer(void) {
             float hx = floorf((SCREEN_W - tot) * 0.5f);
             ui_ps5_round_rect(hx, py, hx + p1w, py + ph, 12, pill_bg);
             if (g_ui_assets.btn_o) gfx_draw_image_scaled(g_ui_assets.btn_o, hx + 4.0f, py + 4.0f, 16.0f, 16.0f, white);
-            gfx_draw_text(hx + p1w + g1, ty, 13, lbl_col, "Grid");
+            gfx_draw_text(hx + p1w + g1, ty, 13, lbl_col, lang_get(LK_Grid));
             g_ui.pill_hits[5] = (UiHitRect){(int)(hx - 4), (int)BAR_Y, (int)(hx + p1w + g1 + l1w + 4), 544, 5};
             hx += p1w + g1 + l1w + g2;
             ui_ps5_round_rect(hx, py, hx + p2w, py + ph, 6, pill_bg);
@@ -531,7 +542,7 @@ static void draw_deck_veil(void) {
     float oy = 272.0f - 145.0f * sc;
     ui_draw_zoom_tex(s_dkmask, ox, oy, sc / (float)DKM_S, black, true);
 }
-/* draw timing for the slow-frame log: bg, top bar, covers, info, overlay (microseconds) */
+
 uint32_t g_fx_part_us[10];
 static uint64_t s_fx_mark_us;
 static void fx_mark(int part) {
@@ -834,7 +845,7 @@ static void view_flixish_draw_impl(void) {
         if (dk_finite ? (idx >= 1 && idx <= total) : (d > -1.0f && d <= (float)limit)) {
             int l = dk_finite ? idx : (((idx - 1) % total + total) % total + 1);
             const GameEntry *g = &def->items[l - 1];
-            float t = (l == g_app.selected_index + 1) ? 1.0f : 0.0f; /* highlight always on the game that opens */
+            float t = (l == g_app.selected_index + 1) ? 1.0f : 0.0f;
             bool is_wide = (wide_idx != -999 && idx == wide_idx && s_wide_W > 0.02f);
             float zoom_w = (!is_wide && g_ui.steam_focus == 0) ? (10.0f * t) : 0.0f;
             float zoom_h = (!is_wide && g_ui.steam_focus == 0) ? (14.0f * t) : 0.0f;
@@ -981,7 +992,6 @@ static void view_flixish_draw_impl(void) {
         char desc[320] = "";
         bool want_desc = show_info && !is_sysapp;
         bool has_desc = want_desc && gamedesc_peek(shown, desc, sizeof(desc)) && desc[0] != '\0';
-        /* not in memory: ask once, only after scrolling has stopped */
         static const GameEntry *s_desc_asked = NULL;
         if (g_ui.settle < 10) s_desc_asked = NULL;
         else if (want_desc && !has_desc && s_desc_asked != shown) {
@@ -992,7 +1002,7 @@ static void view_flixish_draw_impl(void) {
             if (fx_info_ready(shown, fxp, sizeof(fxp))) {
                 gamedesc_get(shown, tmp, sizeof(tmp));
             } else {
-                s_desc_asked = NULL; /* ask again next frame */
+                s_desc_asked = NULL;
             }
             fx_mark(9);
         }
@@ -1041,7 +1051,7 @@ static void view_flixish_draw_impl(void) {
                 float rx = 36.0f + tw_t + 12.0f;
                 float ry = title_y + ((float)title_sz - 18.0f) * 0.5f;
                 ui_mf_outline(rx, ry, 118.0f, 18.0f, 3, gfx_rgba(90, 96, 110, 220), 1, 0);
-                gfx_draw_text_center(rx + 59.0f, ry + 1.0f, 11, gfx_rgba(205, 210, 220, 235), "RECENTLY PLAYED");
+                gfx_draw_text_center(rx + 59.0f, ry + 1.0f, 11, gfx_rgba(205, 210, 220, 235), lang_get(LK_Recently_Played_Caps));
             }
         }
         fx_mark(7);
@@ -1126,11 +1136,11 @@ static void view_flixish_update_impl(void) {
         }
         if (input_repeated(SCE_CTRL_UP)) {
             g_ui.store_item--;
-            if (g_ui.store_item < 0) g_ui.store_item = 7;
+            if (g_ui.store_item < 0) g_ui.store_item = 8;
             audio_play_click();
         } else if (input_repeated(SCE_CTRL_DOWN)) {
             g_ui.store_item++;
-            if (g_ui.store_item >= 8) g_ui.store_item = 0;
+            if (g_ui.store_item >= 9) g_ui.store_item = 0;
             audio_play_click();
         } else if (input_accept_pressed()) {
             activate_store_item(g_ui.store_item);
@@ -1139,7 +1149,7 @@ static void view_flixish_update_impl(void) {
         const InputState *in = input_get();
         if (in->touch_just_released) {
             float px = (float)in->touch_x, py = (float)in->touch_y;
-            for (int i = 0; i < 8; i++) {
+            for (int i = 0; i < 9; i++) {
                 if (hit_rect(&s_store_items[i], px, py)) { activate_store_item(i); return; }
             }
             if (!hit_rect(&s_store_panel, px, py)) { g_ui.store_open = false; audio_play_deck_modal(false); }

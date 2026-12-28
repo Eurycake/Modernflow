@@ -27,7 +27,10 @@ CFLAGS := -O2 -Wall -Wno-unused-function -Wno-format-truncation -std=gnu11 \
           -D__vita__
 
 LDFLAGS := --sysroot=$(SYSROOT) -B$(SYSROOT)/lib -B$(GCCLIB) -L$(SYSROOT)/lib -L$(GCCLIB) \
-           -Wl,-z,nocopyreloc -Wl,-q -Wl,--wrap=setjmp -Wl,--wrap=longjmp
+           -Wl,-z,nocopyreloc -Wl,-q -Wl,--wrap=setjmp -Wl,--wrap=longjmp \
+           -Wl,--wrap=sceGxmReserveFragmentDefaultUniformBuffer \
+           -Wl,--wrap=sceGxmReserveVertexDefaultUniformBuffer \
+           -Wl,--wrap=sceGxmSetUniformDataF
 
 LIBS := \
 	$(BUILD_DIR)/libbearssl.a third_party/valcover/libValCover_stub_weak.a \

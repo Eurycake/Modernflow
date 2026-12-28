@@ -596,7 +596,9 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
         }
         float ry = yy - 6.0f;
         unsigned int ink = on ? p.pill_text : (dimmed ? ui_alpha_mul(p.ink_muted, 0.65f) : p.ink_primary);
-        gfx_draw_text_clipped(bx0 + 18.0f, GFX_TEXT_MID(ry + 19.0f, 20), cart_side ? 240.0f : 440.0f, 20, ink, lbl_clean);
+        float maxlw = (value && value[0]) ? (cart_side ? 240.0f : 440.0f)
+                    : ((bx1 - (icon ? 50.0f : 18.0f)) - (bx0 + 18.0f));
+        gfx_draw_text_clipped(bx0 + 18.0f, GFX_TEXT_MID(ry + 19.0f, 20), maxlw, 20, ink, lbl_clean);
         if (icon) {
             gfx_draw_image_scaled(icon, bx1 - 42.0f, ry + 8.0f, 22.0f, 22.0f, ink | 0xFF000000U);
         }
@@ -618,7 +620,8 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
             gfx_draw_image(icon, 75.0f, yy);
             tx = 115.0f;
         }
-        gfx_draw_text_clipped(tx, yy, 370.0f, 22, txt_col, lbl_clean);
+        float maxlw = (value && value[0]) ? 370.0f : (880.0f - tx);
+        gfx_draw_text_clipped(tx, yy, maxlw, 22, txt_col, lbl_clean);
         if (value && value[0]) {
             float vx = (float)lang_setting_x_offset(g_app.cfg.setLanguage);
             float vw_max = 900.0f - vx - (is_dd ? 34.0f : 20.0f);
@@ -654,7 +657,7 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
             tx = 115.0f + sh;
         }
         float vx = (float)lang_setting_x_offset(g_app.cfg.setLanguage) + sh;
-        float maxlw = (value && value[0]) ? (vx - tx - 14.0f) : (924.0f - tx);
+        float maxlw = (value && value[0]) ? (vx - tx - 14.0f) : (bx1 - 16.0f - tx);
         gfx_draw_text_clipped(tx, yy, maxlw, 22, txt_col, lbl_clean);
         if (value && value[0]) {
             gfx_draw_text_clipped(vx, yy, (bx1 - (is_dd ? (bx1 > 950.0f ? 40.0f : 28.0f) : 8.0f)) - vx, 22, txt_col, value);
@@ -677,7 +680,8 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
             gfx_draw_image(icon, 75.0f + sh, yy);
             tx = 115.0f + sh;
         }
-        gfx_draw_text_clipped(tx, yy, 400.0f, 22, txt_col, lbl_clean);
+        float maxlw = (value && value[0]) ? 400.0f : (tx1 - 18.0f - tx);
+        gfx_draw_text_clipped(tx, yy, maxlw, 22, txt_col, lbl_clean);
         if (value && value[0]) {
             bool is_off = (strcmp(value, lang_get(LK_Off)) == 0 || strcmp(value, "Off") == 0);
             unsigned int vcol = is_off ? gfx_rgba(128, 128, 128, 255) : gfx_rgba(210, 210, 210, 255);
@@ -703,7 +707,8 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
             gfx_draw_image(icon, 75.0f + sh, yy);
             tx = 115.0f + sh;
         }
-        gfx_draw_text_clipped(tx, yy, 400.0f, 22, txt_col, lbl_clean);
+        float maxlw = (value && value[0]) ? 400.0f : (dr - 18.0f - tx);
+        gfx_draw_text_clipped(tx, yy, maxlw, 22, txt_col, lbl_clean);
         if (value && value[0]) {
             bool is_off = (strcmp(value, lang_get(LK_Off)) == 0 || strcmp(value, "Off") == 0);
             unsigned int vcol = is_off ? gfx_rgba(128, 128, 128, 255) : gfx_rgba(0, 222, 176, 255);
@@ -732,7 +737,8 @@ void mskin_draw_row(int row_idx, float abs_y, const char *label, const char *val
             gfx_draw_image(icon, 75.0f, yy);
             tx = 115.0f;
         }
-        gfx_draw_text_clipped(tx, yy, 370.0f, 22, row_txt, lbl_clean);
+        float maxlw = (value && value[0]) ? 370.0f : (876.0f - tx);
+        gfx_draw_text_clipped(tx, yy, maxlw, 22, row_txt, lbl_clean);
         if (value && value[0]) {
             float vx = (float)lang_setting_x_offset(g_app.cfg.setLanguage);
             gfx_draw_text_clipped(vx, yy, (is_dd ? 860.0f : 884.0f) - vx, 22, row_txt, value);

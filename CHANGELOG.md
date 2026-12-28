@@ -1,3 +1,26 @@
+## v0.6.5 - 2026-12-28
+
+### What's New
+- **Libretro artwork source:** Added Libretro Thumbnails as a built-in cover source with region-aware matching (`USA`, `EUR`, `JPN`), fast local index caching, and full-repo streaming for large retro libraries.
+- **Easy RetroFlow migration:** Added a one-tap migration option to reuse your existing RetroFlow covers, backgrounds, favorites, and settings without duplicating files.
+- **Visual Artwork Picker:** Preview and select multiple covers, wide covers, backgrounds, logos, and cartridge/disc art side by side before downloading, with custom title search and background preview loading.
+- **QR code SteamGridDB key setup:** Scan a QR code from your phone to paste your SteamGridDB API key on a mobile-friendly page with live Vita connection status.
+- **Default Media tab:** Added a quick-launch Media shortcut across all 6 themes (PSish top bar, Xish top bar and grid sidebar, NSwish dock, and DECKish/Flixish/Cartridge START menus).
+- **Multi-folder ROM scanning & per-system rescan:** Add or replace multiple ROM folders per system (with subfolder scanning on individual systems), plus a **PlayStation (PS1)** RetroArch vs. Adrenaline note and a read-only **PSP** Adrenaline directory view.
+- **Daily debug logs:** Moved debug logs into `ux0:/data/ModernFlow/logs/` with one file per day (`debug_YYYY-MM-DD.txt`).
+
+### Improvements
+- **Native PS Vita Music app support:** Audio ports now release cleanly when ModernFlow BGM is off or paused, so playback from the native PS Vita Music app keeps playing uninterrupted.
+- **Unified Portrait & Square Crop & Adjust:** Portrait (`2:3`) and Square (`1:1`) crop previews now show the full image with a shaded outer mask, framed crop box, Stretch to Fill toggle, direct pan direction, and full wide-edge panning just like Wide and Background crop modes.
+- **Smoother scrolling:** Capped uncached SD card artwork checks during scrolling and boot texture bursts to reduce frame stutters.
+- **Full folder paths in settings:** Long ROM directory paths now fit cleanly without cutting off on any theme.
+- **Offline game descriptions:** Cached offline misses in memory so browsing without Wi-Fi stays fast without repeated lookup retries.
+
+### Fixes
+- **HexFlow artwork loading:** Fixed Homebrew covers pointing to the empty `Covers/HOMEBREW/` folder (now uses `Covers/PSVita/`), added cached index matching for PS1 and Retro HexFlow covers, fixed PSP `Named_Snaps` Title ID lookups, added PNG interlace handling, and made rescans preserve downloaded alternate-source covers.
+- **Japanese font & localization:** Switched Japanese (`JA`) to SawarabiGothic to fix missing kanji (such as `検索`), and updated all 22 language packs with zero missing glyphs.
+- **Adrenaline `uma0:/pspemu` scanning:** Fixed an off-by-one drive index bug when scanning PSP/PS1 games on `uma0:`.
+
 ## v0.6.4 - 2026-12-26
 
 Apparently most of you hated the loading screen, so I removed it. Covers now load as you scroll, so browsing stays mostly 60 FPS with occasional dips to 30-50 FPS.

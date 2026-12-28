@@ -12,7 +12,7 @@ static const SystemDef s_sys_defs[MF_MAX_SYSTEM_DEFS] = {
       "missing_cover_psv.png", "icon_psv.png", NULL, NULL, {NULL}, 0 },
     { 0,  "homebrews_table", "db_homebrews.lua", NULL, NULL,
       "Homebrew",
-      "https://raw.githubusercontent.com/jimbob4000/hexflow-covers/main/Covers/HOMEBREW/", "",
+      "https://raw.githubusercontent.com/jimbob4000/hexflow-covers/main/Covers/PSVita/", "",
       "missing_cover_homebrew.png", "icon_homebrew.png", NULL, NULL, {NULL}, 0 },
     { 2,  "psp_table", "db_psp.lua", NULL, NULL,
       "Sony - PlayStation Portable",
@@ -293,7 +293,7 @@ static const CategoryDef s_cat_defs[MF_MAX_CAT_DEFS] = {
 };
 typedef struct {
     char key[64];
-    char path[512];
+    char path[1024];
 } RomDirOverride;
 #define MF_MAX_ROM_DIR_SLOTS (MF_MAX_SYSTEM_DEFS + 8)
 static RomDirOverride s_rom_dirs[MF_MAX_ROM_DIR_SLOTS];
@@ -320,7 +320,7 @@ void sys_reset_rom_dirs(void) {
     for (int i = 0; i < MF_MAX_SYSTEM_DEFS; i++) {
         if (s_sys_defs[i].rom_dir_key && s_sys_defs[i].default_rom_dir) {
             snprintf(s_rom_dirs[s_rom_dir_count].key, 64, "%s", s_sys_defs[i].rom_dir_key);
-            snprintf(s_rom_dirs[s_rom_dir_count].path, 512, "%s", s_sys_defs[i].default_rom_dir);
+            snprintf(s_rom_dirs[s_rom_dir_count].path, sizeof(s_rom_dirs[0].path), "%s", s_sys_defs[i].default_rom_dir);
             s_rom_dir_count++;
         }
     }
@@ -338,15 +338,126 @@ void sys_set_rom_dir(const char *rom_dir_key, const char *path) {
     if (!rom_dir_key || !path) return;
     for (int i = 0; i < s_rom_dir_count; i++) {
         if (strcmp(s_rom_dirs[i].key, rom_dir_key) == 0) {
-            snprintf(s_rom_dirs[i].path, 512, "%s", path);
+            snprintf(s_rom_dirs[i].path, sizeof(s_rom_dirs[0].path), "%s", path);
             return;
         }
     }
     if (s_rom_dir_count < MF_MAX_ROM_DIR_SLOTS) {
         snprintf(s_rom_dirs[s_rom_dir_count].key, 64, "%s", rom_dir_key);
-        snprintf(s_rom_dirs[s_rom_dir_count].path, 512, "%s", path);
+        snprintf(s_rom_dirs[s_rom_dir_count].path, sizeof(s_rom_dirs[0].path), "%s", path);
         s_rom_dir_count++;
     }
+}
+static void trim_rom_dir_slashes(char *p) {
+    if (!p) return;
+    size_t len = strlen(p);
+    while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t' || p[len - 1] == '\r' || p[len - 1] == '\n')) {
+        p[--len] = '\0';
+    }
+    while (len > 0 && p[len - 1] == '/') {
+        if (len >= 2 && p[len - 2] == ':') break;
+        p[--len] = '\0';
+    }
+}
+static void join_rom_dirs(const char dirs[][512], int count, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return;
+    out[0] = '\0';
+    size_t pos = 0;
+    for (int i = 0; i < count; i++) {
+        if (!dirs[i][0]) continue;
+        int n = snprintf(out + pos, out_sz - pos, "%s%s", pos > 0 ? ";" : "", dirs[i]);
+        if (n <= 0 || (size_t)n >= out_sz - pos) break;
+        pos += (size_t)n;
+    }
+}
+int sys_get_rom_dirs_list(const char *rom_dir_key, char out_dirs[][512], int max_dirs) {
+    if (!rom_dir_key || !out_dirs || max_dirs <= 0) return 0;
+    const char *raw = sys_get_rom_dir(rom_dir_key);
+    if (!raw || !raw[0]) return 0;
+    int cnt = 0;
+    const char *p = raw;
+    while (*p && cnt < max_dirs) {
+        const char *semi = strchr(p, ';');
+        size_t len = semi ? (size_t)(semi - p) : strlen(p);
+        while (len > 0 && (*p == ' ' || *p == '\t')) { p++; len--; }
+        if (len > 0) {
+            char tmp[512];
+            if (len >= sizeof(tmp)) len = sizeof(tmp) - 1;
+            memcpy(tmp, p, len);
+            tmp[len] = '\0';
+            trim_rom_dir_slashes(tmp);
+            if (tmp[0]) {
+                bool dup = false;
+                for (int k = 0; k < cnt; k++) {
+                    if (strcasecmp(out_dirs[k], tmp) == 0) { dup = true; break; }
+                }
+                if (!dup) {
+                    snprintf(out_dirs[cnt], 512, "%s", tmp);
+                    cnt++;
+                }
+            }
+        }
+        if (!semi) break;
+        p = semi + 1;
+    }
+    return cnt;
+}
+bool sys_add_rom_dir(const char *rom_dir_key, const char *path) {
+    if (!rom_dir_key || !path || !path[0]) return false;
+    char norm[512];
+    snprintf(norm, sizeof(norm), "%s", path);
+    trim_rom_dir_slashes(norm);
+    if (!norm[0]) return false;
+    char dirs[MF_MAX_DIRS_PER_SYS][512];
+    int cnt = sys_get_rom_dirs_list(rom_dir_key, dirs, MF_MAX_DIRS_PER_SYS);
+    for (int i = 0; i < cnt; i++) {
+        if (strcasecmp(dirs[i], norm) == 0) return false;
+    }
+    if (cnt >= MF_MAX_DIRS_PER_SYS) return false;
+    snprintf(dirs[cnt], 512, "%s", norm);
+    cnt++;
+    char joined[1024];
+    join_rom_dirs(dirs, cnt, joined, sizeof(joined));
+    sys_set_rom_dir(rom_dir_key, joined);
+    return true;
+}
+bool sys_replace_rom_dir_at(const char *rom_dir_key, int idx, const char *new_path) {
+    if (!rom_dir_key || !new_path || !new_path[0]) return false;
+    char norm[512];
+    snprintf(norm, sizeof(norm), "%s", new_path);
+    trim_rom_dir_slashes(norm);
+    if (!norm[0]) return false;
+    char dirs[MF_MAX_DIRS_PER_SYS][512];
+    int cnt = sys_get_rom_dirs_list(rom_dir_key, dirs, MF_MAX_DIRS_PER_SYS);
+    if (idx < 0 || idx >= cnt) return false;
+    int dup_idx = -1;
+    for (int i = 0; i < cnt; i++) {
+        if (i != idx && strcasecmp(dirs[i], norm) == 0) { dup_idx = i; break; }
+    }
+    if (dup_idx >= 0) {
+        for (int i = idx; i + 1 < cnt; i++) memcpy(dirs[i], dirs[i + 1], 512);
+        cnt--;
+    } else {
+        snprintf(dirs[idx], 512, "%s", norm);
+    }
+    char joined[1024];
+    join_rom_dirs(dirs, cnt, joined, sizeof(joined));
+    sys_set_rom_dir(rom_dir_key, joined);
+    return true;
+}
+bool sys_remove_rom_dir_at(const char *rom_dir_key, int idx, char *removed_out, size_t removed_sz) {
+    if (removed_out && removed_sz > 0) removed_out[0] = '\0';
+    if (!rom_dir_key) return false;
+    char dirs[MF_MAX_DIRS_PER_SYS][512];
+    int cnt = sys_get_rom_dirs_list(rom_dir_key, dirs, MF_MAX_DIRS_PER_SYS);
+    if (idx < 0 || idx >= cnt) return false;
+    if (removed_out && removed_sz > 0) snprintf(removed_out, removed_sz, "%s", dirs[idx]);
+    for (int i = idx; i + 1 < cnt; i++) memcpy(dirs[i], dirs[i + 1], 512);
+    cnt--;
+    char joined[1024];
+    join_rom_dirs(dirs, cnt, joined, sizeof(joined));
+    sys_set_rom_dir(rom_dir_key, joined);
+    return true;
 }
 void sys_load_rom_dirs(void) {
     size_t sz = 0;

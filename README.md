@@ -4,18 +4,19 @@
 
 Written in native C (not a Lua fork) and inspired by **RetroFlow Launcher** and **HexFlow Launcher**. If you like RetroFlow's functionality but want a modern look and feel, ModernFlow is for you. Built to stay fast and responsive even with large 3,000+ game libraries thanks to sharded DXT1 caching, saved artwork path indexing, and background asset loading.
 
-- Version: v0.6.4
+- Version: v0.6.5
 - Title ID: `MODFLWC01`
-- App version in the VPK: `00.64`
+- App version in the VPK: `00.65`
 - Language: C, built with VitaSDK
 
 ## Highlights
 
-- **6 Switchable Layouts:** Deckish, PSish, Xish, NSWish, Flixish, and 3D Cartridges.
-- **Smooth Performance (Targets 60 FPS):** Native C with sharded hardware DXT1 caching, saved artwork path indexing, and per-theme background loading.
-- **Smart Artwork System:** Keyless LaunchBox GamesDB, hexflow-covers, and local appmeta support, optional SteamGridDB downloads, built-in Crop & Adjust with aspect-ratio preview, and per-category default cartridge art.
+- **6 Switchable Layouts:** Deckish, PSish, Xish, NSWish, Flixish, and 3D Cartridges, all with a Default Media tab.
+- **Smooth Performance (Targets 60 FPS):** Native C with sharded hardware DXT1 caching, saved artwork path indexing, and per-frame SD lookup budgeting.
+- **Smart Artwork System:** Built-in Visual Artwork Picker, Libretro Thumbnails, HexFlow Covers, LaunchBox GamesDB, and optional SteamGridDB (with QR phone key setup), plus unified Crop & Adjust with Stretch to Fill and full wide-edge panning.
+- **Easy RetroFlow Migration:** One-tap reuse of existing RetroFlow covers, backgrounds, favorites, collections, renames, and ROM directories without duplicating files.
 - **Broad Emulator Support:** PS Vita, PSP/PS1 (Adrenaline), RetroArch, Emu4Vita++, ReBOX v1.3.0 (full ROM path support), DaedalusX64, Flycast, DSVita, Azahar, ScummVM, FAKE-08, and EasyRPG.
-- **Built-in Tools:** Plugin manager, backup manager, core overrides, custom collections, favorites, What's New, and game renaming.
+- **Built-in Tools:** Multi-folder ROM scanning with per-system rescan, plugin manager, backup manager, core overrides, custom collections, favorites, What's New, game renaming, and daily debug logs.
 
 ## Screenshots
 
@@ -38,15 +39,15 @@ Written in native C (not a Lua fork) and inspired by **RetroFlow Launcher** and 
 
 You can change the view, the theme, the cover shape, the background, and the plugins in the settings menu.
 
-## Changes in v0.6.4
+## Changes in v0.6.5
 
-Apparently most of you hated the loading screen, so I removed it. Covers now load as you scroll, so browsing stays mostly 60 FPS with occasional dips to 30-50 FPS.
-
-- **No more loading screen:** switching categories or crossing 200 games is instant now. Fast scrolling shows placeholders and loads where you stop first.
-- **HD backgrounds & enlarged art are back** (default ON under **Settings > Artwork > HD Backgrounds**). Normal tile covers stay fast in DXT1, and you can download extra wallpapers separately.
-- **Faster startup:** only waits for the first screen to be ready.
-- **Better preloading:** preloads covers and logos around where you stop (`24` ahead/behind), plus a few games in the next and previous categories and Recents.
-- **Smoother scrolling:** slower max scroll speed (`115 ms` repeat, toned-down touch fling) and no disk lookups while scrolling.
+- **Libretro artwork source:** Added region-aware Libretro Thumbnails matching (`USA`, `EUR`, `JPN`) with fast local index caching and streaming full-repo support.
+- **Easy RetroFlow migration:** One-tap reuse of existing RetroFlow covers, backgrounds, favorites, and settings without duplicating files.
+- **Visual Artwork Picker:** Preview and select multiple covers, wide covers, backgrounds, logos, and cartridge/disc art before downloading.
+- **QR code SteamGridDB key setup:** Paste your API key from your phone on a mobile-friendly page with live Vita connection status.
+- **Default Media tab:** Added across all 6 themes.
+- **Multi-folder ROM scanning & per-system rescan:** Multiple folders per system with subfolder scanning, clearer PS1 RetroArch vs. Adrenaline notes, and a read-only PSP Adrenaline view.
+- **Fixes & polish:** Daily debug logs, native PS Vita Music app coexistence, unified Portrait/Square Crop & Adjust (with Stretch to Fill and full wide-edge panning), HexFlow cover/snap fixes, Japanese font fix (`SawarabiGothic`), and `uma0:/pspemu` scan fix.
 
 See `CHANGELOG.md` for full details and previous releases.
 

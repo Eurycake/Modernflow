@@ -231,6 +231,7 @@ typedef struct {
     UiHitRect top_cat_hit;
     UiHitRect top_store_hit;
     UiHitRect top_files_hit;
+    UiHitRect top_media_hit;
     int sb_x0, sb_x1, sb_y0, sb_y1;
     int sb_max_row, sb_rows_vis;
 } UiViewState;
@@ -264,6 +265,7 @@ void ui_mask_add_span(float *cov, int tw, float x1, float x2, int S);
 bool ui_boot_anim_done(void);
 bool ui_boot_loading(void);
 void ui_set_no_resolve(bool on);
+void ui_set_resolve_budget(int max_per_frame);
 bool ui_boot_must_ready(void);
 void ui_boot_wait_draw(void);
 void ui_category_preloader_tick(void);
@@ -302,6 +304,33 @@ void ui_cover_shape_bounds(float x, float y, float w, float h, int iw, int ih, i
 int  ui_cover_radius(float w, float h);
 float ui_cover_size_mul(void);
 float ui_focus_zoom_mul(void);
+typedef struct {
+    bool is_light;
+    unsigned int backdrop;
+    unsigned int shadow;
+    unsigned int border;
+    unsigned int panel;
+    unsigned int surface;
+    unsigned int divider;
+    unsigned int ink_primary;
+    unsigned int ink_muted;
+    unsigned int sel_border;
+    unsigned int sel_fill;
+    unsigned int sel_text;
+    unsigned int accent;
+    unsigned int warn_bg;
+    unsigned int warn_text;
+    int radius;
+} UiPopupPalette;
+void ui_popup_palette(UiPopupPalette *out);
+void ui_draw_pill_hint_bar(float cx, float pill_y, float pill_h,
+                           vita2d_texture *const *icons, const char *const *labels,
+                           int count, const UiPopupPalette *p, float alpha);
+void ui_themed_alert(const char *title, const char *msg);
+bool ui_themed_confirm(const char *title, const char *msg, const char *opt0, const char *opt1);
+int  ui_pick_art_sources_popup(int *mask_io);
+int  ui_dl_error_prompt(const char *game_title, const char *reason, bool is_batch, bool is_404,
+                        const char *disable_src_name);
 void ui_no_connection_popup(void);
 void ui_draw_cover_with_shape(const vita2d_texture *tex, float x, float y, float w, float h, int shape, unsigned int tint);
 void ui_draw_skeleton_cover(float x, float y, float w, float h, int cr, float alpha);
@@ -328,6 +357,7 @@ void ui_compat_draw(float x, float y, float size, int status, unsigned int color
 const char *ui_compat_label(int status);
 void ui_format_time(char *out, int max_len);
 void ui_draw_dk_top_status(float dy);
+void ui_draw_media_icon(float cx, float cy, float size, unsigned int col);
 void ui_draw_ps5_top_status(float he, float hdy);
 void ui_select_category(int showcat);
 void ui_step_category(int dir);
@@ -355,9 +385,6 @@ const char *ui_game_cover_path(const GameEntry *g, int shape);
 const char *ui_game_cart_art_path(const GameEntry *g);
 const char *ui_game_cart_label_path(const GameEntry *g, const CartLabelCrop *crop);
 const char *ui_game_cart_label_tex(const GameEntry *g, const CartLabelCrop *crop);
-bool ui_download_game_all(GameEntry *g);
-bool ui_download_game_cover(GameEntry *g);
-bool ui_download_game_bg(GameEntry *g);
 bool ui_download_game_extra_wallpapers(GameEntry *g);
 bool ui_download_game_logo(GameEntry *g);
 bool ui_download_game_cart(GameEntry *g);
@@ -370,6 +397,7 @@ void ui_build_fast_cache(void);
 void ui_maybe_prompt_fast_cache(void);
 void ui_render_scan_progress(int done, int total, const char *status_text);
 void ui_dl_progress_item(int base, int total, const char *name);
+void ui_dl_progress_item_label(int base, int total, const char *name, const char *label);
 void ui_dl_progress_end(void);
 void ui_dl_set_cancelable(bool c);
 bool ui_dl_was_cancelled(void);

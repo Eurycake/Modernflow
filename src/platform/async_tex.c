@@ -89,10 +89,6 @@ static volatile bool s_running = false;
 static SceUID s_mutex = -1;
 static SceUID s_sema = -1;
 static SceUID s_threads[NUM_TEX_WORKERS];
-
-void async_tex_set_bake_paused(bool paused) {
-    (void)paused;
-}
 typedef struct {
     const uint8_t *data;
     size_t size;
@@ -165,6 +161,7 @@ static uint8_t *decode_png_mem(const uint8_t *buf, size_t sz, uint32_t *out_w, u
         png_set_filler(png_ptr, 0xFF, PNG_FILLER_AFTER);
     if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA)
         png_set_gray_to_rgb(png_ptr);
+    png_set_interlace_handling(png_ptr);
     png_read_update_info(png_ptr, info_ptr);
     if (png_get_rowbytes(png_ptr, info_ptr) != (size_t)w * 4) {
         longjmp(png_jmpbuf(png_ptr), 1);
@@ -341,7 +338,7 @@ void async_tex_clear_preload_queue(void) {
     sceKernelUnlockMutex(s_mutex, 1);
 }
 void async_tex_set_chunk_bake(bool on) { s_chunk_bake = on; }
-volatile uint32_t g_tex_read_us = 0; /* card read + unpack time, all workers, during boot */
+volatile uint32_t g_tex_read_us = 0;
 static int async_worker(SceSize args, void *argp) {
     int wid = (args >= sizeof(int) && argp) ? *(int *)argp : 0;
     if (wid < 0 || wid >= NUM_TEX_WORKERS) wid = 0;
@@ -724,15 +721,6 @@ void async_tex_tick_ex(int max_uploads_per_frame, size_t max_bytes_per_frame) {
         }
     }
 }
-bool async_tex_upload_ready(void) {
-    sceKernelLockMutex(s_mutex, 1, NULL);
-    bool r = (s_up.job != NULL) || (s_done_count > 0);
-    sceKernelUnlockMutex(s_mutex, 1);
-    return r;
-}
-void async_tex_tick(int max_uploads_per_frame) {
-    async_tex_tick_ex(max_uploads_per_frame, 2 * 1024 * 1024);
-}
 static void evict_exact_path(const char *path) {
     int idx = find_cache_slot(path);
     if (idx >= 0) {
@@ -789,4 +777,17 @@ size_t async_tex_vram_max(void) {
 uint8_t *async_tex_decode_rgba(const char *path, uint32_t *out_w, uint32_t *out_h) {
     if (!path || !path[0]) return NULL;
     return decode_image_file(path, out_w, out_h);
+}
+uint8_t *async_tex_decode_rgba_mem(const uint8_t *buf, size_t sz, uint32_t max_w, uint32_t max_h,
+                                   uint32_t *out_w, uint32_t *out_h) {
+    if (!buf || sz < 8 || !out_w || !out_h) return NULL;
+    *out_w = 0;
+    *out_h = 0;
+    if (buf[0] == 0x89 && buf[1] == 0x50 && buf[2] == 0x4E && buf[3] == 0x47) {
+        return decode_png_mem(buf, sz, out_w, out_h);
+    }
+    if (buf[0] == 0xFF && buf[1] == 0xD8) {
+        return decode_jpeg_mem(buf, sz, max_w, max_h, out_w, out_h);
+    }
+    return NULL;
 }

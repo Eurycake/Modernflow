@@ -2,11 +2,13 @@
 #define MODERNFLOW_CORE_SYSTEMS_H
 #include "core/lang_keys.h"
 #include <stdbool.h>
+#include <stddef.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
 #define MF_MAX_SYSTEM_DEFS 47
 #define MF_MAX_CAT_DEFS    50
+#define MF_MAX_DIRS_PER_SYS 8
 typedef struct {
     int app_type;
     const char *table_name;
@@ -35,6 +37,10 @@ int sys_def_count(void);
 const SystemDef *sys_def_at(int index);
 const char *sys_get_rom_dir(const char *rom_dir_key);
 void sys_set_rom_dir(const char *rom_dir_key, const char *path);
+int sys_get_rom_dirs_list(const char *rom_dir_key, char out_dirs[][512], int max_dirs);
+bool sys_add_rom_dir(const char *rom_dir_key, const char *path);
+bool sys_replace_rom_dir_at(const char *rom_dir_key, int idx, const char *new_path);
+bool sys_remove_rom_dir_at(const char *rom_dir_key, int idx, char *removed_out, size_t removed_sz);
 void sys_load_rom_dirs(void);
 void sys_save_rom_dirs(void);
 void sys_reset_rom_dirs(void);

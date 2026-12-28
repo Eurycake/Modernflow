@@ -8,6 +8,7 @@ void audio_init(void);
 void audio_shutdown(void);
 void audio_set_sfx_enabled(bool enabled);
 void audio_set_deck_mode(bool enabled);
+void audio_set_suspended(bool suspended);
 void audio_play_click(void);
 void audio_play_ps_click(void);
 void audio_play_deck_tab(void);
