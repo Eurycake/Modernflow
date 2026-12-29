@@ -4,19 +4,19 @@
 
 Written in native C (not a Lua fork) and inspired by **RetroFlow Launcher** and **HexFlow Launcher**. If you like RetroFlow's functionality but want a modern look and feel, ModernFlow is for you. Built to stay fast and responsive even with large 3,000+ game libraries thanks to sharded DXT1 caching, saved artwork path indexing, and background asset loading.
 
-- Version: v0.6.5
+- Version: v0.6.6
 - Title ID: `MODFLWC01`
-- App version in the VPK: `00.65`
+- App version in the VPK: `00.66`
 - Language: C, built with VitaSDK
 
 ## Highlights
 
 - **6 Switchable Layouts:** Deckish, PSish, Xish, NSWish, Flixish, and 3D Cartridges, all with a Default Media tab.
 - **Smooth Performance (Targets 60 FPS):** Native C with sharded hardware DXT1 caching, saved artwork path indexing, and per-frame SD lookup budgeting.
-- **Smart Artwork System:** Built-in Visual Artwork Picker, Libretro Thumbnails, HexFlow Covers, LaunchBox GamesDB, and optional SteamGridDB (with QR phone key setup), plus unified Crop & Adjust with Stretch to Fill and full wide-edge panning.
+- **Flexible Artwork:** Visual Artwork Picker, Libretro Thumbnails, local RetroArch thumbnails, RetroFlow art support, HexFlow Covers, LaunchBox GamesDB, and optional SteamGridDB (with QR phone key setup), plus unified Crop & Adjust with Stretch to Fill and full wide-edge panning.
 - **Easy RetroFlow Migration:** One-tap reuse of existing RetroFlow covers, backgrounds, favorites, collections, renames, and ROM directories without duplicating files.
 - **Broad Emulator Support:** PS Vita, PSP/PS1 (Adrenaline), RetroArch, Emu4Vita++, ReBOX v1.3.0 (full ROM path support), DaedalusX64, Flycast, DSVita, Azahar, ScummVM, FAKE-08, and EasyRPG.
-- **Built-in Tools:** Multi-folder ROM scanning with per-system rescan, plugin manager, backup manager, core overrides, custom collections, favorites, What's New, game renaming, and daily debug logs.
+- **Built-in Tools:** Multi-folder ROM scanning with per-system rescan, Hidden Games with a 4-digit PIN & `L + R` shortcut, plugin manager, backup manager, core overrides, custom collections, favorites, What's New, game renaming, and daily debug logs.
 
 ## Screenshots
 
@@ -39,15 +39,13 @@ Written in native C (not a Lua fork) and inspired by **RetroFlow Launcher** and 
 
 You can change the view, the theme, the cover shape, the background, and the plugins in the settings menu.
 
-## Changes in v0.6.5
+## Changes in v0.6.6
 
-- **Libretro artwork source:** Added region-aware Libretro Thumbnails matching (`USA`, `EUR`, `JPN`) with fast local index caching and streaming full-repo support.
-- **Easy RetroFlow migration:** One-tap reuse of existing RetroFlow covers, backgrounds, favorites, and settings without duplicating files.
-- **Visual Artwork Picker:** Preview and select multiple covers, wide covers, backgrounds, logos, and cartridge/disc art before downloading.
-- **QR code SteamGridDB key setup:** Paste your API key from your phone on a mobile-friendly page with live Vita connection status.
-- **Default Media tab:** Added across all 6 themes.
-- **Multi-folder ROM scanning & per-system rescan:** Multiple folders per system with subfolder scanning, clearer PS1 RetroArch vs. Adrenaline notes, and a read-only PSP Adrenaline view.
-- **Fixes & polish:** Daily debug logs, native PS Vita Music app coexistence, unified Portrait/Square Crop & Adjust (with Stretch to Fill and full wide-edge panning), HexFlow cover/snap fixes, Japanese font fix (`SawarabiGothic`), and `uma0:/pspemu` scan fix.
+- **Hidden Games & PIN lock:** Separate **Hidden Games** category with an optional **Hold `L + R`** shortcut, 4-digit PIN (`ux0:/data/ModernFlow/hidden_pin.txt` recovery), and auto-lock on exit, sleep, or restart *(@mxia1, PR #14, #18)*.
+- **RetroFlow & local RetroArch covers:** Uses covers and backgrounds from your existing RetroFlow folders across all systems, plus local RetroArch `Named_Boxarts` and `Named_Snaps`.
+- **Faster & smoother:** Cleaned up startup and scrolling stutters, fixed freezes when launching or hiding/unhiding games, freed ~1.6 MB of RAM, and sped up artwork lookups and bulk downloads.
+- **Cartridge Details & Recents:** Replaced the unused Background slot with **Square** covers in Cartridge Details, and cut Recently Played from 50 games down to 15.
+- **Fixes:** Stopped hidden games from showing up in Recently Played, DECKish/Flixish shelves, Favorites counts, and What's New *(@mxia1, PR #14, #19)*; fixed blank covers and manual picks not sticking; fixed wrong carts in Recently Played; fixed missing line breaks in `tai/config.txt` backups *(@mxia1, PR #14, #17)*.
 
 See `CHANGELOG.md` for full details and previous releases.
 

@@ -244,10 +244,14 @@ static const GameList *get_secondary_list(int tab, GameList *scratch_list) {
             }
         }
         return scratch_list;
-    } else if (tab == 3) {
-        return cache_get_raw_category_list(2);
-    } else if (tab == 4) {
-        return cache_get_raw_category_list(47);
+    } else if (tab == 3 || tab == 4) {
+        const GameList *raw = cache_get_raw_category_list(tab == 3 ? 2 : 47);
+        if (g_app.cfg.showHidden || !raw) return raw;
+        gamelist_clear(scratch_list);
+        for (int i = 0; i < raw->count; i++) {
+            if (!raw->items[i].is_hidden) gamelist_add(scratch_list, &raw->items[i]);
+        }
+        return scratch_list;
     }
     return &g_app.recently_played;
 }

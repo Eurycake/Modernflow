@@ -31,6 +31,14 @@ static void insert(uint64_t key, const char *path) {
     s->key = key;
     s->path = copy;
 }
+static void forget_hash_in_ram(uint32_t gh) {
+    for (unsigned i = 0; i < IDX_SLOTS; i++) {
+        if (s_idx[i].path && (uint32_t)(s_idx[i].key >> 32) == gh) {
+            free(s_idx[i].path);
+            s_idx[i].path = NULL;
+        }
+    }
+}
 static void prepare(void) {
     if (s_stale) {
         s_stale = false;
@@ -46,11 +54,16 @@ static void prepare(void) {
     if (!fp) return;
     char line[700];
     while (fgets(line, sizeof(line), fp)) {
+        if (line[0] == '!') {
+            uint32_t gh = (uint32_t)strtoul(line + 1, NULL, 16);
+            if (gh) forget_hash_in_ram(gh);
+            continue;
+        }
         char *tab = strchr(line, '\t'), *nl = strchr(line, '\n');
         if (!tab || !nl) continue;
         *nl = '\0';
         uint64_t key = strtoull(line, NULL, 16);
-        if (key) insert(key, tab + 1);
+        if (key && !strstr(tab + 1, "noimg.png")) insert(key, tab + 1);
     }
     fclose(fp);
 }
@@ -109,12 +122,53 @@ void art_index_forget(const GameEntry *g) {
     if (!g) return;
     prepare();
     uint32_t gh = game_hash(g);
+    forget_hash_in_ram(gh);
+    s_dirty = true;
+    FILE *fp = fopen(IDX_FILE, "a");
+    if (fp) {
+        fprintf(fp, "!%x\n", (unsigned)gh);
+        fclose(fp);
+    }
+}
+void art_index_forget_batch(GameEntry *const *games, int count) {
+    if (!games || count <= 0) return;
+    prepare();
+    size_t cap = 16;
+    while (cap < (size_t)count * 2u + 16u) cap <<= 1;
+    uint32_t *set = (uint32_t *)calloc(cap, sizeof(uint32_t));
+    if (!set) {
+        for (int i = 0; i < count; i++) art_index_forget(games[i]);
+        return;
+    }
+    uint32_t mask = (uint32_t)(cap - 1u);
+    for (int i = 0; i < count; i++) {
+        if (!games[i]) continue;
+        uint32_t gh = game_hash(games[i]);
+        uint32_t slot = gh & mask;
+        while (set[slot] && set[slot] != gh) slot = (slot + 1u) & mask;
+        set[slot] = gh;
+    }
     for (unsigned i = 0; i < IDX_SLOTS; i++) {
-        if (s_idx[i].path && (uint32_t)(s_idx[i].key >> 32) == gh) {
-            free(s_idx[i].path);
-            s_idx[i].path = NULL;
-            s_dirty = true;
+        if (!s_idx[i].path) continue;
+        uint32_t gh = (uint32_t)(s_idx[i].key >> 32);
+        uint32_t slot = gh & mask;
+        while (set[slot]) {
+            if (set[slot] == gh) {
+                free(s_idx[i].path);
+                s_idx[i].path = NULL;
+                break;
+            }
+            slot = (slot + 1u) & mask;
         }
     }
+    s_dirty = true;
+    FILE *fp = fopen(IDX_FILE, "a");
+    if (fp) {
+        for (size_t i = 0; i < cap; i++) {
+            if (set[i]) fprintf(fp, "!%x\n", (unsigned)set[i]);
+        }
+        fclose(fp);
+    }
+    free(set);
 }
 void art_index_mark_stale(void) { s_stale = true; }

@@ -7,4 +7,5 @@ void art_index_put(int kind, int shape, int src, const GameEntry *g, const char 
 void art_index_save(void);
 void art_index_rescan(void);
 void art_index_forget(const GameEntry *g);
+void art_index_forget_batch(GameEntry *const *games, int count);
 void art_index_mark_stale(void);

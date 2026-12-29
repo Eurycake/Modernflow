@@ -13,6 +13,7 @@ void cache_prefetch_start(void);
 extern unsigned long cache_prefetch_ms;
 bool cache_save_all(void);
 void cache_load_recently_played(void);
+void cache_rebuild_recently_played(void);
 void cache_save_recently_played(void);
 void cache_push_recently_played(const GameEntry *g);
 void cache_remove_from_recently_played(const GameEntry *g);

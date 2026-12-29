@@ -8,6 +8,9 @@ extern "C" {
 extern const uint8_t COLOR_WHEEL_RGB[MF_COLOR_WHEEL_COUNT][3];
 extern const char *COLOR_WHEEL_NAMES[MF_COLOR_WHEEL_COUNT];
 void config_init(void);
+bool config_hidden_pin_is_set(void);
+bool config_hidden_pin_verify(const char *pin);
+void config_hidden_pin_set(const char *pin);
 void config_theme_defaults(AppConfig *cfg);
 void config_reset_theme(void);
 void config_load(void);

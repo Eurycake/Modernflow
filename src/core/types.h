@@ -27,6 +27,7 @@ extern "C" {
 #define ART_DL_DEFAULT    (ART_DL_SGDB | ART_DL_HEXFLOW)
 #define MF_COLOR_WHEEL_COUNT 19
 #define MF_VIEW_COUNT 6
+#define MF_CAT_HIDDEN -10
 #define MF_START_CAT_LAST_PLAYED 49
 typedef enum {
     VIEW_PSISH     = 0,
@@ -126,6 +127,7 @@ typedef struct {
     int setSwap_X_O_buttons;
     int setAdrPSButton;
     int showHidden;
+    int hiddenShortcut;
     int showCollections;
     int filterGames;
     int showMissingCovers;
@@ -185,6 +187,7 @@ typedef struct {
     GameList by_apptype[48];
     GameList all_games;
     GameList favorites;
+    GameList recents_all;
     GameList recently_played;
     GameList search_results;
     GameList active_view_list;

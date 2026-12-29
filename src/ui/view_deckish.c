@@ -88,6 +88,12 @@ static UiHitRect s_store_panel = {0};
 static bool hit_rect(const UiHitRect *r, float px, float py) {
     return (r->x1 > r->x0 && px >= r->x0 && px <= r->x1 && py >= r->y0 && py <= r->y1);
 }
+static GameList s_sec_cache;
+static bool s_sec_cache_init = false;
+static int s_sec_cache_tab = -999;
+static int s_sec_cache_all = -1;
+static int s_sec_cache_hid = -1;
+static unsigned s_sec_cache_rev = 0;
 void view_deckish_reset(void) {
     int total = g_app.active_view_list.count;
     int p = (total > 0) ? (g_app.selected_index + 1) : 1;
@@ -111,6 +117,7 @@ void view_deckish_reset(void) {
     s_wide_file = NULL;
     s_dwell_t0 = sys_get_time_ms();
     s_dwell_fired = false;
+    s_sec_cache_tab = -999;
     g_ui.dk_veil_t = 1.0f;
     ui_fling_reset();
 }
@@ -145,24 +152,31 @@ static void steam_ensure_valid_tab(void) {
         g_ui.steam_tab = 1;
     }
 }
-static const GameList *get_secondary_list(int tab, GameList *scratch_list) {
+static const GameList *get_secondary_list(int tab) {
     if (tab == 0) {
-        (void)scratch_list;
         return config_get_whats_new_cached();
-    } else if (tab == 2) {
-        gamelist_clear(scratch_list);
-        for (int i = 0; i < g_app.all_games.count; i++) {
-            if (g_app.all_games.items[i].is_favourite) {
-                if (!g_app.all_games.items[i].is_hidden || g_app.cfg.showHidden) {
-                    gamelist_add(scratch_list, &g_app.all_games.items[i]);
+    } else if (tab == 2 || tab == 3 || tab == 4) {
+        if (!s_sec_cache_init) { gamelist_init(&s_sec_cache); s_sec_cache_init = true; }
+        if (s_sec_cache_tab != tab ||
+            s_sec_cache_all != g_app.all_games.count ||
+            s_sec_cache_hid != g_app.cfg.showHidden ||
+            s_sec_cache_rev != g_tab_vis_rev) {
+            gamelist_clear(&s_sec_cache);
+            const GameList *raw = (tab == 2) ? &g_app.favorites
+                                             : cache_get_raw_category_list(tab == 3 ? 2 : 47);
+            if (raw) {
+                for (int i = 0; i < raw->count; i++) {
+                    if (!raw->items[i].is_hidden || g_app.cfg.showHidden) {
+                        gamelist_add(&s_sec_cache, &raw->items[i]);
+                    }
                 }
             }
+            s_sec_cache_tab = tab;
+            s_sec_cache_all = g_app.all_games.count;
+            s_sec_cache_hid = g_app.cfg.showHidden;
+            s_sec_cache_rev = g_tab_vis_rev;
         }
-        return scratch_list;
-    } else if (tab == 3) {
-        return cache_get_raw_category_list(2);
-    } else if (tab == 4) {
-        return cache_get_raw_category_list(47);
+        return &s_sec_cache;
     }
     return &g_app.recently_played;
 }
@@ -421,9 +435,7 @@ static void draw_steam_recent(void) {
         g_ui.recent_hit_count = 0;
         return;
     }
-    GameList scratch_fav;
-    gamelist_init(&scratch_fav);
-    const GameList *full = get_secondary_list(g_ui.steam_tab, &scratch_fav);
+    const GameList *full = get_secondary_list(g_ui.steam_tab);
     int total = full ? full->count : 0;
     bool scroller = (g_ui.steam_tab != 1 && total > DK_RECENT_N);
     int n = scroller ? DK_RECENT_N : (total > DK_RECENT_N ? DK_RECENT_N : total);
@@ -437,7 +449,6 @@ static void draw_steam_recent(void) {
         else if (g_ui.steam_tab == 3) empty_lbl = lang_get(LK_No_homebrews);
         else if (g_ui.steam_tab == 4) empty_lbl = lang_get(LK_No_system_apps);
         gfx_draw_text_center(SCREEN_W * 0.5f, (DK_RECENT_Y + yoff) + 42.0f, 20, gfx_rgba(190, 190, 200, 255), empty_lbl);
-        gamelist_free(&scratch_fav);
         return;
     }
     float target = scroller ? (float)(g_ui.steam_roff % total) : 0.0f;
@@ -514,7 +525,6 @@ static void draw_steam_recent(void) {
             }
         }
     }
-    gamelist_free(&scratch_fav);
 }
 static vita2d_texture *s_dkmask = NULL;
 #define DKM_S 3
@@ -577,8 +587,7 @@ static void view_deckish_draw_impl(void) {
     GameEntry focused_copy;
     const GameEntry *focused = NULL;
     if (g_ui.steam_focus == 1) {
-        GameList scratch; gamelist_init(&scratch);
-        const GameList *sec = get_secondary_list(g_ui.steam_tab, &scratch);
+        const GameList *sec = get_secondary_list(g_ui.steam_tab);
         if (sec && sec->count > 0 && g_ui.steam_rsel >= 1) {
             bool scroller = (g_ui.steam_tab != 1 && sec->count > DK_RECENT_N);
             int idx = scroller ? (((g_ui.steam_roff + g_ui.steam_rsel - 1) % sec->count + sec->count) % sec->count)
@@ -588,7 +597,6 @@ static void view_deckish_draw_impl(void) {
                 focused = &focused_copy;
             }
         }
-        gamelist_free(&scratch);
     } else if (total > 0 && g_app.selected_index >= 0 && g_app.selected_index < total) {
         focused = &def->items[g_app.selected_index];
     }
@@ -981,18 +989,19 @@ static void view_deckish_draw_impl(void) {
     static int s_cached_fav_cnt = 0;
     static int s_cached_fav_total = -1;
     static int s_cached_fav_hid = -1;
+    static unsigned s_cached_fav_rev = 0;
     if (s_cached_fav_total != g_app.all_games.count || s_cached_fav_hid != g_app.cfg.showHidden ||
-        g_ui.settle <= 1 || g_ui.steam_focus == 1) {
+        s_cached_fav_rev != g_tab_vis_rev) {
         int fc = 0;
-        for (int i = 0; i < g_app.all_games.count; i++) {
-            if (g_app.all_games.items[i].is_favourite &&
-                (!g_app.all_games.items[i].is_hidden || g_app.cfg.showHidden)) {
+        for (int i = 0; i < g_app.favorites.count; i++) {
+            if (!g_app.favorites.items[i].is_hidden || g_app.cfg.showHidden) {
                 fc++;
             }
         }
         s_cached_fav_cnt = fc;
         s_cached_fav_total = g_app.all_games.count;
         s_cached_fav_hid = g_app.cfg.showHidden;
+        s_cached_fav_rev = g_tab_vis_rev;
     }
     int fav_cnt = s_cached_fav_cnt;
     int wn_cnt = 0;
@@ -1159,8 +1168,7 @@ static void view_deckish_update_impl(void) {
     const GameList *def = &g_app.active_view_list;
     int total = def->count;
     steam_ensure_valid_tab();
-    GameList scratch_fav; gamelist_init(&scratch_fav);
-    const GameList *sec_list = get_secondary_list(g_ui.steam_tab, &scratch_fav);
+    const GameList *sec_list = get_secondary_list(g_ui.steam_tab);
     int sec_total = sec_list ? sec_list->count : 0;
     bool scroller = (g_ui.steam_tab != 1 && sec_total > DK_RECENT_N);
     int n = scroller ? DK_RECENT_N : (sec_total > DK_RECENT_N ? DK_RECENT_N : sec_total);
@@ -1209,23 +1217,23 @@ static void view_deckish_update_impl(void) {
         g_ui.touch_down = false;
         if (!g_ui.touch_moved) {
             float tx = g_ui.touch_sx, ty = g_ui.touch_sy;
-            if (hit_rect(&g_ui.top_store_hit, tx, ty)) { g_ui.store_open = true; g_ui.store_item = 0; audio_play_deck_modal(true); gamelist_free(&scratch_fav); return; }
-            if (hit_rect(&g_ui.top_search_hit, tx, ty)) { ui_open_search(); gamelist_free(&scratch_fav); return; }
+            if (hit_rect(&g_ui.top_store_hit, tx, ty)) { g_ui.store_open = true; g_ui.store_item = 0; audio_play_deck_modal(true); return; }
+            if (hit_rect(&g_ui.top_search_hit, tx, ty)) { ui_open_search(); return; }
             if (hit_rect(&g_ui.pill_hits[2], tx, ty)) {
                 if (g_ui.steam_focus == 1 && sec_list && g_ui.steam_rsel >= 1 && g_ui.steam_rsel <= sec_total) {
                     int idx = scroller ? (((g_ui.steam_roff + g_ui.steam_rsel - 1) % sec_total + sec_total) % sec_total) : (g_ui.steam_rsel - 1);
                     launch_or_details_sec(&sec_list->items[idx], true);
                 } else if (total > 0) { audio_play_deck_modal(true); g_app.show_menu = 1; }
-                gamelist_free(&scratch_fav); return;
+                return;
             }
-            if (hit_rect(&g_ui.pill_hits[3], tx, ty)) { audio_play_deck_tab(); ui_step_category(1); gamelist_free(&scratch_fav); return; }
-            if (hit_rect(&g_ui.pill_hits[4], tx, ty)) { audio_play_deck_tab(); ui_step_category(-1); gamelist_free(&scratch_fav); return; }
-            if (hit_rect(&g_ui.pill_hits[5], tx, ty)) { audio_play_deck_tab(); ui_grid_toggle_layout(false); gamelist_free(&scratch_fav); return; }
+            if (hit_rect(&g_ui.pill_hits[3], tx, ty)) { audio_play_deck_tab(); ui_step_category(1); return; }
+            if (hit_rect(&g_ui.pill_hits[4], tx, ty)) { audio_play_deck_tab(); ui_step_category(-1); return; }
+            if (hit_rect(&g_ui.pill_hits[5], tx, ty)) { audio_play_deck_tab(); ui_grid_toggle_layout(false); return; }
             for (int ti = 0; ti < 5; ti++) {
                 if (g_ui.pill_hits[6 + ti].val >= 0 && hit_rect(&g_ui.pill_hits[6 + ti], tx, ty)) {
                     steam_set_tab(g_ui.pill_hits[6 + ti].val);
                     g_ui.steam_focus = 1; s_sec = 1; audio_play_deck_tab();
-                    gamelist_free(&scratch_fav); return;
+                    return;
                 }
             }
             if (hit_rect(&g_ui.pill_hits[1], tx, ty)) {
@@ -1236,7 +1244,7 @@ static void view_deckish_update_impl(void) {
                     audio_play_deck_launch();
                     launcher_launch_game(&def->items[g_app.selected_index]);
                 }
-                gamelist_free(&scratch_fav); return;
+                return;
             }
             for (int i = 0; i < g_ui.recent_hit_count; i++) {
                 if (hit_rect(&g_ui.recent_hits[i], tx, ty)) {
@@ -1247,15 +1255,15 @@ static void view_deckish_update_impl(void) {
                         int idx = scroller ? (((g_ui.steam_roff + r_i - 1) % sec_total + sec_total) % sec_total) : (r_i - 1);
                         launch_or_details_sec(&sec_list->items[idx], false);
                     } else audio_play_click();
-                    gamelist_free(&scratch_fav); return;
+                    return;
                 }
             }
             for (int i = 0; i < g_ui.tile_hit_count; i++) {
                 if (hit_rect(&g_ui.tile_hits[i], tx, ty)) {
                     int tidx = g_ui.tile_hits[i].val;
-                    if (total <= 0) { gamelist_free(&scratch_fav); return; }
+                    if (total <= 0) { return; }
                     int l = ((tidx - 1) % total + total) % total;
-                    if (l < 0 || l >= total) { gamelist_free(&scratch_fav); return; }
+                    if (l < 0 || l >= total) { return; }
                     g_ui.steam_focus = 0; s_sec = 0;
                     if (l == g_app.selected_index) {
                         audio_play_deck_launch();
@@ -1275,7 +1283,7 @@ static void view_deckish_update_impl(void) {
                         g_ui.prev_p = l + 1;
                         audio_play_click();
                     }
-                    gamelist_free(&scratch_fav); return;
+                    return;
                 }
             }
         }
@@ -1283,29 +1291,26 @@ static void view_deckish_update_impl(void) {
     if (g_ui.steam_focus == 0) {
         s_sec = 0;
         if (input_held(SCE_CTRL_DOWN)) {
-            if (input_pressed(SCE_CTRL_LTRIGGER)) { ui_jump_alpha(-1); gamelist_free(&scratch_fav); return; }
-            if (input_pressed(SCE_CTRL_RTRIGGER)) { ui_jump_alpha(1); gamelist_free(&scratch_fav); return; }
+            if (input_pressed(SCE_CTRL_LTRIGGER)) { ui_jump_alpha(-1); return; }
+            if (input_pressed(SCE_CTRL_RTRIGGER)) { ui_jump_alpha(1); return; }
         } else {
-            if (input_pressed(SCE_CTRL_LTRIGGER)) { audio_play_deck_tab(); ui_step_category(-1); gamelist_free(&scratch_fav); return; }
-            if (input_pressed(SCE_CTRL_RTRIGGER)) { audio_play_deck_tab(); ui_step_category(1); gamelist_free(&scratch_fav); return; }
+            if (input_pressed(SCE_CTRL_LTRIGGER)) { audio_play_deck_tab(); ui_step_category(-1); return; }
+            if (input_pressed(SCE_CTRL_RTRIGGER)) { audio_play_deck_tab(); ui_step_category(1); return; }
         }
         if (input_pressed(SCE_CTRL_DOWN) && !s_stick_lock) {
             if (s_hero) s_hero = false;
             else { g_ui.steam_focus = 1; s_sec = 1; }
             audio_play_click();
-            gamelist_free(&scratch_fav);
             return;
         }
         if (input_pressed(SCE_CTRL_UP) && !s_hero) {
             s_hero = true;
             audio_play_click();
-            gamelist_free(&scratch_fav);
             return;
         }
         if (input_pressed(SCE_CTRL_UP) && s_hero && !s_stick_lock) {
             g_dk_search_focus = true;
             audio_play_click();
-            gamelist_free(&scratch_fav);
             return;
         }
         int rdir = 0;
@@ -1329,7 +1334,6 @@ static void view_deckish_update_impl(void) {
         if (step && total > 0) {
             steam_nav(rdir);
             audio_play_click();
-            gamelist_free(&scratch_fav);
             return;
         }
         if (input_accept_pressed() && total > 0) {
@@ -1339,11 +1343,10 @@ static void view_deckish_update_impl(void) {
             audio_play_deck_modal(true);
             g_app.show_menu = 1;
         }
-        gamelist_free(&scratch_fav);
         return;
     }
-    if (input_pressed(SCE_CTRL_LTRIGGER)) { steam_step_tab(-1); audio_play_deck_tab(); gamelist_free(&scratch_fav); return; }
-    if (input_pressed(SCE_CTRL_RTRIGGER)) { steam_step_tab(1); audio_play_deck_tab(); gamelist_free(&scratch_fav); return; }
+    if (input_pressed(SCE_CTRL_LTRIGGER)) { steam_step_tab(-1); audio_play_deck_tab(); return; }
+    if (input_pressed(SCE_CTRL_RTRIGGER)) { steam_step_tab(1); audio_play_deck_tab(); return; }
     if (s_sec == 1) {
         if (input_pressed(SCE_CTRL_UP)) { g_ui.steam_focus = 0; s_sec = 0; audio_play_click(); }
         else if (input_repeated(SCE_CTRL_LEFT)) { steam_step_tab(-1); audio_play_deck_tab(); }
@@ -1353,7 +1356,6 @@ static void view_deckish_update_impl(void) {
             int idx = scroller ? (((g_ui.steam_roff + g_ui.steam_rsel - 1) % sec_total + sec_total) % sec_total) : (g_ui.steam_rsel - 1);
             launch_or_details_sec(&sec_list->items[idx], true);
         }
-        gamelist_free(&scratch_fav);
         return;
     }
     if (input_pressed(SCE_CTRL_UP)) {
@@ -1382,7 +1384,6 @@ static void view_deckish_update_impl(void) {
         int idx = scroller ? (((g_ui.steam_roff + g_ui.steam_rsel - 1) % sec_total + sec_total) % sec_total) : (g_ui.steam_rsel - 1);
         launch_or_details_sec(&sec_list->items[idx], true);
     }
-    gamelist_free(&scratch_fav);
 }
 void view_deckish_boot_prebuild(void) {
     if (!s_dkmask) dk_mask_build();

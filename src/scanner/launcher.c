@@ -367,6 +367,8 @@ static void record_game_launch(const GameEntry *g) {
 }
 bool launcher_launch_game(const GameEntry *g) {
     if (!g) return false;
+    GameEntry entry = *g;
+    g = &entry;
     int t = g->app_type_default;
     if (t == 0 && g->app_type != 0 && config_get_override_apptype(g->name) < 0) {
         t = g->app_type;

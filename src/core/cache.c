@@ -159,6 +159,7 @@ void cache_init(void) {
     for (int i = 0; i < 48; i++) gamelist_init(&g_app.by_apptype[i]);
     gamelist_init(&g_app.all_games);
     gamelist_init(&g_app.favorites);
+    gamelist_init(&g_app.recents_all);
     gamelist_init(&g_app.recently_played);
     gamelist_init(&g_app.search_results);
     gamelist_init(&g_app.active_view_list);
@@ -170,6 +171,7 @@ void cache_shutdown(void) {
     for (int i = 0; i < 48; i++) gamelist_free(&g_app.by_apptype[i]);
     gamelist_free(&g_app.all_games);
     gamelist_free(&g_app.favorites);
+    gamelist_free(&g_app.recents_all);
     gamelist_free(&g_app.recently_played);
     gamelist_free(&g_app.search_results);
     gamelist_free(&g_app.active_view_list);
@@ -416,73 +418,88 @@ bool cache_save_all(void) {
     }
     return true;
 }
+void cache_rebuild_recently_played(void) {
+    gamelist_clear(&g_app.recently_played);
+    for (int i = 0; i < g_app.recents_all.count; i++) {
+        const GameEntry *e = &g_app.recents_all.items[i];
+        if (!g_app.cfg.showHidden && e->is_hidden) continue;
+        gamelist_add(&g_app.recently_played, e);
+    }
+}
 void cache_load_recently_played(void) {
+    gamelist_clear(&g_app.recents_all);
     gamelist_clear(&g_app.recently_played);
     if (sys_does_file_exist(MF_DATA_DIR "/recently_played.lua")) {
-        parse_lua_entry_list(MF_DATA_DIR "/recently_played.lua", &g_app.recently_played, 1);
-        for (int i = 0; i < g_app.recently_played.count; i++) {
-            GameEntry *e = &g_app.recently_played.items[i];
-            if (!e->cover_path_local[0] || !e->icon2_path[0]) {
-                bool matched = false;
-                if (e->app_type >= 0 && e->app_type < 48) {
-                    const GameList *src = &g_app.by_apptype[e->app_type];
-                    for (int j = 0; j < src->count; j++) {
-                        const GameEntry *m = &src->items[j];
-                        if ((e->game_path[0] && strcmp(m->game_path, e->game_path) == 0) ||
-                            strcmp(m->name, e->name) == 0) {
-                            *e = *m;
-                            matched = true;
-                            break;
-                        }
+        parse_lua_entry_list(MF_DATA_DIR "/recently_played.lua", &g_app.recents_all, 1);
+        for (int i = 0; i < g_app.recents_all.count; i++) {
+            GameEntry *e = &g_app.recents_all.items[i];
+            int ov = config_get_override_apptype(e->name);
+            if (ov >= 0 && ov < 48) e->app_type = ov;
+            bool matched = false;
+            if (e->app_type >= 0 && e->app_type < 48) {
+                const GameList *src = &g_app.by_apptype[e->app_type];
+                for (int j = 0; j < src->count; j++) {
+                    const GameEntry *m = &src->items[j];
+                    if ((e->game_path[0] && strcmp(m->game_path, e->game_path) == 0) ||
+                        strcmp(m->name, e->name) == 0) {
+                        *e = *m;
+                        matched = true;
+                        break;
                     }
                 }
-                if (!matched && !e->cover_path_local[0]) {
-                    scanner_resolve_artwork_paths(e);
-                }
+            }
+            if (!e->icon_path[0] || strstr(e->icon_path, "noimg.png") ||
+                !sys_does_file_exist(e->icon_path) ||
+                (!matched && !e->cover_path_local[0])) {
+                scanner_resolve_artwork_paths(e);
             }
             apply_user_metadata_to_entry(e);
         }
-        for (int i = 0; i < g_app.recently_played.count; i++) {
-            const GameEntry *a = &g_app.recently_played.items[i];
-            for (int j = i + 1; j < g_app.recently_played.count; ) {
-                const GameEntry *b = &g_app.recently_played.items[j];
+        for (int i = 0; i < g_app.recents_all.count; i++) {
+            const GameEntry *a = &g_app.recents_all.items[i];
+            for (int j = i + 1; j < g_app.recents_all.count; ) {
+                const GameEntry *b = &g_app.recents_all.items[j];
                 bool dup = (strcmp(a->name, b->name) == 0) ||
                            (a->game_path[0] && b->game_path[0] && strcmp(a->game_path, b->game_path) == 0);
-                if (dup) gamelist_remove_at(&g_app.recently_played, j);
+                if (dup) gamelist_remove_at(&g_app.recents_all, j);
                 else j++;
             }
         }
     }
+    while (g_app.recents_all.count > 15) gamelist_remove_at(&g_app.recents_all, g_app.recents_all.count - 1);
+    cache_rebuild_recently_played();
 }
 void cache_save_recently_played(void) {
-    save_lua_entry_list(MF_DATA_DIR "/recently_played.lua", &g_app.recently_played);
+    save_lua_entry_list(MF_DATA_DIR "/recently_played.lua", &g_app.recents_all);
 }
 void cache_push_recently_played(const GameEntry *g) {
     if (!g) return;
-    for (int i = 0; i < g_app.recently_played.count; ) {
-        const GameEntry *e = &g_app.recently_played.items[i];
+    for (int i = 0; i < g_app.recents_all.count; ) {
+        const GameEntry *e = &g_app.recents_all.items[i];
         bool dup = (strcmp(e->name, g->name) == 0) ||
                    (g->game_path[0] && e->game_path[0] && strcmp(e->game_path, g->game_path) == 0);
-        if (dup) gamelist_remove_at(&g_app.recently_played, i);
+        if (dup) gamelist_remove_at(&g_app.recents_all, i);
         else i++;
     }
     GameList tmp;
     gamelist_init(&tmp);
     gamelist_add(&tmp, g);
-    for (int i = 0; i < g_app.recently_played.count && i < 49; i++) {
-        gamelist_add(&tmp, &g_app.recently_played.items[i]);
+    for (int i = 0; i < g_app.recents_all.count && i < 14; i++) {
+        gamelist_add(&tmp, &g_app.recents_all.items[i]);
     }
-    gamelist_free(&g_app.recently_played);
-    g_app.recently_played = tmp;
+    gamelist_free(&g_app.recents_all);
+    g_app.recents_all = tmp;
     cache_save_recently_played();
+    cache_rebuild_recently_played();
 }
 void cache_remove_from_recently_played(const GameEntry *g) {
     if (!g) return;
-    for (int i = 0; i < g_app.recently_played.count; i++) {
-        if (g_app.recently_played.items[i].app_type == g->app_type &&
-            strcmp(g_app.recently_played.items[i].name, g->name) == 0) {
-            gamelist_remove_at(&g_app.recently_played, i);
+    for (int i = 0; i < g_app.recents_all.count; i++) {
+        if (g_app.recents_all.items[i].app_type == g->app_type &&
+            strcmp(g_app.recents_all.items[i].name, g->name) == 0) {
+            gamelist_remove_at(&g_app.recents_all, i);
             cache_save_recently_played();
+            cache_rebuild_recently_played();
             break;
         }
     }
@@ -607,8 +624,29 @@ void cache_set_hidden_game(GameEntry *g, bool hidden) {
             g_app.by_apptype[g->app_type].items[i].is_hidden = hidden;
         }
     }
-    cache_save_all();
+    for (int i = 0; i < g_app.recents_all.count; i++) {
+        if (g_app.recents_all.items[i].app_type == g->app_type &&
+            strcmp(g_app.recents_all.items[i].name, g->name) == 0) {
+            g_app.recents_all.items[i].is_hidden = hidden;
+        }
+    }
+    for (int c = 0; c < g_app.collection_count; c++) {
+        GameList *gl = &g_app.collections[c].games;
+        for (int i = 0; i < gl->count; i++) {
+            if (gl->items[i].app_type == g->app_type && strcmp(gl->items[i].name, g->name) == 0) {
+                gl->items[i].is_hidden = hidden;
+            }
+        }
+    }
+    for (int i = 0; i < g_app.search_results.count; i++) {
+        if (g_app.search_results.items[i].app_type == g->app_type &&
+            strcmp(g_app.search_results.items[i].name, g->name) == 0) {
+            g_app.search_results.items[i].is_hidden = hidden;
+        }
+    }
     cache_rebuild_all_and_favorites();
+    cache_rebuild_recently_played();
+    g_tab_vis_rev++;
     cache_rebuild_active_list();
 }
 static int cmp_custom_order(const void *a, const void *b) {
@@ -802,6 +840,18 @@ void cache_apply_category_override(const GameEntry *g, int target_apptype) {
                 qsort(g_app.by_apptype[new_t].items, (size_t)g_app.by_apptype[new_t].count,
                       sizeof(GameEntry), cmp_by_title);
             }
+            bool rec_upd = false;
+            for (int i = 0; i < g_app.recents_all.count; i++) {
+                if (strcmp(g_app.recents_all.items[i].name, name_copy) == 0 &&
+                    (!path_copy[0] || strcmp(g_app.recents_all.items[i].game_path, path_copy) == 0)) {
+                    g_app.recents_all.items[i].app_type = new_t;
+                    rec_upd = true;
+                }
+            }
+            if (rec_upd) {
+                cache_save_recently_played();
+                cache_rebuild_recently_played();
+            }
         }
         cache_save_all();
     }
@@ -829,15 +879,18 @@ void cache_remove_game_everywhere(const GameEntry *g) {
         }
     }
     bool rec_dirty = false;
-    for (int i = g_app.recently_played.count - 1; i >= 0; i--) {
-        bool match = (path_cp[0] && strcmp(g_app.recently_played.items[i].game_path, path_cp) == 0) ||
-                     (name_cp[0] && strcmp(g_app.recently_played.items[i].name, name_cp) == 0);
+    for (int i = g_app.recents_all.count - 1; i >= 0; i--) {
+        bool match = (path_cp[0] && strcmp(g_app.recents_all.items[i].game_path, path_cp) == 0) ||
+                     (name_cp[0] && strcmp(g_app.recents_all.items[i].name, name_cp) == 0);
         if (match) {
-            gamelist_remove_at(&g_app.recently_played, i);
+            gamelist_remove_at(&g_app.recents_all, i);
             rec_dirty = true;
         }
     }
-    if (rec_dirty) cache_save_recently_played();
+    if (rec_dirty) {
+        cache_save_recently_played();
+        cache_rebuild_recently_played();
+    }
     for (int c = 0; c < g_app.collection_count; c++) {
         GameList *gl = &g_app.collections[c].games;
         bool col_dirty = false;
@@ -883,6 +936,7 @@ void cache_rebuild_all_and_favorites(void) {
     if (g_app.favorites.count > 1) {
         qsort(g_app.favorites.items, (size_t)g_app.favorites.count, sizeof(GameEntry), cmp_by_title);
     }
+    g_tab_vis_rev++;
 }
 GameList *cache_get_raw_category_list(int showcat) {
     if (showcat == 0) return &g_app.all_games;
@@ -910,15 +964,26 @@ static bool str_contains_ci(const char *hay, const char *needle) {
     return false;
 }
 void cache_rebuild_active_list(void) {
+    cache_rebuild_recently_played();
     gamelist_clear(&g_app.active_view_list);
+    if (g_app.current_category == MF_CAT_HIDDEN) {
+        for (int i = 0; i < g_app.all_games.count; i++) {
+            const GameEntry *g = &g_app.all_games.items[i];
+            if (g->is_hidden) gamelist_add(&g_app.active_view_list, g);
+        }
+        if (g_app.selected_index >= g_app.active_view_list.count) {
+            g_app.selected_index = g_app.active_view_list.count > 0 ? g_app.active_view_list.count - 1 : 0;
+        }
+        if (g_app.selected_index < 0) g_app.selected_index = 0;
+        return;
+    }
     GameList *src = cache_get_raw_category_list(g_app.current_category);
     if (!src) return;
     for (int i = 0; i < src->count; i++) {
         const GameEntry *g = &src->items[i];
-        if (!g_app.cfg.showHidden && g->is_hidden) continue;
+        if (g->is_hidden) continue;
         if (g_app.current_category != 49 && !g_app.cfg.showMissingCovers && !g->has_cover) continue;
         if (g_app.cfg.filterGames == 1 && !g->is_favourite) continue;
-        else if (g_app.cfg.filterGames == 2 && !g->is_hidden) continue;
         else if (g_app.cfg.filterGames == 3 && g->has_cover) continue;
         else if (g_app.cfg.filterGames == 4 && g->compat_status == 0) continue;
         if (g_app.current_category == 50 && g_app.search_query[0]) {

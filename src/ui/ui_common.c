@@ -230,6 +230,7 @@ void ui_ensure_view_assets(int view_style) {
     }
 }
 void ui_common_init(void) {
+    rf_clear_dir_cache();
     vita2d_texture *early_bg = g_ui_assets.default_bg;
     memset(&g_ui_assets, 0, sizeof(g_ui_assets));
     g_ui_assets.default_bg = early_bg;
@@ -284,6 +285,8 @@ void ui_common_init(void) {
     ui_music_scan_and_start();
 }
 void ui_common_shutdown(void) {
+    art_index_save();
+    rf_clear_dir_cache();
     gfx_free_image(s_wall_tex); s_wall_tex = NULL;
     free(s_music_tracks); s_music_tracks = NULL;
     for (int r = 0; r <= 40; r++) {
@@ -379,6 +382,18 @@ typedef struct {
     bool valid;
 } ArtPathCacheSlot;
 #define ART_PATH_CACHE_SIZE 1536
+#define ART_CACHE_WAYS 4
+#define ART_CACHE_BUCKETS (ART_PATH_CACHE_SIZE / ART_CACHE_WAYS)
+static int art_cache_bucket_base(const char *key) {
+    uint32_t h = 2166136261u;
+    if (key) {
+        for (const unsigned char *p = (const unsigned char *)key; *p; p++) {
+            h ^= *p;
+            h *= 16777619u;
+        }
+    }
+    return (int)(h % (uint32_t)ART_CACHE_BUCKETS) * ART_CACHE_WAYS;
+}
 
 static SceKernelLwMutexWork s_art_mtx;
 static bool s_art_mtx_ok = false;
@@ -389,7 +404,6 @@ static void art_lock(void) {
 }
 static void art_unlock(void) { sceKernelUnlockLwMutex(&s_art_mtx, 1); }
 static ArtPathCacheSlot s_logo_cache[ART_PATH_CACHE_SIZE];
-static ArtPathCacheSlot s_bg_cache[ART_PATH_CACHE_SIZE];
 static ArtPathCacheSlot s_wide_cache[ART_PATH_CACHE_SIZE];
 static ArtPathCacheSlot s_cov_ovr_cache[ART_PATH_CACHE_SIZE];
 static ArtPathCacheSlot s_enl_cache[ART_PATH_CACHE_SIZE];
@@ -404,7 +418,6 @@ void ui_sync_audio_mode(void) {
 }
 void ui_invalidate_logo_cache(void) {
     memset(s_logo_cache, 0, sizeof(s_logo_cache));
-    memset(s_bg_cache, 0, sizeof(s_bg_cache));
     memset(s_wide_cache, 0, sizeof(s_wide_cache));
     memset(s_cov_ovr_cache, 0, sizeof(s_cov_ovr_cache));
     memset(s_enl_cache, 0, sizeof(s_enl_cache));
@@ -519,6 +532,7 @@ static bool art_file_exists(const char *full_path) {
 void ui_invalidate_art_caches(void) {
     ui_invalidate_logo_cache();
     art_dir_cache_clear();
+    rf_clear_dir_cache();
     s_bg_path_resolved = false;
     s_bg_resolved_path[0] = '\0';
     s_bg_id_valid = false;
@@ -679,26 +693,57 @@ static bool try_consume_resolve(void) {
     if (s_resolve_budget > 0) s_resolve_budget--;
     return true;
 }
+static bool cover_path_usable(const char *p) {
+    return p && p[0] && !strstr(p, "noimg.png") && !async_tex_is_failed(p);
+}
+static void resolve_any_cover_fallback(const GameEntry *g, int shape, char *out, size_t max_len) {
+    out[0] = '\0';
+    if (shape == 2 && probe_sgdb_cover_file(g, "_sq", out, max_len) && cover_path_usable(out)) return;
+    if (probe_sgdb_cover_file(g, "", out, max_len) && cover_path_usable(out)) return;
+    if (probe_sgdb_cover_file(g, "_libretro", out, max_len) && cover_path_usable(out)) return;
+    if (probe_sgdb_cover_file(g, "_hexflow", out, max_len) && cover_path_usable(out)) return;
+    if (probe_sgdb_cover_file(g, "_lb", out, max_len) && cover_path_usable(out)) return;
+    if (shape != 2 && probe_sgdb_cover_file(g, "_sq", out, max_len) && cover_path_usable(out)) return;
+    if (g_app.cfg.useRetroFlowArt && rf_find_cover(g, out, max_len) && cover_path_usable(out)) return;
+    if (ra_find_local_thumb(g, false, out, max_len) && cover_path_usable(out)) return;
+    if (probe_sgdb_cover_file(g, "_wide", out, max_len) && cover_path_usable(out)) return;
+    if (probe_sgdb_hero_variant(g, 0, out, max_len) && cover_path_usable(out)) return;
+    if (ra_find_local_thumb(g, true, out, max_len) && cover_path_usable(out)) return;
+    if (probe_original_app_cover(g, out, max_len) && cover_path_usable(out)) return;
+    snprintf(out, max_len, "app0:/DATA/noimg.png");
+}
 static const char *ui_game_cover_path_nl(const GameEntry *g, int shape) {
     if (!g) return "";
     if (g->app_type == 42) return g->icon_path;
     int kind = (shape == 2) ? 4 : 0;
     int src = config_get_art_source(g->name, kind);
     if (src == ART_SRC_AUTO) {
-        if (shape == 2 && g->icon2_path[0]) return g->icon2_path;
-        return g->icon_path;
+        if (shape == 2 && cover_path_usable(g->icon2_path)) return g->icon2_path;
+        if (shape == 2) {
+            int psrc = config_get_art_source(g->name, 0);
+            if (psrc != ART_SRC_AUTO) src = psrc;
+        }
+        if (src == ART_SRC_AUTO && cover_path_usable(g->icon_path)) {
+            return g->icon_path;
+        }
     }
     s_art_cache_tick++;
-    int empty = -1, oldest = 0;
+    int b0 = art_cache_bucket_base(g->game_path);
+    int empty = -1, oldest = b0;
     uint32_t oldest_tick = UINT32_MAX;
-    for (int i = 0; i < ART_PATH_CACHE_SIZE; i++) {
+    for (int i = b0; i < b0 + ART_CACHE_WAYS; i++) {
         if (s_cov_ovr_cache[i].valid) {
             if (s_cov_ovr_cache[i].app_type == g->app_type &&
                 s_cov_ovr_cache[i].shape == shape &&
                 s_cov_ovr_cache[i].src == src &&
                 strcmp(s_cov_ovr_cache[i].game_path, g->game_path) == 0) {
-                s_cov_ovr_cache[i].last_used = s_art_cache_tick;
-                return s_cov_ovr_cache[i].path;
+                if (s_cov_ovr_cache[i].path[0] && !async_tex_is_failed(s_cov_ovr_cache[i].path)) {
+                    s_cov_ovr_cache[i].last_used = s_art_cache_tick;
+                    return s_cov_ovr_cache[i].path;
+                }
+                s_cov_ovr_cache[i].valid = false;
+                empty = i;
+                continue;
             }
             if (s_cov_ovr_cache[i].last_used < oldest_tick) {
                 oldest_tick = s_cov_ovr_cache[i].last_used;
@@ -716,9 +761,14 @@ static const char *ui_game_cover_path_nl(const GameEntry *g, int shape) {
     s->last_used = s_art_cache_tick;
     snprintf(s->game_path, sizeof(s->game_path), "%s", g->game_path);
     s->path[0] = '\0';
-    if (art_index_get(0, shape, src, g, s->path, sizeof(s->path))) return s->path;
+    if (art_index_get(0, shape, src, g, s->path, sizeof(s->path))) {
+        if (cover_path_usable(s->path)) return s->path;
+        s->path[0] = '\0';
+    }
     if (!try_consume_resolve()) { s->valid = false; return ""; }
-    if (src == ART_SRC_ORIGINAL) {
+    if (src == ART_SRC_AUTO) {
+        resolve_any_cover_fallback(g, shape, s->path, sizeof(s->path));
+    } else if (src == ART_SRC_ORIGINAL) {
         if (!probe_original_app_cover(g, s->path, sizeof(s->path))) {
             snprintf(s->path, sizeof(s->path), "%s", g->icon_path);
         }
@@ -741,7 +791,10 @@ static const char *ui_game_cover_path_nl(const GameEntry *g, int shape) {
             snprintf(s->path, sizeof(s->path), "%s", (shape == 2 && g->icon2_path[0]) ? g->icon2_path : g->icon_path);
         }
     }
-    art_index_put(0, shape, src, g, s->path);
+    if (!cover_path_usable(s->path)) {
+        resolve_any_cover_fallback(g, shape, s->path, sizeof(s->path));
+    }
+    if (cover_path_usable(s->path)) art_index_put(0, shape, src, g, s->path);
     return s->path;
 }
 const char *ui_game_cover_path(const GameEntry *g, int shape) {
@@ -770,10 +823,10 @@ static const char *cart_label_resolve(const GameEntry *g, const CartLabelCrop *c
     int cfg_src = config_get_art_source(g->name, 5);
     if (cfg_src != ART_SRC_AUTO || !crop || crop->art_src == 0) {
         ui_resolve_art_source_preview(g, 5, cfg_src, 2, s_lbl_p, sizeof(s_lbl_p));
-        if (s_lbl_p[0]) return s_lbl_p;
+        if (cover_path_usable(s_lbl_p)) return s_lbl_p;
         if (cfg_src != ART_SRC_AUTO) {
             ui_resolve_art_source_preview(g, 5, ART_SRC_AUTO, 2, s_lbl_p, sizeof(s_lbl_p));
-            if (s_lbl_p[0]) return s_lbl_p;
+            if (cover_path_usable(s_lbl_p)) return s_lbl_p;
         }
     }
     int src = crop ? (int)crop->art_src : 0;
@@ -793,9 +846,10 @@ static int cart_lbl_slot(const GameEntry *g, const CartLabelCrop *crop) {
     const char *key = g->game_path[0] ? g->game_path : g->name;
     int ksrc = config_get_art_source(g->name, 5) * 8 + (crop ? (int)crop->art_src : 0);
     s_art_cache_tick++;
-    int empty = -1, oldest = 0;
+    int b0 = art_cache_bucket_base(key);
+    int empty = -1, oldest = b0;
     uint32_t oldest_tick = UINT32_MAX;
-    for (int i = 0; i < ART_PATH_CACHE_SIZE; i++) {
+    for (int i = b0; i < b0 + ART_CACHE_WAYS; i++) {
         ArtPathCacheSlot *c = &s_cart_lbl_cache[i];
         if (c->valid) {
             if (c->app_type == g->app_type && c->src == ksrc && strcmp(c->game_path, key) == 0) {
@@ -860,9 +914,10 @@ static const char *ui_get_cached_wide_cover_path_nl(const GameEntry *g) {
     if (!g || !g->game_path[0]) return "";
     int src = config_get_art_source(g->name, 0);
     s_art_cache_tick++;
-    int empty = -1, oldest = 0;
+    int b0 = art_cache_bucket_base(g->game_path);
+    int empty = -1, oldest = b0;
     uint32_t oldest_tick = UINT32_MAX;
-    for (int i = 0; i < ART_PATH_CACHE_SIZE; i++) {
+    for (int i = b0; i < b0 + ART_CACHE_WAYS; i++) {
         if (s_wide_cache[i].valid) {
             if (s_wide_cache[i].app_type == g->app_type &&
                 s_wide_cache[i].src == src &&
@@ -925,10 +980,11 @@ static const char *ui_get_cached_logo_path_nl(const GameEntry *g) {
     int src = config_get_art_source(g->name, 2);
     if (src == ART_SRC_ORIGINAL) return "";
     s_art_cache_tick++;
+    int b0 = art_cache_bucket_base(g->game_path);
     int empty = -1;
-    int oldest = 0;
+    int oldest = b0;
     uint32_t oldest_tick = UINT32_MAX;
-    for (int i = 0; i < ART_PATH_CACHE_SIZE; i++) {
+    for (int i = b0; i < b0 + ART_CACHE_WAYS; i++) {
         if (s_logo_cache[i].valid) {
             if (s_logo_cache[i].app_type == g->app_type &&
                 s_logo_cache[i].src == src &&
@@ -996,9 +1052,10 @@ static const char *ui_get_effective_bg_path_nl(const GameEntry *g) {
     if (!g || !g->game_path[0]) return "";
     int bg_src = config_get_art_source(g->name, 1);
     s_art_cache_tick++;
-    int empty = -1, oldest = 0;
+    int b0 = art_cache_bucket_base(g->game_path);
+    int empty = -1, oldest = b0;
     uint32_t oldest_tick = UINT32_MAX;
-    for (int i = 0; i < ART_PATH_CACHE_SIZE; i++) {
+    for (int i = b0; i < b0 + ART_CACHE_WAYS; i++) {
         if (s_eff_bg_cache[i].valid) {
             if (s_eff_bg_cache[i].app_type == g->app_type &&
                 s_eff_bg_cache[i].src == bg_src &&
@@ -1041,9 +1098,10 @@ static const char *ui_get_deckish_enlarged_path_nl(const GameEntry *g) {
     int enl_src = config_get_art_source(g->name, 3);
     int bg_src  = config_get_art_source(g->name, 1);
     s_art_cache_tick++;
-    int empty = -1, oldest = 0;
+    int b0 = art_cache_bucket_base(g->game_path);
+    int empty = -1, oldest = b0;
     uint32_t oldest_tick = UINT32_MAX;
-    for (int i = 0; i < ART_PATH_CACHE_SIZE; i++) {
+    for (int i = b0; i < b0 + ART_CACHE_WAYS; i++) {
         if (s_enl_cache[i].valid) {
             if (s_enl_cache[i].app_type == g->app_type &&
                 s_enl_cache[i].src == enl_src &&
@@ -1070,6 +1128,9 @@ static const char *ui_get_deckish_enlarged_path_nl(const GameEntry *g) {
     if (art_index_get(3, bg_src, enl_src, g, s->path, sizeof(s->path))) return s->path;
     if (!try_consume_resolve()) { s->valid = false; return ""; }
     ui_resolve_art_source_preview(g, 3, enl_src, 0, s->path, sizeof(s->path));
+    if (!s->path[0] && g->icon_path[0] && strstr(g->icon_path, "noimg.png") == NULL) {
+        snprintf(s->path, sizeof(s->path), "%s", g->icon_path);
+    }
     art_index_put(3, bg_src, enl_src, g, s->path);
     return s->path;
 }
@@ -1141,6 +1202,7 @@ static const char *ui_resolve_art_source_preview_nl(const GameEntry *g, int kind
             if (!probe_sgdb_cover_file(g, "_wide", buf, max_len) &&
                 !probe_sgdb_hero_variant(g, 0, buf, max_len) &&
                 !(g_app.cfg.useRetroFlowArt && rf_find_bg(g, buf, max_len)) &&
+                !ra_find_local_thumb(g, true, buf, max_len) &&
                 !probe_original_app_bg(g, buf, max_len)) {
                 buf[0] = '\0';
             }
@@ -1172,6 +1234,7 @@ static const char *ui_resolve_art_source_preview_nl(const GameEntry *g, int kind
                 if (!probe_sgdb_hero_variant(g, 0, buf, max_len) &&
                     !probe_sgdb_cover_file(g, "_wide", buf, max_len) &&
                     !(g_app.cfg.useRetroFlowArt && rf_find_bg(g, buf, max_len)) &&
+                    !ra_find_local_thumb(g, true, buf, max_len) &&
                     !probe_original_app_bg(g, buf, max_len)) buf[0] = '\0';
             }
         } else {
@@ -2970,6 +3033,11 @@ void ui_select_category(int showcat) {
     cache_rebuild_active_list();
 }
 void ui_step_category(int dir) {
+    if (g_app.current_category == MF_CAT_HIDDEN) {
+        ui_hidden_exit_if_active();
+        audio_play_click();
+        return;
+    }
     int total_cats = 50 + g_app.collection_count;
     int cur = g_app.current_category;
     if (cur >= 51) cur = 50 + (cur - 51);
@@ -3310,6 +3378,7 @@ static void sync_game_cover_lists(const GameEntry *src) {
     for (int c = 0; c < g_app.collection_count; c++) {
         sync_entry_in_list(&g_app.collections[c].games, src);
     }
+    g_tab_vis_rev++;
 }
 static bool themed_choice_confirm_ex(const char *title, const char *msg, const char *opt0, const char *opt1) {
     return ui_themed_confirm(title, msg, opt0, opt1);
@@ -3762,7 +3831,7 @@ void ui_download_missing_artwork_for_cats(int mode, const int *cats, int n_cats)
         if (updated[i]) sync_game_cover_lists(jobs[i]);
     }
     free(updated);
-    for (int i = 0; jobs && i < total; i++) art_index_forget(jobs[i]);
+    art_index_forget_batch(jobs, total);
     free(jobs);
 
     ui_dl_progress_end();
@@ -3771,7 +3840,6 @@ void ui_download_missing_artwork_for_cats(int mode, const int *cats, int n_cats)
     s_bg_path_resolved = false;
     s_bg_id_valid = false;
     ui_invalidate_art_caches();
-    ui_invalidate_logo_cache();
     async_tex_clear_all();
     cache_rebuild_all_and_favorites();
     cache_rebuild_active_list();
@@ -4917,4 +4985,419 @@ void ui_cart_palette(CartThemePalette *out) {
         out->surface_border = gfx_rgba(31, 31, 36, 36);
         out->backdrop       = gfx_rgba(20, 18, 26, 110);
     }
+}
+
+enum {
+    PIN_MODE_NONE = 0,
+    PIN_MODE_UNLOCK,
+    PIN_MODE_SET_NEW,
+    PIN_MODE_CONFIRM_NEW,
+    PIN_MODE_VERIFY_CHANGE,
+    PIN_MODE_VERIFY_REMOVE
+};
+static int      s_hid_prev_cat = 0;
+static uint64_t s_hid_lr_t0    = 0;
+static bool     s_hid_lr_fired = false;
+static uint64_t s_hid_last_ms  = 0;
+static int      s_pin_mode     = PIN_MODE_NONE;
+static char     s_pin_buf[8]   = "";
+static char     s_pin_first[8] = "";
+static int      s_pin_len      = 0;
+static int      s_pin_sel      = 4;
+static char     s_pin_err[64]  = "";
+static uint64_t s_pin_err_t0   = 0;
+
+static int count_hidden_games(void) {
+    int n = 0;
+    for (int i = 0; i < g_app.all_games.count; i++) {
+        if (g_app.all_games.items[i].is_hidden) n++;
+    }
+    return n;
+}
+static void hidden_enter_category(void) {
+    if (g_app.current_category != MF_CAT_HIDDEN) s_hid_prev_cat = g_app.current_category;
+    g_app.show_menu = 0;
+    ui_select_category(MF_CAT_HIDDEN);
+}
+bool ui_hidden_exit_if_active(void) {
+    if (g_app.current_category != MF_CAT_HIDDEN) return false;
+    ui_select_category((s_hid_prev_cat == MF_CAT_HIDDEN) ? 0 : s_hid_prev_cat);
+    return true;
+}
+static void pin_modal_open(int mode) {
+    s_pin_mode = mode;
+    s_pin_buf[0] = '\0';
+    s_pin_len = 0;
+    s_pin_sel = 4;
+    s_pin_err[0] = '\0';
+    s_pin_err_t0 = 0;
+}
+void ui_hidden_open_request(void) {
+    if (count_hidden_games() == 0) {
+        ui_themed_alert("Hidden Games", "No hidden games yet.");
+        return;
+    }
+    if (config_hidden_pin_is_set()) {
+        pin_modal_open(PIN_MODE_UNLOCK);
+    } else {
+        hidden_enter_category();
+    }
+}
+void ui_hidden_pin_set_flow(void) {
+    s_pin_first[0] = '\0';
+    pin_modal_open(PIN_MODE_SET_NEW);
+}
+void ui_hidden_pin_change_flow(void) {
+    s_pin_first[0] = '\0';
+    pin_modal_open(PIN_MODE_VERIFY_CHANGE);
+}
+void ui_hidden_pin_remove_flow(void) {
+    pin_modal_open(PIN_MODE_VERIFY_REMOVE);
+}
+static void pin_submit(void) {
+    if (s_pin_mode == PIN_MODE_UNLOCK) {
+        if (config_hidden_pin_verify(s_pin_buf)) {
+            s_pin_mode = PIN_MODE_NONE;
+            hidden_enter_category();
+        } else {
+            snprintf(s_pin_err, sizeof(s_pin_err), "Wrong PIN");
+            s_pin_err_t0 = sys_get_time_ms();
+            s_pin_len = 0; s_pin_buf[0] = '\0';
+        }
+    } else if (s_pin_mode == PIN_MODE_SET_NEW) {
+        snprintf(s_pin_first, sizeof(s_pin_first), "%s", s_pin_buf);
+        pin_modal_open(PIN_MODE_CONFIRM_NEW);
+    } else if (s_pin_mode == PIN_MODE_CONFIRM_NEW) {
+        if (strcmp(s_pin_first, s_pin_buf) == 0) {
+            config_hidden_pin_set(s_pin_buf);
+            s_pin_mode = PIN_MODE_NONE;
+            ui_themed_alert("Hidden Games PIN", "PIN saved to ux0:/data/ModernFlow/hidden_pin.txt");
+        } else {
+            snprintf(s_pin_err, sizeof(s_pin_err), "PINs do not match");
+            s_pin_err_t0 = sys_get_time_ms();
+            s_pin_mode = PIN_MODE_SET_NEW;
+            s_pin_len = 0; s_pin_buf[0] = '\0';
+        }
+    } else if (s_pin_mode == PIN_MODE_VERIFY_CHANGE) {
+        if (config_hidden_pin_verify(s_pin_buf)) {
+            s_pin_first[0] = '\0';
+            pin_modal_open(PIN_MODE_SET_NEW);
+        } else {
+            snprintf(s_pin_err, sizeof(s_pin_err), "Wrong PIN");
+            s_pin_err_t0 = sys_get_time_ms();
+            s_pin_len = 0; s_pin_buf[0] = '\0';
+        }
+    } else if (s_pin_mode == PIN_MODE_VERIFY_REMOVE) {
+        if (config_hidden_pin_verify(s_pin_buf)) {
+            config_hidden_pin_set(NULL);
+            s_pin_mode = PIN_MODE_NONE;
+            ui_themed_alert("Hidden Games PIN", "PIN removed.");
+        } else {
+            snprintf(s_pin_err, sizeof(s_pin_err), "Wrong PIN");
+            s_pin_err_t0 = sys_get_time_ms();
+            s_pin_len = 0; s_pin_buf[0] = '\0';
+        }
+    }
+}
+static void pin_press_key(int idx) {
+    static const char keys[12] = { '1','2','3','4','5','6','7','8','9','C','0','<' };
+    char k = keys[idx];
+    if (k == 'C') {
+        s_pin_len = 0; s_pin_buf[0] = '\0'; s_pin_err[0] = '\0';
+    } else if (k == '<') {
+        if (s_pin_len > 0) { s_pin_buf[--s_pin_len] = '\0'; s_pin_err[0] = '\0'; }
+    } else if (s_pin_len < 4) {
+        s_pin_buf[s_pin_len++] = k;
+        s_pin_buf[s_pin_len] = '\0';
+        s_pin_err[0] = '\0';
+        if (s_pin_len == 4) pin_submit();
+    }
+}
+bool ui_hidden_update(void) {
+    uint64_t now = sys_get_time_ms();
+    if (s_hid_last_ms > 0 && now > s_hid_last_ms + 2500ULL) {
+        if (g_app.current_category == MF_CAT_HIDDEN) ui_hidden_exit_if_active();
+    }
+    s_hid_last_ms = now;
+
+    if (s_pin_mode != PIN_MODE_NONE) {
+        if (input_cancel_pressed()) {
+            audio_play_click();
+            s_pin_mode = PIN_MODE_NONE;
+            return true;
+        }
+        if (input_pressed(SCE_CTRL_SQUARE)) {
+            audio_play_click();
+            pin_press_key(11);
+            return true;
+        }
+        int r = s_pin_sel / 3, c = s_pin_sel % 3;
+        if (input_repeated(SCE_CTRL_LEFT))  { c = (c + 2) % 3; s_pin_sel = r * 3 + c; audio_play_click(); return true; }
+        if (input_repeated(SCE_CTRL_RIGHT)) { c = (c + 1) % 3; s_pin_sel = r * 3 + c; audio_play_click(); return true; }
+        if (input_repeated(SCE_CTRL_UP))    { r = (r + 3) % 4; s_pin_sel = r * 3 + c; audio_play_click(); return true; }
+        if (input_repeated(SCE_CTRL_DOWN))  { r = (r + 1) % 4; s_pin_sel = r * 3 + c; audio_play_click(); return true; }
+        if (input_accept_pressed()) {
+            audio_play_click();
+            pin_press_key(s_pin_sel);
+            return true;
+        }
+        const InputState *in = input_get();
+        if (in->touch_just_released &&
+            fabsf((float)(in->touch_x - in->touch_start_x)) < 16.0f &&
+            fabsf((float)(in->touch_y - in->touch_start_y)) < 16.0f) {
+            float tx = (float)in->touch_x, ty = (float)in->touch_y;
+            float mw = 356.0f, mh = 376.0f;
+            float mx = floorf((960.0f - mw) * 0.5f), my = floorf((544.0f - mh) * 0.5f);
+            if (tx < mx || tx > mx + mw || ty < my || ty > my + mh) {
+                audio_play_click();
+                s_pin_mode = PIN_MODE_NONE;
+                return true;
+            }
+            float bw = 92.0f, bh = 46.0f, gap = 10.0f;
+            float gx0 = floorf(mx + (mw - (bw * 3.0f + gap * 2.0f)) * 0.5f);
+            float gy0 = my + 128.0f;
+            for (int i = 0; i < 12; i++) {
+                float bx = gx0 + (float)(i % 3) * (bw + gap);
+                float by = gy0 + (float)(i / 3) * (bh + gap);
+                if (tx >= bx && tx <= bx + bw && ty >= by && ty <= by + bh) {
+                    s_pin_sel = i;
+                    audio_play_click();
+                    pin_press_key(i);
+                    return true;
+                }
+            }
+        }
+        return true;
+    }
+
+    if (g_app.show_menu == 0 && !mskin_dd_is_open()) {
+        if (g_app.current_category == MF_CAT_HIDDEN && input_cancel_pressed()) {
+            audio_play_click();
+            ui_hidden_exit_if_active();
+            return true;
+        }
+        if (g_app.cfg.hiddenShortcut && g_app.current_category != MF_CAT_HIDDEN) {
+            if (input_held(SCE_CTRL_LTRIGGER) && input_held(SCE_CTRL_RTRIGGER)) {
+                if (s_hid_lr_t0 == 0) { s_hid_lr_t0 = now; s_hid_lr_fired = false; }
+                if (!s_hid_lr_fired && (now - s_hid_lr_t0) >= 1500ULL) {
+                    s_hid_lr_fired = true;
+                    audio_play_click();
+                    ui_hidden_open_request();
+                }
+                return true;
+            } else {
+                s_hid_lr_t0 = 0;
+                s_hid_lr_fired = false;
+            }
+        } else {
+            s_hid_lr_t0 = 0;
+            s_hid_lr_fired = false;
+        }
+    } else {
+        s_hid_lr_t0 = 0;
+        s_hid_lr_fired = false;
+    }
+    return false;
+}
+static unsigned int hid_contrast_fg(unsigned int bg) {
+    unsigned int r = bg & 0xFFu;
+    unsigned int g = (bg >> 8) & 0xFFu;
+    unsigned int b = (bg >> 16) & 0xFFu;
+    unsigned int lum = (r * 299u + g * 587u + b * 114u) / 1000u;
+    return (lum > 145u) ? gfx_rgba(14, 18, 24, 255) : gfx_rgba(255, 255, 255, 255);
+}
+typedef struct {
+    unsigned int dim_bg;
+    unsigned int panel_bg;
+    unsigned int panel_bd;
+    unsigned int ink_pri;
+    unsigned int ink_mut;
+    unsigned int key_bg;
+    unsigned int sel_bg;
+    unsigned int sel_fg;
+    unsigned int track_bg;
+    float cr;
+    float bcr;
+    float pill_r;
+} HidTheme;
+static void hid_get_theme(HidTheme *t) {
+    int st = g_app.cfg.ps5ViewStyle;
+    if (st == VIEW_CARTRIDGE) {
+        CartThemePalette cp;
+        ui_cart_palette(&cp);
+        t->dim_bg   = !cp.is_dark ? gfx_rgba(20, 24, 30, 115) : gfx_rgba(0, 0, 0, 175);
+        t->panel_bg = (cp.surface_alt | 0xFF000000U);
+        t->panel_bd = cp.surface_border;
+        t->ink_pri  = cp.ink_primary;
+        t->ink_mut  = cp.ink_muted;
+        t->key_bg   = (cp.surface_bg | 0xFF000000U);
+        t->sel_bg   = (cp.pill_bg | 0xFF000000U);
+        t->sel_fg   = cp.pill_text;
+        t->track_bg = !cp.is_dark ? gfx_rgba(20, 24, 30, 38) : gfx_rgba(255, 255, 255, 42);
+        t->cr = 12.0f; t->bcr = 8.0f; t->pill_r = 10.0f;
+    } else if (st == VIEW_NSWISH) {
+        bool light = ui_nsw_is_light();
+        t->dim_bg   = light ? gfx_rgba(20, 24, 30, 105) : gfx_rgba(0, 0, 0, 170);
+        t->panel_bg = light ? gfx_rgba(240, 240, 242, 252) : gfx_rgba(45, 45, 48, 252);
+        t->panel_bd = light ? gfx_rgba(30, 30, 36, 48) : gfx_rgba(255, 255, 255, 52);
+        t->ink_pri  = light ? gfx_rgba(28, 28, 32, 255) : gfx_rgba(255, 255, 255, 255);
+        t->ink_mut  = light ? gfx_rgba(92, 92, 102, 255) : gfx_rgba(182, 184, 192, 255);
+        t->key_bg   = light ? gfx_rgba(255, 255, 255, 255) : gfx_rgba(64, 64, 68, 255);
+        t->sel_bg   = (ui_nsw_accent(255) | 0xFF000000U);
+        t->sel_fg   = hid_contrast_fg(t->sel_bg);
+        t->track_bg = light ? gfx_rgba(28, 28, 32, 38) : gfx_rgba(255, 255, 255, 45);
+        t->cr = 12.0f; t->bcr = 8.0f; t->pill_r = 10.0f;
+    } else if (st == VIEW_XISH) {
+        t->dim_bg   = gfx_rgba(0, 0, 0, 175);
+        t->panel_bg = gfx_rgba(38, 38, 38, 252);
+        t->panel_bd = gfx_rgba(255, 255, 255, 55);
+        t->ink_pri  = gfx_rgba(255, 255, 255, 255);
+        t->ink_mut  = gfx_rgba(176, 180, 188, 255);
+        t->key_bg   = gfx_rgba(54, 54, 54, 255);
+        t->sel_bg   = (ui_xbox_accent(255) | 0xFF000000U);
+        t->sel_fg   = hid_contrast_fg(t->sel_bg);
+        t->track_bg = gfx_rgba(255, 255, 255, 45);
+        t->cr = 0.0f; t->bcr = 0.0f; t->pill_r = 0.0f;
+    } else if (st == VIEW_FLIXISH) {
+        t->dim_bg   = gfx_rgba(0, 0, 0, 175);
+        t->panel_bg = gfx_rgba(24, 27, 34, 252);
+        t->panel_bd = gfx_rgba(48, 54, 68, 255);
+        t->ink_pri  = gfx_rgba(244, 247, 252, 255);
+        t->ink_mut  = gfx_rgba(170, 176, 186, 255);
+        t->key_bg   = gfx_rgba(36, 42, 54, 255);
+        t->sel_bg   = (ui_steam_accent(255) | 0xFF000000U);
+        t->sel_fg   = hid_contrast_fg(t->sel_bg);
+        t->track_bg = gfx_rgba(255, 255, 255, 45);
+        t->cr = 12.0f; t->bcr = 8.0f; t->pill_r = 10.0f;
+    } else if (st == VIEW_DECKISH) {
+        t->dim_bg   = gfx_rgba(0, 0, 0, 175);
+        t->panel_bg = gfx_rgba(32, 36, 44, 252);
+        t->panel_bd = gfx_rgba(255, 255, 255, 52);
+        t->ink_pri  = gfx_rgba(244, 247, 252, 255);
+        t->ink_mut  = gfx_rgba(172, 178, 190, 255);
+        t->key_bg   = gfx_rgba(48, 54, 66, 255);
+        t->sel_bg   = (ui_steam_accent(255) | 0xFF000000U);
+        t->sel_fg   = hid_contrast_fg(t->sel_bg);
+        t->track_bg = gfx_rgba(255, 255, 255, 45);
+        t->cr = 12.0f; t->bcr = 8.0f; t->pill_r = 10.0f;
+    } else {
+        t->dim_bg   = gfx_rgba(0, 0, 0, 175);
+        t->panel_bg = gfx_rgba(24, 28, 38, 252);
+        t->panel_bd = gfx_rgba(255, 255, 255, 52);
+        t->ink_pri  = gfx_rgba(244, 247, 252, 255);
+        t->ink_mut  = gfx_rgba(170, 178, 194, 255);
+        t->key_bg   = gfx_rgba(40, 46, 62, 255);
+        t->sel_bg   = (ui_theme_color(240) | 0xFF000000U);
+        t->sel_fg   = hid_contrast_fg(t->sel_bg);
+        t->track_bg = gfx_rgba(255, 255, 255, 45);
+        t->cr = 12.0f; t->bcr = 8.0f; t->pill_r = 10.0f;
+    }
+}
+void ui_hidden_draw(void) {
+    bool draw_pill = (s_hid_lr_t0 > 0 && !s_hid_lr_fired && s_pin_mode == PIN_MODE_NONE);
+    if (!draw_pill && s_pin_mode == PIN_MODE_NONE) return;
+    HidTheme th;
+    hid_get_theme(&th);
+    if (draw_pill) {
+        uint64_t el = sys_get_time_ms() - s_hid_lr_t0;
+        float pct = (float)el / 1500.0f;
+        if (pct > 1.0f) pct = 1.0f;
+        float pw = 228.0f, ph = 46.0f;
+        float px = floorf((960.0f - pw) * 0.5f), py = 474.0f;
+        gfx_draw_rounded_rect(px - 1.0f, py - 1.0f, pw + 2.0f, ph + 2.0f, th.pill_r + (th.pill_r > 0.0f ? 1.0f : 0.0f), th.panel_bd);
+        gfx_draw_rounded_rect(px, py, pw, ph, th.pill_r, th.panel_bg);
+        const char *lbl = "Hidden Games";
+        int lw = gfx_text_width(lbl, 14);
+        gfx_draw_text(floorf(px + (pw - (float)lw) * 0.5f + 0.5f),
+                      floorf(GFX_TEXT_MID(py + 16.0f, 14) + 0.5f),
+                      14, th.ink_pri, lbl);
+        float bx = px + 18.0f, bw_bar = pw - 36.0f, by = py + 31.0f, bh_bar = 6.0f;
+        float br = (th.pill_r > 0.0f) ? 3.0f : 0.0f;
+        gfx_draw_rounded_rect(bx, by, bw_bar, bh_bar, br, th.track_bg);
+        if (pct > 0.02f) {
+            gfx_draw_rounded_rect(bx, by, bw_bar * pct, bh_bar, br, th.sel_bg);
+        }
+        return;
+    }
+
+    gfx_fill_rect(0.0f, 0.0f, 960.0f, 544.0f, th.dim_bg);
+    float mw = 356.0f, mh = 376.0f;
+    float mx = floorf((960.0f - mw) * 0.5f), my = floorf((544.0f - mh) * 0.5f);
+    gfx_draw_rounded_rect(mx - 1.0f, my - 1.0f, mw + 2.0f, mh + 2.0f, th.cr + (th.cr > 0.0f ? 1.0f : 0.0f), th.panel_bd);
+    gfx_draw_rounded_rect(mx, my, mw, mh, th.cr, th.panel_bg);
+
+    const char *title = (s_pin_mode == PIN_MODE_SET_NEW)       ? "Set Hidden PIN"
+                      : (s_pin_mode == PIN_MODE_CONFIRM_NEW)   ? "Confirm Hidden PIN"
+                      : (s_pin_mode == PIN_MODE_VERIFY_CHANGE) ? "Enter Current PIN"
+                      : (s_pin_mode == PIN_MODE_VERIFY_REMOVE) ? "Enter PIN to Remove"
+                      : "Enter Hidden PIN";
+    int tw = gfx_text_width(title, 18);
+    gfx_draw_text(floorf(mx + (mw - (float)tw) * 0.5f + 0.5f),
+                  floorf(GFX_TEXT_MID(my + 26.0f, 18) + 0.5f),
+                  18, th.ink_pri, title);
+
+    float dbw = 46.0f, dbh = 46.0f, dgap = 12.0f;
+    float dx0 = floorf(mx + (mw - (dbw * 4.0f + dgap * 3.0f)) * 0.5f);
+    float dy0 = my + 50.0f;
+    bool err_active = (s_pin_err[0] != '\0' && (sys_get_time_ms() - s_pin_err_t0) < 2500ULL);
+    for (int i = 0; i < 4; i++) {
+        float bx = dx0 + (float)i * (dbw + dgap);
+        unsigned int bd = err_active ? gfx_rgba(235, 72, 72, 255) : th.panel_bd;
+        gfx_draw_rounded_rect(bx - 1.0f, dy0 - 1.0f, dbw + 2.0f, dbh + 2.0f, th.bcr + (th.bcr > 0.0f ? 1.0f : 0.0f), bd);
+        gfx_draw_rounded_rect(bx, dy0, dbw, dbh, th.bcr, th.key_bg);
+        if (i < s_pin_len) {
+            float dot_sz = 10.0f;
+            float dot_x = floorf(bx + (dbw - dot_sz) * 0.5f + 0.5f);
+            float dot_y = floorf(dy0 + (dbh - dot_sz) * 0.5f + 0.5f);
+            gfx_draw_rounded_rect(dot_x, dot_y, dot_sz, dot_sz, 5.0f, th.ink_pri);
+        }
+    }
+    if (err_active) {
+        int ew = gfx_text_width(s_pin_err, 13);
+        gfx_draw_text(floorf(mx + (mw - (float)ew) * 0.5f + 0.5f),
+                      floorf(GFX_TEXT_MID(my + 111.0f, 13) + 0.5f),
+                      13, gfx_rgba(235, 85, 85, 255), s_pin_err);
+    }
+
+    static const char *const klbls[12] = { "1","2","3","4","5","6","7","8","9","Clear","0","Del" };
+    float bw = 92.0f, bh = 46.0f, gap = 10.0f;
+    float gx0 = floorf(mx + (mw - (bw * 3.0f + gap * 2.0f)) * 0.5f);
+    float gy0 = my + 128.0f;
+    for (int i = 0; i < 12; i++) {
+        float bx = gx0 + (float)(i % 3) * (bw + gap);
+        float by = gy0 + (float)(i / 3) * (bh + gap);
+        bool sel = (s_pin_sel == i);
+        float bt = sel ? 2.0f : 1.0f;
+        unsigned int bd = sel ? th.sel_fg : th.panel_bd;
+        gfx_draw_rounded_rect(bx - bt, by - bt, bw + 2.0f * bt, bh + 2.0f * bt, th.bcr + (th.bcr > 0.0f ? bt : 0.0f), bd);
+        gfx_draw_rounded_rect(bx, by, bw, bh, th.bcr, sel ? th.sel_bg : th.key_bg);
+        int fsz = (i == 9 || i == 11) ? 14 : 18;
+        int lw = gfx_text_width(klbls[i], fsz);
+        gfx_draw_text(floorf(bx + (bw - (float)lw) * 0.5f + 0.5f),
+                      floorf(GFX_TEXT_MID(by + bh * 0.5f, fsz) + 0.5f),
+                      fsz, sel ? th.sel_fg : th.ink_pri, klbls[i]);
+    }
+
+    vita2d_texture *acc_ico = g_ui_assets.btn_x;
+    vita2d_texture *can_ico = g_ui_assets.btn_o;
+    const char *acc_lbl = lang_get(LK_Select);
+    const char *del_lbl = "Del";
+    const char *can_lbl = mskin_o_label();
+    float ico_sz = 16.0f, ico_gap = 5.0f, grp_gap = 18.0f;
+    float w0 = (acc_ico ? (ico_sz + ico_gap) : 0.0f) + (float)gfx_text_width(acc_lbl, 13);
+    float w1 = (g_ui_assets.btn_square ? (ico_sz + ico_gap) : 0.0f) + (float)gfx_text_width(del_lbl, 13);
+    float w2 = (can_ico ? (ico_sz + ico_gap) : 0.0f) + (float)gfx_text_width(can_lbl, 13);
+    float tot_w = w0 + grp_gap + w1 + grp_gap + w2;
+    float fx = floorf(mx + (mw - tot_w) * 0.5f + 0.5f);
+    float sf_cy = my + mh - 20.0f;
+    float ico_y = floorf(sf_cy - ico_sz * 0.5f + 0.5f);
+    float txt_y = floorf(GFX_TEXT_MID(sf_cy, 13) + 0.5f);
+    if (acc_ico) { gfx_draw_image_scaled(acc_ico, fx, ico_y, ico_sz, ico_sz, th.ink_pri); fx += ico_sz + ico_gap; }
+    gfx_draw_text(fx, txt_y, 13, th.ink_mut, acc_lbl);
+    fx += (float)gfx_text_width(acc_lbl, 13) + grp_gap;
+    if (g_ui_assets.btn_square) { gfx_draw_image_scaled(g_ui_assets.btn_square, fx, ico_y, ico_sz, ico_sz, th.ink_pri); fx += ico_sz + ico_gap; }
+    gfx_draw_text(fx, txt_y, 13, th.ink_mut, del_lbl);
+    fx += (float)gfx_text_width(del_lbl, 13) + grp_gap;
+    if (can_ico) { gfx_draw_image_scaled(can_ico, fx, ico_y, ico_sz, ico_sz, th.ink_pri); fx += ico_sz + ico_gap; }
+    gfx_draw_text(fx, txt_y, 13, th.ink_mut, can_lbl);
 }

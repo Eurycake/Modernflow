@@ -6,6 +6,8 @@
 #include "platform/vita_input.h"
 #include "ui/ui_common.h"
 #include <psp2/io/fcntl.h>
+#include <psp2/io/dirent.h>
+#include <psp2/kernel/threadmgr.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,23 +40,198 @@ static void rf_sanitize(const char *src, char *dst, size_t max_len) {
     rf_trim(dst);
 }
 
-static const char *rf_subfolder_for_apptype(int app_type) {
-    const SystemDef *sd = sys_def_by_apptype(app_type);
-    if (sd && sd->cover_folder && sd->cover_folder[0]) return sd->cover_folder;
+static const char *rf_short_subfolder_for_apptype(int app_type) {
     switch (app_type) {
         case 0:  return "Homebrew";
         case 1:  return "PS Vita";
         case 2:  return "PSP";
         case 3:  return "PS1";
+        case 5:  return "N64";
+        case 6:  return "SNES";
+        case 7:  return "NES";
+        case 8:  return "GBA";
+        case 9:  return "GBC";
+        case 10: return "GB";
+        case 11: return "Dreamcast";
+        case 12: return "Sega CD";
+        case 13: return "Sega 32X";
+        case 14: return "Genesis";
+        case 15: return "SMS";
+        case 16: return "GG";
+        case 17: return "TG16";
+        case 18: return "TGCD";
+        case 19: return "PCE";
+        case 20: return "PCECD";
+        case 21: return "Amiga";
+        case 22: return "C64";
+        case 23: return "WonderSwan Color";
+        case 24: return "WonderSwan";
+        case 25: return "MSX2";
+        case 26: return "MSX";
+        case 27: return "ZX Spectrum";
+        case 28: return "Atari 7800";
+        case 29: return "Atari 5200";
+        case 30: return "Atari 2600";
+        case 31: return "Atari Lynx";
+        case 32: return "ColecoVision";
+        case 33: return "Vectrex";
+        case 34: return "FBA";
+        case 35: return "MAME";
+        case 36: return "MAME";
+        case 37: return "Neo Geo";
+        case 38: return "NGPC";
+        case 41: return "Pico-8";
+        case 43: return "NDS";
+        case 44: return "Atari ST";
+        case 45: return "DOS";
+        case 46: return "EasyRPG";
+        case 47: return "3DS";
         default: return NULL;
     }
+}
+
+#define RF_DIR_CACHE_MAX 64
+typedef struct {
+    char dir[256];
+    uint64_t *hashes;
+    int count;
+    bool valid;
+} RfDirEntry;
+static RfDirEntry s_rf_dirs[RF_DIR_CACHE_MAX];
+static int s_ra_has_dir = -1;
+static SceKernelLwMutexWork s_rf_mtx;
+static bool s_rf_mtx_ok = false;
+static void rf_lock(void) {
+    if (!s_rf_mtx_ok)
+        s_rf_mtx_ok = sceKernelCreateLwMutex(&s_rf_mtx, "mf_rf_mtx", SCE_KERNEL_MUTEX_ATTR_RECURSIVE, 0, NULL) >= 0;
+    if (s_rf_mtx_ok) sceKernelLockLwMutex(&s_rf_mtx, 1, NULL);
+}
+static void rf_unlock(void) {
+    if (s_rf_mtx_ok) sceKernelUnlockLwMutex(&s_rf_mtx, 1);
+}
+
+static uint64_t rf_fnv1a_lower(const char *s) {
+    uint64_t h = 14695981039346656037ULL;
+    if (!s) return h;
+    while (*s) {
+        unsigned char c = (unsigned char)*s++;
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + ('a' - 'A'));
+        h ^= (uint64_t)c;
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static int rf_u64_cmp(const void *a, const void *b) {
+    uint64_t va = *(const uint64_t *)a;
+    uint64_t vb = *(const uint64_t *)b;
+    return (va < vb) ? -1 : ((va > vb) ? 1 : 0);
+}
+
+void rf_clear_dir_cache(void) {
+    rf_lock();
+    for (int i = 0; i < RF_DIR_CACHE_MAX; i++) {
+        free(s_rf_dirs[i].hashes);
+        s_rf_dirs[i].hashes = NULL;
+        s_rf_dirs[i].dir[0] = '\0';
+        s_rf_dirs[i].count = 0;
+        s_rf_dirs[i].valid = false;
+    }
+    s_ra_has_dir = -1;
+    rf_unlock();
+}
+
+static bool rf_file_exists(const char *full_path) {
+    if (!full_path || !full_path[0]) return false;
+    const char *slash = strrchr(full_path, '/');
+    if (!slash || slash == full_path || !slash[1]) return sys_does_file_exist(full_path);
+    size_t dlen = (size_t)(slash - full_path);
+    if (dlen >= 255) return sys_does_file_exist(full_path);
+    char dir[256];
+    memcpy(dir, full_path, dlen);
+    dir[dlen] = '\0';
+    const char *fname = slash + 1;
+
+    rf_lock();
+    int slot = -1;
+    for (int i = 0; i < RF_DIR_CACHE_MAX; i++) {
+        if (s_rf_dirs[i].valid) {
+            if (strcmp(s_rf_dirs[i].dir, dir) == 0) {
+                slot = i;
+                break;
+            }
+        } else if (slot < 0) {
+            slot = i;
+        }
+    }
+    if (slot < 0) {
+        rf_unlock();
+        return sys_does_file_exist(full_path);
+    }
+
+    RfDirEntry *e = &s_rf_dirs[slot];
+    if (!e->valid) {
+        e->valid = true;
+        e->count = 0;
+        e->hashes = NULL;
+        snprintf(e->dir, sizeof(e->dir), "%s", dir);
+        SceUID dfd = sceIoDopen(dir);
+        if (dfd >= 0) {
+            int cap = 0;
+            SceIoDirent ent;
+            while (sceIoDread(dfd, &ent) > 0) {
+                if (!ent.d_name[0] || ent.d_name[0] == '.') continue;
+                if (e->count >= cap) {
+                    int ncap = (cap == 0) ? 128 : (cap * 2);
+                    if (ncap > 8192) break;
+                    uint64_t *nh = (uint64_t *)realloc(e->hashes, (size_t)ncap * sizeof(uint64_t));
+                    if (!nh) break;
+                    e->hashes = nh;
+                    cap = ncap;
+                }
+                e->hashes[e->count++] = rf_fnv1a_lower(ent.d_name);
+            }
+            sceIoDclose(dfd);
+            if (e->count > 1) qsort(e->hashes, (size_t)e->count, sizeof(uint64_t), rf_u64_cmp);
+        }
+    }
+    if (e->count <= 0) {
+        rf_unlock();
+        return false;
+    }
+    uint64_t target = rf_fnv1a_lower(fname);
+    int lo = 0, hi = e->count - 1;
+    bool found = false;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        uint64_t v = e->hashes[mid];
+        if (v == target) { found = true; break; }
+        if (v < target) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    rf_unlock();
+    return found;
+}
+
+static bool rf_cand_dup(const char *const cands[], int ci) {
+    if (!cands[ci] || !cands[ci][0]) return true;
+    for (int pj = 0; pj < ci; pj++) {
+        if (cands[pj] && cands[pj][0] && strcasecmp(cands[pj], cands[ci]) == 0) return true;
+    }
+    return false;
 }
 
 static bool rf_find_in_root(const char *root, const GameEntry *g, char *out, size_t max_len) {
     if (!g || !out || max_len == 0 || !g_app.cfg.useRetroFlowArt) return false;
     out[0] = '\0';
-    const char *sub = rf_subfolder_for_apptype(g->app_type);
-    if (!sub) return false;
+    const SystemDef *sd = sys_def_by_apptype(g->app_type);
+    const char *subs[3];
+    int nsub = 0;
+    if (sd && sd->cover_folder && sd->cover_folder[0]) subs[nsub++] = sd->cover_folder;
+    const char *sh = rf_short_subfolder_for_apptype(g->app_type);
+    if (sh && (nsub == 0 || strcmp(subs[0], sh) != 0)) subs[nsub++] = sh;
+    if (g->app_type >= 0 && g->app_type <= 3) subs[nsub++] = "";
+    if (nsub == 0) return false;
 
     char san_title[256], stem[256];
     rf_sanitize(g->apptitle[0] ? g->apptitle : g->name, san_title, sizeof(san_title));
@@ -70,14 +247,57 @@ static bool rf_find_in_root(const char *root, const GameEntry *g, char *out, siz
     const char *cands[4] = { g->name, san_title, g->name_title_search, stem };
     static const char *const exts[2] = { ".png", ".jpg" };
     char probe[512];
-    for (int i = 0; i < 4; i++) {
-        if (!cands[i] || !cands[i][0]) continue;
-        for (int e = 0; e < 2; e++) {
-            snprintf(probe, sizeof(probe), "%s/%s/%s%s", root, sub, cands[i], exts[e]);
-            if (sys_does_file_exist(probe)) {
-                snprintf(out, max_len, "%s", probe);
-                return true;
+    for (int s = 0; s < nsub; s++) {
+        for (int i = 0; i < 4; i++) {
+            if (rf_cand_dup(cands, i)) continue;
+            for (int e = 0; e < 2; e++) {
+                if (subs[s][0]) snprintf(probe, sizeof(probe), "%s/%s/%s%s", root, subs[s], cands[i], exts[e]);
+                else            snprintf(probe, sizeof(probe), "%s/%s%s", root, cands[i], exts[e]);
+                if (rf_file_exists(probe)) {
+                    snprintf(out, max_len, "%s", probe);
+                    return true;
+                }
             }
+        }
+    }
+    return false;
+}
+
+bool ra_find_local_thumb(const GameEntry *g, bool is_snap, char *out, size_t max_len) {
+    if (!g || !out || max_len == 0) return false;
+    out[0] = '\0';
+    rf_lock();
+    if (s_ra_has_dir < 0) s_ra_has_dir = sys_does_dir_exist("ux0:/data/retroarch/thumbnails") ? 1 : 0;
+    int has_ra = s_ra_has_dir;
+    rf_unlock();
+    if (!has_ra) return false;
+    const SystemDef *sd = sys_def_by_apptype(g->app_type);
+    if (!sd || !sd->cover_folder || !sd->cover_folder[0]) return false;
+
+    char san_title[256], san_search[256], san_stem[256];
+    rf_sanitize(g->apptitle[0] ? g->apptitle : g->name, san_title, sizeof(san_title));
+    rf_sanitize(g->name_title_search, san_search, sizeof(san_search));
+    san_stem[0] = '\0';
+    if (g->game_path[0]) {
+        const char *slash = strrchr(g->game_path, '/');
+        const char *base = slash ? (slash + 1) : g->game_path;
+        char raw_stem[256];
+        snprintf(raw_stem, sizeof(raw_stem), "%s", base);
+        char *dot = strrchr(raw_stem, '.');
+        if (dot && dot != raw_stem) *dot = '\0';
+        rf_sanitize(raw_stem, san_stem, sizeof(san_stem));
+    }
+
+    const char *kind_dir = is_snap ? "Named_Snaps" : "Named_Boxarts";
+    const char *cands[4] = { san_stem, san_search, san_title, g->name };
+    char probe[512];
+    for (int i = 0; i < 4; i++) {
+        if (rf_cand_dup(cands, i)) continue;
+        snprintf(probe, sizeof(probe), "ux0:/data/retroarch/thumbnails/%s/%s/%s.png",
+                 sd->cover_folder, kind_dir, cands[i]);
+        if (rf_file_exists(probe)) {
+            snprintf(out, max_len, "%s", probe);
+            return true;
         }
     }
     return false;

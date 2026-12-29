@@ -90,7 +90,6 @@ static void boot_build_list(void) {
     if (g_app.active_view_list.count == 0 && g_app.all_games.count > 0) {
         g_app.cfg.showMissingCovers = 1;
         g_app.cfg.filterGames = 0;
-        g_app.cfg.showHidden = 1;
         cache_rebuild_all_and_favorites();
         g_app.current_category = 0;
         g_app.selected_index = 0;
@@ -186,10 +185,14 @@ int main(int argc, char *argv[]) {
     bool has_cache = native_cache && cache_load_all();
     BOOT_STEP("cache_load_all");
     int early_count = -1;
+    bool early_built = false;
+    bool early_restored = false;
+    bool scan_changed = false;
     if (has_cache && g_app.cfg.startupScan != 1) {
         boot_build_list();
+        early_built = true;
         BOOT_STEP("build_list");
-        launcher_restore_last_launched();
+        early_restored = launcher_restore_last_launched();
         BOOT_STEP("restore_last");
         ui_boot_preload_async();
         BOOT_STEP("boot_list");
@@ -198,12 +201,14 @@ int main(int argc, char *argv[]) {
     ui_set_initial_setup_mode(!has_cache);
     if (!has_cache || !native_cache || g_app.cfg.startupScan == 1) {
         scanner_run_full_scan(ui_render_scan_progress);
+        scan_changed = true;
     } else {
-        scanner_quick_detect_new_vita_apps();
+        scan_changed = scanner_quick_detect_new_vita_apps();
         BOOT_STEP("scanner_quick_detect_new_vita_apps");
     }
     if (g_app.all_games.count == 0) {
         scanner_run_full_scan(ui_render_scan_progress);
+        scan_changed = true;
     }
     if (!has_cache) {
         ui_run_initial_artwork_setup();
@@ -212,15 +217,17 @@ int main(int argc, char *argv[]) {
     char first_new_key[300] = "";
     bool has_new_game = config_sync_new_games_after_scan(first_new_key, sizeof(first_new_key));
     BOOT_STEP("config_sync_new_games_after_scan");
-    boot_build_list();
+    if (!early_built || scan_changed) {
+        boot_build_list();
+    }
     bool focused_new = false;
     if (g_app.cfg.startCategory == 50) {
-        focused_new = launcher_restore_last_launched();
+        focused_new = (!early_built || scan_changed) ? launcher_restore_last_launched() : early_restored;
     }
     if (!focused_new && has_new_game) {
         focused_new = ui_focus_game_by_new_key(first_new_key);
     }
-    if (!focused_new) {
+    if (!focused_new && (!early_built || scan_changed)) {
         launcher_restore_last_launched();
     }
     ui_views_reset_for_style_change();
@@ -252,9 +259,7 @@ int main(int argc, char *argv[]) {
     uint64_t last_spike_log = 0;
     uint64_t prev_frame_ms = sys_get_time_ms();
     uint32_t last_upd_ms = 0, last_drw_ms = 0, last_pre_ms = 0;
-    uint32_t up_budget_ms = 3;
     uint32_t last_in_ms = 0, last_cart_ms = 0, last_tex_ms = 0, last_mus_ms = 0;
-    int up_calm = 0;
     uint32_t last_end_ms = 0;
     uint32_t sf_frames = 0, sf_slow = 0, sf_worst = 0, sf_ms = 0, sf_sum[8] = {0};
     uint64_t sf_since = sys_get_time_ms();
@@ -278,8 +283,6 @@ int main(int argc, char *argv[]) {
             uint64_t fnow = sys_get_time_ms();
             uint64_t ft = fnow - prev_frame_ms;
             prev_frame_ms = fnow;
-            if (ft >= 20) { if (up_budget_ms > 1) up_budget_ms--; up_calm = 0; }
-            else if (ft <= 17 && ++up_calm >= 8) { if (up_budget_ms < 8) up_budget_ms++; up_calm = 0; }
             if (sf_skip || g_app.show_menu != 0 || prev_menu != 0 || prev_boot_busy || last_pre_ms >= 250) {
                 sf_skip = false;
             } else {
@@ -413,7 +416,6 @@ int main(int argc, char *argv[]) {
             if (g_app.active_view_list.count == 0 && g_app.all_games.count > 0) {
                 g_app.cfg.showMissingCovers = 1;
                 g_app.cfg.filterGames = 0;
-                g_app.cfg.showHidden = 1;
                 cache_rebuild_all_and_favorites();
                 g_app.current_category = 0;
                 g_app.selected_index = 0;
@@ -428,7 +430,8 @@ int main(int argc, char *argv[]) {
         uint64_t t_u0 = sys_get_time_ms();
         sync_menu_transition(&prev_menu);
         mskin_bgimp_tick();
-        if (g_app.show_menu != 0) {
+        if (ui_hidden_update()) {
+        } else if (g_app.show_menu != 0) {
             if (is_game_menu(g_app.show_menu)) menus_game_update();
             else menus_settings_update();
         } else if (mskin_dd_is_open()) {
@@ -467,6 +470,7 @@ int main(int argc, char *argv[]) {
             }
             mskin_dd_draw();
         }
+        ui_hidden_draw();
         ui_set_no_resolve(false);
         ui_set_resolve_budget(-1);
         async_tex_set_defer_requests(false);

@@ -1,3 +1,20 @@
+## v0.6.6 - 2026-12-29
+
+### What's New
+- **Hidden Games & PIN lock:** Replaced the old "Show hidden games" toggle with its own **Hidden Games** category (**Settings > Library & Categories > Hidden Games**), plus an optional **Hold `L + R`** shortcut *(@mxia1, PR #14, #18)*. You can set a 4-digit PIN (saved in `ux0:/data/ModernFlow/hidden_pin.txt` just in case you forget it), and it locks itself again when you back out, switch categories, sleep, or restart.
+- **RetroFlow & local RetroArch covers:** ModernFlow now pulls covers and backgrounds straight from your existing RetroFlow folders across all systems, and also checks your local RetroArch thumbnails (`Named_Boxarts` and `Named_Snaps`) so you don't have to download them again.
+
+### Improvements
+- **Way smoother & faster:** Cleaned up startup and scrolling stutters, got rid of the freezes when launching or hiding/unhiding games, freed up ~1.6 MB of RAM, and sped up artwork lookups and bulk downloads.
+- **Square covers in Cartridge Details:** Swapped the unused Background option for **Square** covers (with crop and "This theme only / All themes") since Grid View actually uses them.
+- **Recently Played cap:** Cut the Recently Played list down from 50 games to 15.
+
+### Fixes
+- **Hidden games leaking out:** Hidden games won't sneak into Recently Played, DECKish/Flixish Homebrews and System Apps shelves, Favorites counts, or What's New anymore *(@mxia1, PR #14, #19)*.
+- **Blank covers & manual picks:** Covers you pick manually actually stick now instead of slipping back to Auto, "Apply to all themes" cleans up older overrides, and missing or broken covers fall back cleanly instead of showing up blank.
+- **Wrong cart in Recents:** Games you moved to another system category now show the right cartridge in Recently Played.
+- **`tai/config.txt` backups:** Fixed missing line breaks in `tai/config.txt` backups when changing plugins, and ModernFlow won't touch `config.txt` if the backup fails *(@mxia1, PR #14, #17)*.
+
 ## v0.6.5 - 2026-12-28
 
 ### What's New

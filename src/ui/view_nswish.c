@@ -1213,6 +1213,11 @@ void view_nswish_update(void) {
     int total = def->count;
     int rec_n = g_app.recently_played.count;
     if (rec_n > 5) rec_n = 5;
+    if (g_ui.nsw_focus == 1) {
+        if (rec_n <= 0) { g_ui.nsw_focus = 0; g_ui.nsw_rsel = 1; }
+        else if (g_ui.nsw_rsel > rec_n) g_ui.nsw_rsel = rec_n;
+        else if (g_ui.nsw_rsel < 1) g_ui.nsw_rsel = 1;
+    }
     int seq_total = (!is_cart && total >= 1) ? (total + 1) : total;
     const InputState *in = input_get();
     if (is_cart) {

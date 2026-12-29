@@ -421,6 +421,13 @@ typedef struct {
     unsigned int backdrop;
 } CartThemePalette;
 void ui_cart_palette(CartThemePalette *out);
+void ui_hidden_open_request(void);
+void ui_hidden_pin_set_flow(void);
+void ui_hidden_pin_change_flow(void);
+void ui_hidden_pin_remove_flow(void);
+bool ui_hidden_exit_if_active(void);
+bool ui_hidden_update(void);
+void ui_hidden_draw(void);
 #ifdef __cplusplus
 }
 #endif

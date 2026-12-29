@@ -515,6 +515,7 @@ int apptype_to_showcat(int app_type) {
     return 1;
 }
 const char *cat_get_label(int showcat) {
+    if (showcat == MF_CAT_HIDDEN) return "Hidden Games";
     if (showcat >= 51) {
         int cidx = showcat - 51;
         if (cidx >= 0 && cidx < g_app.collection_count) {

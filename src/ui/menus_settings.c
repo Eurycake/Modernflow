@@ -1479,9 +1479,8 @@ void menus_settings_update(void) {
                 case 3: g_app.show_menu = 24; menus_game_reset(24);     break;
                 case 4: g_app.show_menu = 30; menus_settings_reset(30); break;
                 case 5:
-                    g_app.cfg.showHidden = 1 - g_app.cfg.showHidden;
-                    cache_rebuild_active_list();
-                    config_save();
+                    g_app.show_menu = 38;
+                    menus_settings_reset(38);
                     break;
                 case 6:
                     g_app.cfg.showMissingCovers = 1 - g_app.cfg.showMissingCovers;
@@ -2383,6 +2382,13 @@ void menus_settings_update(void) {
                 s_data_confirm = false;
                 g_app.cfg.useRetroFlowArt = 1 - g_app.cfg.useRetroFlowArt;
                 config_save();
+                for (int t = 0; t < 48; t++) {
+                    for (int i = 0; i < g_app.by_apptype[t].count; i++) {
+                        scanner_resolve_artwork_paths(&g_app.by_apptype[t].items[i]);
+                    }
+                }
+                cache_rebuild_all_and_favorites();
+                cache_rebuild_active_list();
                 art_index_mark_stale();
                 ui_invalidate_art_caches();
                 async_tex_clear_all();
@@ -2480,6 +2486,29 @@ void menus_settings_update(void) {
                 }
             }
         }
+    } else if (m == 38) {
+        bool pin_set = config_hidden_pin_is_set();
+        int o = 1;
+        int cnt = o + (pin_set ? 4 : 3);
+        nav_list(cnt, 8);
+        if (touched_row >= 0 && touched_row < cnt) s_sel = touched_row;
+        if (s_sel >= cnt) s_sel = cnt - 1;
+        if (input_cancel_pressed()) { back_to(3); return; }
+        if (input_accept_pressed() || touched_row >= 0) {
+            audio_play_click();
+            if (s_sel == 0) { back_to(3); return; }
+            int item = s_sel - o;
+            if (item == 0) {
+                ui_hidden_open_request();
+            } else if (!pin_set) {
+                if (item == 1) ui_hidden_pin_set_flow();
+                else if (item == 2) { g_app.cfg.hiddenShortcut = 1 - g_app.cfg.hiddenShortcut; config_save(); }
+            } else {
+                if (item == 1) ui_hidden_pin_change_flow();
+                else if (item == 2) ui_hidden_pin_remove_flow();
+                else if (item == 3) { g_app.cfg.hiddenShortcut = 1 - g_app.cfg.hiddenShortcut; config_save(); }
+            }
+        }
     }
 }
 static void draw_menu3(bool is_preview, int sel) {
@@ -2500,7 +2529,7 @@ static void draw_menu3(bool is_preview, int sel) {
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Edit_category_visibility), NULL, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Edit_collections), NULL, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Edit_collection_visibility), NULL, sel == r, NULL, false); r++;
-    mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Show_hidden_games_colon), on_off(g_app.cfg.showHidden), sel == r, NULL, false); r++;
+    mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Hidden_Games), config_hidden_pin_is_set() ? "PIN" : NULL, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Show_missing_covers_colon), on_off(g_app.cfg.showMissingCovers), sel == r, NULL, false); r++;
     if (!is_preview) {
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
@@ -3352,6 +3381,30 @@ void menus_settings_draw(void) {
         mskin_add_footer(g_ui_assets.btn_x, "Restore");
         mskin_add_footer(g_ui_assets.btn_square, "Delete");
         mskin_end_page(8, 0, s_bak_count + 1);
+    } else if (m == 38) {
+        bool pin_set = config_hidden_pin_is_set();
+        int cnt = 1 + (pin_set ? 4 : 3);
+        if (s_sel >= cnt) s_sel = cnt - 1;
+        mskin_begin_page(38, lang_get(LK_Hidden_Games), s_sel, cnt, s_menu2_last, false);
+        int r = 0;
+        mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Back_Chevron), NULL, s_sel == r, NULL, false); r++;
+        mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Open Hidden Games", NULL, s_sel == r, NULL, false); r++;
+        if (!pin_set) {
+            mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Set Hidden Games PIN", "Off", s_sel == r, NULL, false); r++;
+        } else {
+            mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Change Hidden Games PIN", "Set", s_sel == r, NULL, false); r++;
+            mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Remove Hidden Games PIN", NULL, s_sel == r, NULL, false); r++;
+        }
+        mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Hold L + R Shortcut", on_off(g_app.cfg.hiddenShortcut), s_sel == r, NULL, false); r++;
+        float hx0, hx1; mskin_content_x(&hx0, &hx1);
+        float hw = hx1 - hx0 - 16.0f;
+        if (hw < 180.0f) hw = 180.0f;
+        unsigned int hip, him; settings_ink_colors(&hip, &him);
+        gfx_draw_text_wrapped(hx0 + 8.0f, 430.0f, hw, 19.0f, 14, him,
+                              "PIN is stored in ux0:/data/ModernFlow/hidden_pin.txt for easy recovery.", 2);
+        mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
+        mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
+        mskin_end_page(8, 0, cnt);
     }
     mskin_dd_draw();
 }

@@ -1769,7 +1769,8 @@ bool ui_grid_update_input(void) {
         if (nsw_groups_active()) { nsw_groups_update(); return true; }
         int cols = ui_grid_layout(total).cols;
         if (nsw_header_update(false, total == 0 || g_app.selected_index < cols)) return true;
-        if ((!nsw_page_active() && (input_pressed(SCE_CTRL_LTRIGGER) || input_pressed(SCE_CTRL_RTRIGGER))) ||
+        if ((!nsw_page_active() && !(input_held(SCE_CTRL_LTRIGGER) && input_held(SCE_CTRL_RTRIGGER)) &&
+             (input_pressed(SCE_CTRL_LTRIGGER) || input_pressed(SCE_CTRL_RTRIGGER))) ||
             nsw_grid_header_tap() == 2) {
             nsw_groups_open();
             return true;

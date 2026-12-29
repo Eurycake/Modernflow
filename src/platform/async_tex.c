@@ -642,9 +642,12 @@ void async_tex_tick_ex(int max_uploads_per_frame, size_t max_bytes_per_frame) {
         if (slice > 768 * 1024) slice = 768 * 1024;
         if (slice < 128 * 1024) slice = 128 * 1024;
     } else if (slice < 4 * 1024 * 1024) slice = 4 * 1024 * 1024;
+    SceUInt64 t0 = sceKernelGetProcessTimeWide();
+    SceUInt64 time_budget_us = s_burst ? 10000ULL : 6000ULL;
     size_t copied = 0;
     int finished = 0;
     while ((s_burst || finished < max_uploads_per_frame) && copied < slice) {
+        if (copied > 0 && (sceKernelGetProcessTimeWide() - t0) >= time_budget_us) break;
         if (s_up.job && s_up.job->gen != s_generation) up_abort();
         if (!s_up.job) {
             TexJob *done = NULL;
@@ -704,6 +707,7 @@ void async_tex_tick_ex(int max_uploads_per_frame, size_t max_bytes_per_frame) {
             memcpy(dst + (size_t)s_up.row * stride, s_up.job->rgba + (size_t)s_up.row * rowb, rowb);
             s_up.row++;
             copied += rowb;
+            if ((s_up.row & 15) == 0 && (sceKernelGetProcessTimeWide() - t0) >= time_budget_us) break;
         }
         if (s_up.row >= s_up.job->h) {
             vita2d_texture_set_filters(s_up.tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);

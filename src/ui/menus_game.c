@@ -395,7 +395,8 @@ void menus_game_reset(int menu_id) {
     } else if (menu_id == 24) {
         if (s_edit_col_idx >= g_app.collection_count) s_edit_col_idx = 0;
     } else if (menu_id == 25) {
-        s_filter_pick = g_app.cfg.filterGames % 5;
+        int fg = g_app.cfg.filterGames;
+        s_filter_pick = (fg == 1) ? 1 : (fg == 3) ? 2 : (fg == 4) ? 3 : 0;
     } else if (menu_id == 27) {
         const GameEntry *g = focused_game_mut();
         s_gcore_idx = 0;
@@ -835,9 +836,10 @@ static void dd_edit_col_pick(int sel, void *u) { (void)u; if (sel >= 1 && sel <=
 static void dd_gcore_pick(int sel, void *u)    { (void)u; if (sel >= 1) s_gcore_idx = sel - 1; }
 static void dd_filter_pick(int sel, void *u) {
     (void)u;
-    if (sel < 1 || sel > 5) return;
+    if (sel < 1 || sel > 4) return;
+    static const int map[4] = { 0, 1, 3, 4 };
     s_filter_pick = sel - 1;
-    g_app.cfg.filterGames = s_filter_pick;
+    g_app.cfg.filterGames = map[s_filter_pick];
     config_save();
     cache_rebuild_active_list();
     gback(0);
@@ -940,11 +942,13 @@ static void art_scope_commit(const GameEntry *g, bool all_themes) {
     if (!g) return;
     if (all_themes) {
         int saved = g_app.cfg.ps5ViewStyle;
+        config_art_sources_batch(true);
         for (int v = 0; v < MF_VIEW_COUNT; v++) {
             g_app.cfg.ps5ViewStyle = v;
             config_set_art_source(g->name, s_art_scope_kind, s_art_scope_src);
         }
         g_app.cfg.ps5ViewStyle = saved;
+        config_art_sources_batch(false);
     } else {
         config_set_art_source(g->name, s_art_scope_kind, s_art_scope_src);
     }
@@ -955,7 +959,7 @@ static void art_scope_commit(const GameEntry *g, bool all_themes) {
     s_art_pick_open = false;
 }
 static bool art_picker_apply_source(const GameEntry *g, int kind, int src) {
-    if (kind == 0 || kind == 1 || kind == 3) {
+    if (kind == 0 || kind == 1 || kind == 3 || kind == 4) {
         s_art_scope_open = true;
         s_art_scope_sel = 0;
         s_art_scope_kind = kind;
@@ -2161,9 +2165,9 @@ static void dk_det_update(GameEntry *g) {
     if (input_pressed(SCE_CTRL_SQUARE)) {
         if (s_dk_zone == 2 && strcmp(tabname, "ARTWORK") == 0 && s_dk_art_row >= 1) {
             if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) {
-                if (s_dk_art_row != 3) {
+                if (s_dk_art_row != 3 && s_dk_art_row < 5) {
                     static const int cart_crop_map[5] = {
-                        ART_CROP_CART, ART_CROP_BG, ART_CROP_LOGO, ART_CROP_CART, ART_CROP_CART
+                        ART_CROP_CART, ART_CROP_SQUARE, ART_CROP_LOGO, ART_CROP_CART, ART_CROP_CART
                     };
                     audio_play_click();
                     open_crop_modal(g, cart_crop_map[s_dk_art_row]);
@@ -2351,7 +2355,7 @@ static void dk_det_update(GameEntry *g) {
             } else if (strcmp(tabname, "ARTWORK") == 0) {
                 if (is_cart) {
                     if (s_dk_art_row == 0) open_dl_art_dd(1, 0);
-                    else if (s_dk_art_row == 1) open_art_src_dd(1, 1, g, 1);
+                    else if (s_dk_art_row == 1) open_art_src_dd(1, 1, g, 4);
                     else if (s_dk_art_row == 2) open_art_src_dd(1, 2, g, 2);
                     else if (s_dk_art_row == 3) open_cart_color_dd(1, 3, g);
                     else if (s_dk_art_row == 4) open_cart_art_dd(1, 4, g);
@@ -2435,7 +2439,7 @@ static void dk_det_update(GameEntry *g) {
                     s_dk_zone = 2; s_dk_art_row = i; audio_play_click();
                     if (is_cart) {
                         if (i == 0) open_dl_art_dd(1, 0);
-                        else if (i == 1) open_art_src_dd(1, 1, g, 1);
+                        else if (i == 1) open_art_src_dd(1, 1, g, 4);
                         else if (i == 2) open_art_src_dd(1, 2, g, 2);
                         else if (i == 3) open_cart_color_dd(1, 3, g);
                         else if (i == 4) open_cart_art_dd(1, 4, g);
@@ -2852,7 +2856,7 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
         if (s_dk_art_row >= art_cnt) s_dk_art_row = art_cnt - 1;
         snprintf(pills[0], sizeof(pills[0]), "Download: %s", base_a);
         if (is_cart) {
-            snprintf(pills[1], sizeof(pills[1]), "BG: %s",         config_art_source_name(config_get_art_source(g->name, 1)));
+            snprintf(pills[1], sizeof(pills[1]), "Square: %s",     config_art_source_name(config_get_art_source(g->name, 4)));
             snprintf(pills[2], sizeof(pills[2]), "Logo: %s",       art_picker_src_label(2, config_get_art_source(g->name, 2)));
             snprintf(pills[3], sizeof(pills[3]), "Cart Color: %s", cart_3d_color_name(config_cart_color_get(g)));
             CartLabelCrop lcrop;
@@ -4673,13 +4677,13 @@ void menus_game_update(void) {
             audio_play_click();
             switch (s_gsel) {
                 case 0: {
-                    const char *fnames[5] = {
-                        lang_get(LK_All_Games), lang_get(LK_Favorites_Only), lang_get(LK_Hidden_Games), lang_get(LK_Missing_Covers), lang_get(LK_Compatibility_Tagged)
+                    const char *fnames[4] = {
+                        lang_get(LK_All_Games), lang_get(LK_Favorites_Only), lang_get(LK_Missing_Covers), lang_get(LK_Compatibility_Tagged)
                     };
-                    MskinDdOpt opts[5];
+                    MskinDdOpt opts[4];
                     memset(opts, 0, sizeof(opts));
-                    for (int i = 0; i < 5; i++) snprintf(opts[i].label, 96, "%s", fnames[i]);
-                    mskin_dd_open(25, 0, opts, 5, (s_filter_pick % 5) + 1, false, true, dd_filter_pick, NULL, NULL);
+                    for (int i = 0; i < 4; i++) snprintf(opts[i].label, 96, "%s", fnames[i]);
+                    mskin_dd_open(25, 0, opts, 4, (s_filter_pick % 4) + 1, false, true, dd_filter_pick, NULL, NULL);
                     return;
                 }
                 case 1:
@@ -5044,12 +5048,12 @@ void menus_game_draw(void) {
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
         mskin_end_page(8, 0, 6);
     } else if (m == 25) {
-        const char *fnames[5] = {
-            lang_get(LK_All_Games), lang_get(LK_Favorites_Only), lang_get(LK_Hidden_Games), lang_get(LK_Missing_Covers), lang_get(LK_Compatibility_Tagged)
+        const char *fnames[4] = {
+            lang_get(LK_All_Games), lang_get(LK_Favorites_Only), lang_get(LK_Missing_Covers), lang_get(LK_Compatibility_Tagged)
         };
         mskin_begin_mini(25, lang_get(LK_Category), 6, s_gsel, 0.0f);
         mskin_mark_dropdown();
-        mskin_draw_mini_row(0, fnames[s_filter_pick % 5], NULL, s_gsel == 0, g_ui_assets.setting_icon[SET_IC_FILTER], -1);
+        mskin_draw_mini_row(0, fnames[s_filter_pick % 4], NULL, s_gsel == 0, g_ui_assets.setting_icon[SET_IC_FILTER], -1);
         mskin_draw_mini_row(1, lang_get(LK_Random_Game), NULL, s_gsel == 1, g_ui_assets.setting_icon[SET_IC_RANDOM], -1);
         mskin_draw_mini_row(2, lang_get(LK_System_Apps), NULL, s_gsel == 2, g_ui_assets.setting_icon[SET_IC_CATEGORIES], -1);
         mskin_draw_mini_row(3, lang_get(LK_Favorites), NULL, s_gsel == 3, g_ui_assets.setting_icon[SET_IC_HEART], -1);

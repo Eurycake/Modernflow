@@ -150,6 +150,7 @@ static void config_init_defaults(AppConfig *cfg) {
     cfg->setSwap_X_O_buttons = 0;
     cfg->setAdrPSButton = 0;
     cfg->showHidden = 0;
+    cfg->hiddenShortcut = 1;
     cfg->showCollections = 1;
     cfg->filterGames = 0;
     cfg->showMissingCovers = 1;
@@ -263,9 +264,9 @@ void config_load(void) {
     if (vcount >= 14) c->setMusic = vec[13];
     if (vcount >= 15) c->setMusicShuffle = vec[14];
     if (vcount >= 17) c->setAdrPSButton = vec[16];
-    if (vcount >= 18) c->showHidden = vec[17];
+    if (vcount >= 18) c->showHidden = 0;
     if (vcount >= 19) c->showCollections = vec[18];
-    if (vcount >= 20) c->filterGames = vec[19];
+    if (vcount >= 20) c->filterGames = (vec[19] == 2) ? 0 : vec[19];
     if (vcount >= 21) c->showMissingCovers = vec[20];
     if (vcount >= 22) c->smoothScrolling = vec[21];
     if (vcount >= 23) c->set2DViews = vec[22];
@@ -319,6 +320,7 @@ void config_load(void) {
     if (parse_named_int(str, "HD_Backgrounds", &tmp) && (tmp == 0 || tmp == 1)) c->hdBackgrounds = tmp;
     if (parse_named_int(str, "Art_Sources_Mask", &tmp) && tmp > 0 && tmp <= 15) c->artSourcesMask = tmp;
     if (parse_named_int(str, "Use_RetroFlow_Art", &tmp) && (tmp == 0 || tmp == 1)) c->useRetroFlowArt = tmp;
+    if (parse_named_int(str, "Hidden_Shortcut", &tmp) && (tmp == 0 || tmp == 1)) c->hiddenShortcut = tmp;
     for (int v = 0; v < MF_VIEW_COUNT; v++) {
         char kn[32];
         snprintf(kn, sizeof(kn), "Cover_Size_%d", v);
@@ -425,6 +427,7 @@ void config_save(void) {
         "HD_Backgrounds=%d \n"
         "Art_Sources_Mask=%d \n"
         "Use_RetroFlow_Art=%d \n"
+        "Hidden_Shortcut=%d \n"
         "Debug_log=%d \n"
         "Startup_Collection=%s",
         c->setReflections, c->setSounds, c->themeColor, c->setBackground, c->setLanguage,
@@ -452,10 +455,56 @@ void config_save(void) {
         c->hdBackgrounds,
         c->artSourcesMask,
         c->useRetroFlowArt,
+        c->hiddenShortcut,
         c->debugLog,
         c->startCategory_collection);
     fclose(fp);
     config_flush_new_games();
+}
+static bool s_pin_loaded = false, s_pin_has = false;
+static char s_pin_val[8] = "";
+static bool read_hidden_pin_file(char out[8]) {
+    if (!s_pin_loaded) {
+        s_pin_loaded = true;
+        s_pin_has = false;
+        s_pin_val[0] = '\0';
+        size_t sz = 0;
+        char *s = (char *)sys_read_file_all(MF_DATA_DIR "/hidden_pin.txt", &sz);
+        if (s) {
+            int n = 0;
+            for (size_t i = 0; i < sz && n < 4; i++) {
+                if (s[i] >= '0' && s[i] <= '9') s_pin_val[n++] = s[i];
+            }
+            s_pin_val[n] = '\0';
+            s_pin_has = (n == 4);
+            free(s);
+        }
+    }
+    if (out) {
+        if (s_pin_has) snprintf(out, 8, "%s", s_pin_val);
+        else out[0] = '\0';
+    }
+    return s_pin_has;
+}
+bool config_hidden_pin_is_set(void) {
+    return read_hidden_pin_file(NULL);
+}
+bool config_hidden_pin_verify(const char *pin) {
+    char stored[8];
+    if (!read_hidden_pin_file(stored)) return true;
+    return (pin && strcmp(stored, pin) == 0);
+}
+void config_hidden_pin_set(const char *pin) {
+    s_pin_loaded = true;
+    if (!pin || strlen(pin) != 4) {
+        s_pin_has = false;
+        s_pin_val[0] = '\0';
+        sys_delete_file(MF_DATA_DIR "/hidden_pin.txt");
+        return;
+    }
+    snprintf(s_pin_val, sizeof(s_pin_val), "%s", pin);
+    s_pin_has = true;
+    sys_write_file_all(MF_DATA_DIR "/hidden_pin.txt", pin, 4);
 }
 int config_active_view_theme_color(void) {
     switch (g_app.cfg.ps5ViewStyle) {
@@ -1068,6 +1117,7 @@ void config_set_favorite(const char *name, bool fav) {
             }
         }
     }
+    g_tab_vis_rev++;
     config_save_favorites();
 }
 void config_load_overrides(void) {
@@ -1152,92 +1202,6 @@ static bool s_known_file_existed = false;
 static char (*s_new_keys)[300] = NULL;
 static int  s_new_n = 0;
 static int  s_new_cap = 0;
-#define MF_WHATS_NEW_TTL_SEC 86400LL
-typedef struct {
-    int64_t ts_sec;
-    char key[300];
-} WhatsNewRec;
-static WhatsNewRec *s_whats_new = NULL;
-static int s_wn_n = 0;
-static int s_wn_cap = 0;
-static int64_t current_rtc_epoch_sec(void) {
-    int y = 2026, m = 1, d = 1, hh = 0, mm = 0, ss = 0;
-    sys_get_datetime(&y, &m, &d, &hh, &mm, &ss);
-    if (y < 1970) y = 1970;
-    if (m < 1 || m > 12) m = 1;
-    if (d < 1 || d > 31) d = 1;
-    int64_t yr = (int64_t)y - (m <= 2 ? 1 : 0);
-    int64_t era = (yr >= 0 ? yr : yr - 399) / 400;
-    int64_t yoe = yr - era * 400;
-    int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    int64_t days = era * 146097 + doe - 719468;
-    return days * 86400LL + (int64_t)hh * 3600LL + (int64_t)mm * 60LL + (int64_t)ss;
-}
-static void save_whats_new_file(void) {
-    FILE *fp = fopen(MF_DATA_DIR "/whats_new.dat", "w");
-    if (!fp) return;
-    for (int i = 0; i < s_wn_n; i++) {
-        fprintf(fp, "%lld\t%s\n", (long long)s_whats_new[i].ts_sec, s_whats_new[i].key);
-    }
-    fclose(fp);
-}
-static void upsert_whats_new(const char *key, int64_t ts) {
-    if (!key || !key[0]) return;
-    for (int i = 0; i < s_wn_n; i++) {
-        if (strcmp(s_whats_new[i].key, key) == 0) {
-            s_whats_new[i].ts_sec = ts;
-            return;
-        }
-    }
-    if (s_wn_n >= s_wn_cap) {
-        s_wn_cap = (s_wn_cap == 0) ? 16 : (s_wn_cap * 2);
-        s_whats_new = (WhatsNewRec *)realloc(s_whats_new, (size_t)s_wn_cap * sizeof(WhatsNewRec));
-    }
-    s_whats_new[s_wn_n].ts_sec = ts;
-    snprintf(s_whats_new[s_wn_n].key, sizeof(s_whats_new[0].key), "%s", key);
-    s_wn_n++;
-}
-static bool prune_expired_whats_new(bool save_if_changed) {
-    if (s_wn_n <= 0) return false;
-    int64_t now = current_rtc_epoch_sec();
-    bool dirty = false;
-    for (int i = s_wn_n - 1; i >= 0; i--) {
-        int64_t age = now - s_whats_new[i].ts_sec;
-        if (age >= MF_WHATS_NEW_TTL_SEC || age < -3600LL) {
-            if (i < s_wn_n - 1) {
-                memmove(&s_whats_new[i], &s_whats_new[i + 1], (size_t)(s_wn_n - 1 - i) * sizeof(WhatsNewRec));
-            }
-            s_wn_n--;
-            dirty = true;
-        }
-    }
-    if (dirty && save_if_changed) save_whats_new_file();
-    return dirty;
-}
-static void load_whats_new_file(void) {
-    s_wn_n = 0;
-    size_t sz = 0;
-    char *s = (char *)sys_read_file_all(MF_DATA_DIR "/whats_new.dat", &sz);
-    if (!s) return;
-    char *p = s;
-    while (*p) {
-        char *eol = strchr(p, '\n');
-        if (eol) *eol = '\0';
-        size_t len = strlen(p);
-        while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ')) p[--len] = '\0';
-        char *tab = strchr(p, '\t');
-        if (tab && tab[1]) {
-            *tab = '\0';
-            int64_t ts = strtoll(p, NULL, 10);
-            if (ts > 0) upsert_whats_new(tab + 1, ts);
-        }
-        if (!eol) break;
-        p = eol + 1;
-    }
-    free(s);
-    prune_expired_whats_new(true);
-}
 static void add_str_key(char (**arr)[300], int *n, int *cap, const char *key) {
     if (!key || !key[0]) return;
     for (int i = 0; i < *n; i++) {
@@ -1312,6 +1276,20 @@ static void save_str_key_file(const char *path, char (*arr)[300], int n) {
     }
     fclose(fp);
 }
+static void add_str_key_hashed(char (**arr)[300], int *n, int *cap, int *slots, uint32_t mask, const char *key) {
+    if (!key || !key[0]) return;
+    uint32_t pos = fnv1a_str(key) & mask;
+    while (slots[pos] != 0) {
+        if (strcmp((*arr)[slots[pos] - 1], key) == 0) return;
+        pos = (pos + 1u) & mask;
+    }
+    if (*n >= *cap) {
+        *cap = (*cap == 0) ? 64 : (*cap * 2);
+        *arr = realloc(*arr, (size_t)(*cap) * sizeof((*arr)[0]));
+    }
+    snprintf((*arr)[(*n)++], 300, "%s", key);
+    slots[pos] = *n;
+}
 static void load_str_key_file(const char *path, char (**arr)[300], int *n, int *cap, bool *out_existed) {
     *n = 0;
     size_t sz = 0;
@@ -1321,16 +1299,26 @@ static void load_str_key_file(const char *path, char (**arr)[300], int *n, int *
         return;
     }
     if (out_existed) *out_existed = true;
+    int est = 1;
+    for (const char *q = s; *q; q++) if (*q == '\n') est++;
+    int hcap = 64;
+    while (hcap < est * 2 + 16) hcap <<= 1;
+    int *slots = (int *)calloc((size_t)hcap, sizeof(int));
+    uint32_t mask = (uint32_t)(hcap - 1);
     char *p = s;
     while (*p) {
         char *eol = strchr(p, '\n');
         if (eol) *eol = '\0';
         size_t len = strlen(p);
         while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ')) p[--len] = '\0';
-        if (len > 0) add_str_key(arr, n, cap, p);
+        if (len > 0) {
+            if (slots) add_str_key_hashed(arr, n, cap, slots, mask, p);
+            else add_str_key(arr, n, cap, p);
+        }
         if (!eol) break;
         p = eol + 1;
     }
+    free(slots);
     free(s);
 }
 void config_make_game_new_key(const GameEntry *g, char *out, size_t max_len) {
@@ -1347,7 +1335,6 @@ void config_load_new_games(void) {
     load_str_key_file(MF_DATA_DIR "/known_games.dat", &s_known_keys, &s_known_n, &s_known_cap, &s_known_file_existed);
     load_str_key_file(MF_DATA_DIR "/new_games.dat",   &s_new_keys,   &s_new_n,   &s_new_cap,   NULL);
     s_new_set_dirty = true;
-    load_whats_new_file();
 }
 bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
     if (out_first_new_key && max_len > 0) out_first_new_key[0] = '\0';
@@ -1356,6 +1343,10 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
         if (t != 42) total_games += g_app.by_apptype[t].count;
     }
     if (!s_known_file_existed) {
+        int hcap = 64;
+        while (hcap < total_games * 2 + 16) hcap <<= 1;
+        int *slots = (int *)calloc((size_t)hcap, sizeof(int));
+        uint32_t mask = (uint32_t)(hcap - 1);
         for (int t = 0; t < 48; t++) {
             if (t == 42) continue;
             for (int i = 0; i < g_app.by_apptype[t].count; i++) {
@@ -1363,9 +1354,11 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
                 if (g->app_type_default == 42) continue;
                 char key[300];
                 config_make_game_new_key(g, key, sizeof(key));
-                add_str_key(&s_known_keys, &s_known_n, &s_known_cap, key);
+                if (slots) add_str_key_hashed(&s_known_keys, &s_known_n, &s_known_cap, slots, mask, key);
+                else add_str_key(&s_known_keys, &s_known_n, &s_known_cap, key);
             }
         }
+        free(slots);
         s_known_file_existed = true;
         save_str_key_file(MF_DATA_DIR "/known_games.dat", s_known_keys, s_known_n);
         return false;
@@ -1392,10 +1385,8 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
     hs_init(&known_set, s_known_n + cur_n + 16);
     for (int i = 0; i < s_known_n; i++) hs_add(&known_set, s_known_keys[i]);
     ensure_new_set();
-    int64_t now_sec = current_rtc_epoch_sec();
     bool known_dirty = false;
     bool new_dirty = false;
-    bool wn_dirty = prune_expired_whats_new(false);
     char first_fresh[300] = "";
     for (int i = 0; i < cur_n; i++) {
         const char *key = cur_keys[i];
@@ -1410,8 +1401,6 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
                 s_new_set_dirty = true;
                 ensure_new_set();
             }
-            upsert_whats_new(key, now_sec);
-            wn_dirty = true;
             if (!first_fresh[0]) snprintf(first_fresh, sizeof(first_fresh), "%s", key);
         }
     }
@@ -1423,15 +1412,6 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
             s_new_n--;
             new_dirty = true;
             s_new_set_dirty = true;
-        }
-    }
-    for (int i = s_wn_n - 1; i >= 0; i--) {
-        if (!hs_has(&cur_set, s_whats_new[i].key)) {
-            if (i < s_wn_n - 1) {
-                memmove(&s_whats_new[i], &s_whats_new[i + 1], (size_t)(s_wn_n - 1 - i) * sizeof(WhatsNewRec));
-            }
-            s_wn_n--;
-            wn_dirty = true;
         }
     }
     for (int i = s_known_n - 1; i >= 0; i--) {
@@ -1448,7 +1428,6 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
     free(cur_keys);
     if (known_dirty) save_str_key_file(MF_DATA_DIR "/known_games.dat", s_known_keys, s_known_n);
     if (new_dirty)   save_str_key_file(MF_DATA_DIR "/new_games.dat",   s_new_keys,   s_new_n);
-    if (wn_dirty)    save_whats_new_file();
     if (first_fresh[0]) {
         if (out_first_new_key && max_len > 0) snprintf(out_first_new_key, max_len, "%s", first_fresh);
         return true;
@@ -1534,7 +1513,7 @@ const GameList *config_get_whats_new_cached(void) {
     static GameList cache;
     static bool have = false;
     static long sig = -1;
-    long ns = (long)s_new_n * 1000003L + (g_app.cfg.showHidden ? 1 : 0);
+    long ns = (long)s_new_n * 1000003L + (long)g_tab_vis_rev * 37L + (g_app.cfg.showHidden ? 1 : 0);
     for (int t = 0; t < 48; t++) ns = ns * 31 + g_app.by_apptype[t].count + (long)(uintptr_t)g_app.by_apptype[t].items;
     if (!have) { gamelist_init(&cache); have = true; sig = -1; }
     if (ns != sig) {
@@ -1694,8 +1673,22 @@ void config_set_art_source(const char *game_id, int kind, int src) {
     if (!game_id || !game_id[0] || kind < 0 || kind > 5) return;
     if (src < 0 || src > 19) src = 0;
     s_lk_gen++;
+    const char *orig = game_id;
     char scoped[256];
     game_id = art_scope_key(game_id, scoped, sizeof(scoped));
+    if (src == 0) {
+        for (int i = 0; i < s_art_src_n; i++) {
+            if (strcmp(s_art_src[i].key, orig) == 0) {
+                if (kind == 0) s_art_src[i].cover = 0;
+                else if (kind == 1) s_art_src[i].bg = 0;
+                else if (kind == 2) s_art_src[i].logo = 0;
+                else if (kind == 3) s_art_src[i].enlarged = 0;
+                else if (kind == 4) s_art_src[i].square = 0;
+                else s_art_src[i].cart = 0;
+                break;
+            }
+        }
+    }
     int idx = -1;
     for (int i = 0; i < s_art_src_n; i++) {
         if (strcmp(s_art_src[i].key, game_id) == 0) { idx = i; break; }

@@ -9,6 +9,8 @@ extern "C" {
 bool rf_is_installed(void);
 bool rf_find_cover(const GameEntry *g, char *out, size_t max_len);
 bool rf_find_bg(const GameEntry *g, char *out, size_t max_len);
+bool ra_find_local_thumb(const GameEntry *g, bool is_snap, char *out, size_t max_len);
+void rf_clear_dir_cache(void);
 int  rf_import_data(char *summary, size_t cap);
 int  rf_copy_art_to_modernflow(void);
 #ifdef __cplusplus

@@ -3,6 +3,7 @@
 #include "scanner/scanner.h"
 #include "scanner/crc.h"
 #include "core/systems.h"
+#include "core/retroflow_import.h"
 #include "core/config.h"
 #include "core/debug_log.h"
 #include "core/cache.h"
@@ -168,6 +169,12 @@ void scanner_resolve_artwork_paths(GameEntry *g) {
         snprintf(g->icon_path, sizeof(g->icon_path), "%s", g->icon2_path);
         g->has_cover = true;
     }
+    if (!g->has_cover && g_app.cfg.useRetroFlowArt && rf_find_cover(g, g->icon_path, sizeof(g->icon_path))) {
+        g->has_cover = true;
+    }
+    if (!g->has_cover && ra_find_local_thumb(g, false, g->icon_path, sizeof(g->icon_path))) {
+        g->has_cover = true;
+    }
     if (!g->has_cover && (g->app_type == 0 || g->app_type == 1 || g->app_type_default == 0 || g->app_type_default == 1)) {
         char meta[512], sicon[512], sicon_u[512];
         snprintf(meta, sizeof(meta), "ur0:/appmeta/%s/icon0.png", g->name);
@@ -199,7 +206,35 @@ void scanner_resolve_artwork_paths(GameEntry *g) {
         }
     }
     if (!g->has_cover) {
-        snprintf(g->icon_path, sizeof(g->icon_path), "app0:/DATA/noimg.png");
+        bool found_fb = false;
+        for (int ci = 0; ci < 4 && !found_fb; ci++) {
+            if (!cands[ci] || !cands[ci][0]) continue;
+            for (int ei = 0; ei < 2 && !found_fb; ei++) {
+                char probe[512];
+                snprintf(probe, sizeof(probe), "%s%s_wide%s", g->cover_path_local, cands[ci], exts[ei]);
+                if (sys_does_file_exist(probe)) {
+                    snprintf(g->icon_path, sizeof(g->icon_path), "%s", probe);
+                    found_fb = true;
+                }
+            }
+        }
+        for (int ci = 0; ci < 4 && !found_fb; ci++) {
+            if (!cands[ci] || !cands[ci][0]) continue;
+            for (int ei = 0; ei < 2 && !found_fb; ei++) {
+                char probe[512];
+                snprintf(probe, sizeof(probe), "%s%s%s", g->snap_path_local, cands[ci], exts[ei]);
+                if (sys_does_file_exist(probe)) {
+                    snprintf(g->icon_path, sizeof(g->icon_path), "%s", probe);
+                    found_fb = true;
+                }
+            }
+        }
+        if (!found_fb && ra_find_local_thumb(g, true, g->icon_path, sizeof(g->icon_path))) {
+            found_fb = true;
+        }
+        if (!found_fb) {
+            snprintf(g->icon_path, sizeof(g->icon_path), "app0:/DATA/noimg.png");
+        }
     }
 }
 static bool is_ignored_vita_id(const char *id) {
@@ -1404,17 +1439,33 @@ void scanner_run_full_scan(ScanProgressCb progress_cb) {
     scan_psm_and_sysapps();
     finish_partial_scan();
 }
-static bool cache_has_vita_id(const char *id) {
+static uint32_t vita_id_hash(const char *s, bool lower) {
+    uint32_t h = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        unsigned char c = *p;
+        if (lower && c >= 'A' && c <= 'Z') c = (unsigned char)(c + ('a' - 'A'));
+        h ^= c;
+        h *= 16777619u;
+    }
+    return h;
+}
+typedef struct { char id[32]; } VitaIdSlot;
+static bool vita_id_set_add(VitaIdSlot *set, uint32_t mask, const char *id, bool lower) {
     if (!id || !id[0]) return false;
-    for (int t = 0; t < 48; t++) {
-        const GameList *gl = &g_app.by_apptype[t];
-        for (int i = 0; i < gl->count; i++) {
-            if (strcmp(gl->items[i].name, id) == 0 &&
-                (strncmp(gl->items[i].game_path, "ux0:/app/", 9) == 0 ||
-                 strncmp(gl->items[i].game_path, "gro0:/app/", 10) == 0)) {
-                return true;
-            }
-        }
+    uint32_t pos = vita_id_hash(id, lower) & mask;
+    while (set[pos].id[0]) {
+        if (lower ? (strcasecmp(set[pos].id, id) == 0) : (strcmp(set[pos].id, id) == 0)) return false;
+        pos = (pos + 1u) & mask;
+    }
+    snprintf(set[pos].id, sizeof(set[pos].id), "%s", id);
+    return true;
+}
+static bool vita_id_set_has(const VitaIdSlot *set, uint32_t mask, const char *id, bool lower) {
+    if (!id || !id[0]) return false;
+    uint32_t pos = vita_id_hash(id, lower) & mask;
+    while (set[pos].id[0]) {
+        if (lower ? (strcasecmp(set[pos].id, id) == 0) : (strcmp(set[pos].id, id) == 0)) return true;
+        pos = (pos + 1u) & mask;
     }
     return false;
 }
@@ -1422,16 +1473,52 @@ bool scanner_quick_detect_new_vita_apps(void) {
     bool changed = false;
     DirEntryInfo *ents = NULL;
     int n = sys_list_dir("ux0:/app", &ents);
+    int existing_vita = 0;
+    for (int t = 0; t < 48; t++) {
+        const GameList *gl = &g_app.by_apptype[t];
+        for (int i = 0; i < gl->count; i++) {
+            const char *gp = gl->items[i].game_path;
+            if (strncmp(gp, "ux0:/app/", 9) == 0 || strncmp(gp, "gro0:/app/", 10) == 0) existing_vita++;
+        }
+    }
+    size_t vcap = 32;
+    while (vcap < (size_t)existing_vita * 2u + 32u) vcap <<= 1;
+    uint32_t vmask = (uint32_t)(vcap - 1u);
+    VitaIdSlot *vita_set = (VitaIdSlot *)calloc(vcap, sizeof(VitaIdSlot));
+    if (vita_set) {
+        for (int t = 0; t < 48; t++) {
+            const GameList *gl = &g_app.by_apptype[t];
+            for (int i = 0; i < gl->count; i++) {
+                const char *gp = gl->items[i].game_path;
+                if (strncmp(gp, "ux0:/app/", 9) == 0 || strncmp(gp, "gro0:/app/", 10) == 0) {
+                    vita_id_set_add(vita_set, vmask, gl->items[i].name, false);
+                }
+            }
+        }
+    }
+    size_t ecap = 32;
+    while (ecap < (size_t)(n > 0 ? n : 0) * 2u + 32u) ecap <<= 1;
+    uint32_t emask = (uint32_t)(ecap - 1u);
+    VitaIdSlot *ent_set = (VitaIdSlot *)calloc(ecap, sizeof(VitaIdSlot));
+    if (ent_set) {
+        for (int i = 0; i < n; i++) {
+            if (ents[i].is_dir) vita_id_set_add(ent_set, emask, ents[i].name, true);
+        }
+    }
     for (int i = 0; i < n; i++) {
         if (!ents[i].is_dir) continue;
         if (is_ignored_vita_id(ents[i].name)) continue;
-        if (!cache_has_vita_id(ents[i].name)) {
+        bool present = vita_set ? vita_id_set_has(vita_set, vmask, ents[i].name, false) : false;
+        if (!present) {
             int before = 0;
             for (int t = 0; t < 48; t++) before += g_app.by_apptype[t].count;
             add_vita_entry("ux0:/app", ents[i].name, false);
             int after = 0;
             for (int t = 0; t < 48; t++) after += g_app.by_apptype[t].count;
-            if (after > before) changed = true;
+            if (after > before) {
+                changed = true;
+                if (vita_set) vita_id_set_add(vita_set, vmask, ents[i].name, false);
+            }
         }
     }
     for (int t = 0; t < 48; t++) {
@@ -1439,8 +1526,12 @@ bool scanner_quick_detect_new_vita_apps(void) {
         for (int i = gl->count - 1; i >= 0; i--) {
             bool listed = false;
             if (strncmp(gl->items[i].game_path, "ux0:/app/", 9) == 0) {
-                for (int k = 0; k < n && !listed; k++)
-                    listed = ents[k].is_dir && strcasecmp(ents[k].name, gl->items[i].game_path + 9) == 0;
+                if (ent_set) {
+                    listed = vita_id_set_has(ent_set, emask, gl->items[i].game_path + 9, true);
+                } else {
+                    for (int k = 0; k < n && !listed; k++)
+                        listed = ents[k].is_dir && strcasecmp(ents[k].name, gl->items[i].game_path + 9) == 0;
+                }
             }
             if (!listed && strncmp(gl->items[i].game_path, "ux0:/app/", 9) == 0 &&
                 !sys_does_dir_exist(gl->items[i].game_path)) {
@@ -1449,6 +1540,8 @@ bool scanner_quick_detect_new_vita_apps(void) {
             }
         }
     }
+    free(vita_set);
+    free(ent_set);
     sys_free_dir_list(ents);
     if (changed) {
         for (int t = 0; t < 48; t++) {
