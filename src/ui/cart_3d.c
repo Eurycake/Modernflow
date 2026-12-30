@@ -746,7 +746,9 @@ static void cart_25d_draw(CartMeshId mesh_id, const CartMesh *m, const vita2d_te
     const Cart25dContour *ct = &k_25d_contours[mesh_id];
     vita2d_color_vertex *side_v = (vita2d_color_vertex *)vita2d_pool_memalign(384 * sizeof(vita2d_color_vertex), 4);
     int sv_n = 0;
-    vita2d_texture_vertex *bot_v = (vita2d_texture_vertex *)vita2d_pool_memalign(1152 * sizeof(vita2d_texture_vertex), 4);
+    vita2d_texture_vertex *bot_v = m->bottom_tex[0]
+        ? (vita2d_texture_vertex *)vita2d_pool_memalign(1152 * sizeof(vita2d_texture_vertex), 4)
+        : NULL;
     int bot_n = 0;
     float bx_min = 0.0f, bx_max = 0.0f;
     for (int i = 0; i < ct->count; i++) {
@@ -772,7 +774,9 @@ static void cart_25d_draw(CartMeshId mesh_id, const CartMesh *m, const vita2d_te
         }
         Vec3 L2 = v3_norm((Vec3){-0.55f, 0.30f, 0.78f});
         bool ridged = m->bottom_tex[0] && mesh_id != CART_MESH_PSP_UMD && mesh_id != CART_MESH_PS1_DISC;
-        vita2d_texture_vertex *wrap_v = (vita2d_texture_vertex *)vita2d_pool_memalign(384 * sizeof(vita2d_texture_vertex), 4);
+        vita2d_texture_vertex *wrap_v = ridged
+            ? (vita2d_texture_vertex *)vita2d_pool_memalign(384 * sizeof(vita2d_texture_vertex), 4)
+            : NULL;
         unsigned int wrap_col[64];
         int wrap_n = 0;
         for (int i = 0; i < n_c; i++) {

@@ -595,6 +595,12 @@ static void view_flixish_draw_impl(void) {
         }
     }
     float im = s_fx_idle_a;
+    if (g_ui.grid_mode) {
+        fx_mark(0);
+        ui_grid_draw(def);
+        draw_store_overlay_and_footer();
+        return;
+    }
     gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, gfx_rgba(13, 15, 20, 255));
     {
         int cx0 = (int)floorf(280.0f * (1.0f - im) + 0.5f);
@@ -624,11 +630,6 @@ static void view_flixish_draw_impl(void) {
         gfx_draw_gradient_v(0.0f, 210.0f, SCREEN_W, 334.0f, gfx_rgba(10, 12, 16, 0), gfx_rgba(10, 12, 16, (uint8_t)(245.0f * im)));
     }
     fx_mark(0);
-    if (g_ui.grid_mode) {
-        ui_grid_draw(def);
-        draw_store_overlay_and_footer();
-        return;
-    }
     unsigned int fx_acc = ui_steam_accent(255);
     float top_fg = 1.0f - 0.45f * im;
     unsigned int fx_acc_top = ui_steam_accent((uint8_t)(255.0f * top_fg));
@@ -1120,6 +1121,7 @@ static void steam_nav(int dir) {
     g_ui.bg_dir = dir;
     g_app.selected_index = np - 1;
     g_ui.prev_p = np;
+    g_ui.settle = 0;
 }
 static void view_flixish_update_impl(void) {
     {
@@ -1292,6 +1294,7 @@ static void view_flixish_update_impl(void) {
                         }
                         g_app.selected_index = l;
                         g_ui.prev_p = l + 1;
+                        g_ui.settle = 0;
                         audio_play_click();
                     }
                     gamelist_free(&scratch_fav); return;

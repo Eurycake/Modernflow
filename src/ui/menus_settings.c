@@ -105,42 +105,66 @@ static void fit_dir_path_left(const char *path, unsigned int fsz, float max_w, c
     }
     snprintf(out, out_sz, "%s...", prefix);
 }
+static int s_adr_disp_cached_av = -999;
+static char s_adr_disp_dirs[MF_MAX_DIRS_PER_SYS][512];
+static int s_adr_disp_n = 0;
+static bool s_pin_set_valid = false;
+static bool s_pin_flow_pending = false;
+static bool s_pin_set_cached = false;
+static bool s_rtl_cache_valid = false;
+static bool s_rtl_installed = false;
+static bool s_rtl_on = false;
+static bool s_rtl_boot_on = false;
+static bool s_rtl_input_cancels = true;
+static char s_rtl_skip_lbl[32] = "UP";
+static char s_rtl_delay_lbl[32] = "1000 ms";
+static bool get_cached_pin_set(void) {
+    if (!s_pin_set_valid) {
+        s_pin_set_cached = config_hidden_pin_is_set();
+        s_pin_set_valid = true;
+    }
+    return s_pin_set_cached;
+}
 static int get_psp_adrenaline_display_dirs(char out[][512], int max_out) {
     if (!out || max_out <= 0) return 0;
+    int av = g_app.cfg.Adrenaline_roms;
+    if (s_adr_disp_cached_av == av) {
+        int cnt = (s_adr_disp_n < max_out) ? s_adr_disp_n : max_out;
+        for (int i = 0; i < cnt; i++) snprintf(out[i], 512, "%s", s_adr_disp_dirs[i]);
+        return cnt;
+    }
     /* Matches menus_settings.c: 0=uma0, 1=ux0, 2=ur0, 3=imc0, 4=xmc0, 5=All */
     static const char *adr_by_cfg[5] = { "uma0", "ux0", "ur0", "imc0", "xmc0" };
     static const char *all_check[5] = { "ux0", "uma0", "ur0", "imc0", "xmc0" };
-    int av = g_app.cfg.Adrenaline_roms;
-    if (av >= 0 && av <= 4) {
-        int n = 0;
-        if (n < max_out) snprintf(out[n++], 512, "%s:/pspemu/ISO", adr_by_cfg[av]);
-        if (n < max_out) snprintf(out[n++], 512, "%s:/pspemu/PSP/GAME", adr_by_cfg[av]);
-        return n;
-    }
-    const char *found[5];
-    int nf = 0;
-    for (int i = 0; i < 5; i++) {
-        char probe[64];
-        snprintf(probe, sizeof(probe), "%s:/pspemu", all_check[i]);
-        if (sys_does_dir_exist(probe)) found[nf++] = all_check[i];
-    }
-    if (nf == 0) {
-        int n = 0;
-        if (n < max_out) snprintf(out[n++], 512, "ux0:/pspemu/ISO");
-        if (n < max_out) snprintf(out[n++], 512, "ux0:/pspemu/PSP/GAME");
-        return n;
-    }
-    if (nf == 1) {
-        int n = 0;
-        if (n < max_out) snprintf(out[n++], 512, "%s:/pspemu/ISO", found[0]);
-        if (n < max_out) snprintf(out[n++], 512, "%s:/pspemu/PSP/GAME", found[0]);
-        return n;
-    }
     int n = 0;
-    for (int i = 0; i < nf && n < max_out; i++) {
-        snprintf(out[n++], 512, "%s:/pspemu/ISO & PSP/GAME", found[i]);
+    if (av >= 0 && av <= 4) {
+        if (n < MF_MAX_DIRS_PER_SYS) snprintf(s_adr_disp_dirs[n++], 512, "%s:/pspemu/ISO", adr_by_cfg[av]);
+        if (n < MF_MAX_DIRS_PER_SYS) snprintf(s_adr_disp_dirs[n++], 512, "%s:/pspemu/PSP/GAME", adr_by_cfg[av]);
+    } else {
+        const char *found[5];
+        int nf = 0;
+        for (int i = 0; i < 5; i++) {
+            char probe[64];
+            snprintf(probe, sizeof(probe), "%s:/pspemu", all_check[i]);
+            if (sys_does_dir_exist(probe)) found[nf++] = all_check[i];
+        }
+        if (nf == 0) {
+            if (n < MF_MAX_DIRS_PER_SYS) snprintf(s_adr_disp_dirs[n++], 512, "ux0:/pspemu/ISO");
+            if (n < MF_MAX_DIRS_PER_SYS) snprintf(s_adr_disp_dirs[n++], 512, "ux0:/pspemu/PSP/GAME");
+        } else if (nf == 1) {
+            if (n < MF_MAX_DIRS_PER_SYS) snprintf(s_adr_disp_dirs[n++], 512, "%s:/pspemu/ISO", found[0]);
+            if (n < MF_MAX_DIRS_PER_SYS) snprintf(s_adr_disp_dirs[n++], 512, "%s:/pspemu/PSP/GAME", found[0]);
+        } else {
+            for (int i = 0; i < nf && n < MF_MAX_DIRS_PER_SYS; i++) {
+                snprintf(s_adr_disp_dirs[n++], 512, "%s:/pspemu/ISO & PSP/GAME", found[i]);
+            }
+        }
     }
-    return n;
+    s_adr_disp_n = n;
+    s_adr_disp_cached_av = av;
+    int cnt = (n < max_out) ? n : max_out;
+    for (int i = 0; i < cnt; i++) snprintf(out[i], 512, "%s", s_adr_disp_dirs[i]);
+    return cnt;
 }
 static void draw_rom_dir_sys_note(float below_abs_y) {
     int ap = cur_rom_apptype();
@@ -1294,6 +1318,17 @@ static void dcat_confirm_and_apply(void) {
     snprintf(done, sizeof(done), "Applied to %d games.", n);
     mskin_toast_show(done, 2500);
 }
+static const char *const k_drive_parts[6] = { "ux0:", "uma0:", "imc0:", "xmc0:", "grw0:", "ur0:" };
+static bool s_drive_exists[6];
+static bool s_drive_probed = false;
+static void probe_drive_parts(void) {
+    for (int i = 0; i < 6; i++) {
+        char probe[32];
+        snprintf(probe, sizeof(probe), "%s/", k_drive_parts[i]);
+        s_drive_exists[i] = sys_does_dir_exist(probe);
+    }
+    s_drive_probed = true;
+}
 void menus_settings_reset(int menu_id) {
     mskin_dd_close();
     mskin_reset_scroll();
@@ -1302,6 +1337,10 @@ void menus_settings_reset(int menu_id) {
     s_data_confirm = false;
     s_data_msg[0] = '\0';
     s_plugin_msg[0] = '\0';
+    if (menu_id == 9) probe_drive_parts();
+    if (menu_id == 8) s_adr_disp_cached_av = -999;
+    if (menu_id == 2 || menu_id == 3 || menu_id == 38) { s_pin_set_valid = false; s_pin_flow_pending = false; }
+    if (menu_id == 35) s_rtl_cache_valid = false;
     if (menu_id != 32 && menu_id != 35 && s_plugins_dirty) {
         sys_lock_home_button();
         sys_reboot();
@@ -1390,6 +1429,10 @@ static bool handle_sidebar_and_touch(int m) {
                 return true;
             }
         } else if (mskin_side_row_for_menu(m) >= 0 && input_pressed(SCE_CTRL_LEFT)) {
+            int m4_item = s_sel - (page_has_back_row(4) ? 1 : 0);
+            if (m == 4 && g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE && (m4_item == 3 || m4_item == 4)) {
+                return false;
+            }
             int row = mskin_side_row_for_menu(m);
             s_menu2_last = row;
             audio_play_click();
@@ -1921,18 +1964,17 @@ void menus_settings_update(void) {
             }
         }
     } else if (m == 9) {
-        static const char *parts[5] = { "ux0:", "uma0:", "imc0:", "xmc0:", "grw0:" };
-        nav_list(6, 8);
-        if (touched_row >= 0 && touched_row < 6) s_sel = touched_row;
+        nav_list(7, 8);
+        if (touched_row >= 0 && touched_row < 7) s_sel = touched_row;
         if (input_cancel_pressed()) { back_to(8); return; }
         if (input_accept_pressed() || touched_row >= 0) {
             audio_play_click();
             if (s_sel == 0) { back_to(8); return; }
-            snprintf(s_browser_path, sizeof(s_browser_path), "%s/", parts[s_sel - 1]);
+            snprintf(s_browser_path, sizeof(s_browser_path), "%s/", k_drive_parts[s_sel - 1]);
             if (sys_does_dir_exist(s_browser_path)) {
                 g_app.show_menu = 11;
             } else {
-                snprintf(s_not_found_msg, sizeof(s_not_found_msg), "%s", parts[s_sel - 1]);
+                snprintf(s_not_found_msg, sizeof(s_not_found_msg), "%s", k_drive_parts[s_sel - 1]);
                 g_app.show_menu = 10;
                 menus_settings_reset(10);
             }
@@ -2262,7 +2304,18 @@ void menus_settings_update(void) {
             ps_toggle(s_sel);
         }
     } else if (m == 35) {
-        bool installed = plugin_is_enabled(MF_PLUGIN_RETURN);
+        if (!s_rtl_cache_valid) {
+            char cur[32];
+            s_rtl_installed = plugin_is_enabled(MF_PLUGIN_RETURN);
+            s_rtl_on = s_rtl_installed && rtl_get_int("enabled", 1) != 0 && rtl_launchers_has_self();
+            snprintf(s_rtl_skip_lbl, sizeof(s_rtl_skip_lbl), "UP");
+            if (rtl_config_get("skip_button", cur, sizeof(cur)) && cur[0]) snprintf(s_rtl_skip_lbl, sizeof(s_rtl_skip_lbl), "%s", cur);
+            snprintf(s_rtl_delay_lbl, sizeof(s_rtl_delay_lbl), "%d ms", rtl_get_int("return_delay_ms", 1000));
+            s_rtl_boot_on = rtl_config_get("autoboot", cur, sizeof(cur)) && cur[0];
+            s_rtl_input_cancels = (rtl_get_int("input_cancels", 1) != 0);
+            s_rtl_cache_valid = true;
+        }
+        bool installed = s_rtl_installed;
         nav_list(6, 6);
         if (touched_row >= 0 && touched_row < 6) s_sel = touched_row;
         if (input_cancel_pressed()) { back_to(32); return; }
@@ -2345,6 +2398,7 @@ void menus_settings_update(void) {
             } else if (rs == 6) {
                 rtl_cycle_delay(); plugins_sync_reboot_lock();
             }
+            s_rtl_cache_valid = false;
         }
     } else if (m == 36) {
         nav_list(2, 8);
@@ -2382,6 +2436,10 @@ void menus_settings_update(void) {
                 s_data_confirm = false;
                 g_app.cfg.useRetroFlowArt = 1 - g_app.cfg.useRetroFlowArt;
                 config_save();
+                rf_clear_dir_cache();
+                if (g_app.cfg.useRetroFlowArt) {
+                    scanner_backfill_psp_disc_ids();
+                }
                 for (int t = 0; t < 48; t++) {
                     for (int i = 0; i < g_app.by_apptype[t].count; i++) {
                         scanner_resolve_artwork_paths(&g_app.by_apptype[t].items[i]);
@@ -2487,7 +2545,11 @@ void menus_settings_update(void) {
             }
         }
     } else if (m == 38) {
-        bool pin_set = config_hidden_pin_is_set();
+        if (s_pin_flow_pending) {
+            s_pin_set_valid = false;
+            s_pin_flow_pending = false;
+        }
+        bool pin_set = get_cached_pin_set();
         int o = 1;
         int cnt = o + (pin_set ? 4 : 3);
         nav_list(cnt, 8);
@@ -2501,11 +2563,11 @@ void menus_settings_update(void) {
             if (item == 0) {
                 ui_hidden_open_request();
             } else if (!pin_set) {
-                if (item == 1) ui_hidden_pin_set_flow();
+                if (item == 1) { ui_hidden_pin_set_flow(); s_pin_flow_pending = true; }
                 else if (item == 2) { g_app.cfg.hiddenShortcut = 1 - g_app.cfg.hiddenShortcut; config_save(); }
             } else {
-                if (item == 1) ui_hidden_pin_change_flow();
-                else if (item == 2) ui_hidden_pin_remove_flow();
+                if (item == 1) { ui_hidden_pin_change_flow(); s_pin_flow_pending = true; }
+                else if (item == 2) { ui_hidden_pin_remove_flow(); s_pin_flow_pending = true; }
                 else if (item == 3) { g_app.cfg.hiddenShortcut = 1 - g_app.cfg.hiddenShortcut; config_save(); }
             }
         }
@@ -2529,7 +2591,7 @@ static void draw_menu3(bool is_preview, int sel) {
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Edit_category_visibility), NULL, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Edit_collections), NULL, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Edit_collection_visibility), NULL, sel == r, NULL, false); r++;
-    mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Hidden_Games), config_hidden_pin_is_set() ? "PIN" : NULL, sel == r, NULL, false); r++;
+    mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Hidden_Games), get_cached_pin_set() ? "PIN" : NULL, sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Show_missing_covers_colon), on_off(g_app.cfg.showMissingCovers), sel == r, NULL, false); r++;
     if (!is_preview) {
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
@@ -2934,20 +2996,17 @@ void menus_settings_draw(void) {
         }
         mskin_end_page(8, 0, tot);
     } else if (m == 9) {
-        static const char *parts[5] = { "ux0:", "uma0:", "imc0:", "xmc0:", "grw0:" };
-        mskin_begin_page(9, lang_get(LK_Game_directories), s_sel, 6, s_menu2_last, false);
+        if (!s_drive_probed) probe_drive_parts();
+        mskin_begin_page(9, lang_get(LK_Game_directories), s_sel, 7, s_menu2_last, false);
         mskin_draw_row(0, 92.0f, lang_get(LK_Home), NULL, s_sel == 0, NULL, false);
-        for (int i = 0; i < 5; i++) {
-            char probe[32];
-            snprintf(probe, sizeof(probe), "%s/", parts[i]);
-            bool ok = sys_does_dir_exist(probe);
-            mskin_draw_row(i + 1, 139.0f + (float)i * 47.0f, parts[i], NULL, s_sel == i + 1,
-                           g_ui_assets.setting_icon[SET_IC_SCANNING], !ok);
+        for (int i = 0; i < 6; i++) {
+            mskin_draw_row(i + 1, 139.0f + (float)i * 47.0f, k_drive_parts[i], NULL, s_sel == i + 1,
+                           g_ui_assets.setting_icon[SET_IC_SCANNING], !s_drive_exists[i]);
         }
-        draw_rom_dir_sys_note(139.0f + 5.0f * 47.0f + 4.0f);
+        draw_rom_dir_sys_note(139.0f + 6.0f * 47.0f + 4.0f);
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
-        mskin_end_page(8, 0, 6);
+        mskin_end_page(8, 0, 7);
     } else if (m == 10) {
         mskin_begin_page(10, lang_get(LK_Game_directories), s_sel, 2, s_menu2_last, false);
         {
@@ -3284,26 +3343,33 @@ void menus_settings_draw(void) {
             mskin_add_hit((int)bx, (int)by, (int)(bx + bw), (int)(by + bh), PS_APPLY);
         }
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
-        mskin_add_footer(g_ui_assets.btn_x, ps_is_external(s_sel) ? "Open App" : lang_get(LK_Select));
-        if (s_sel == PS_RTL) mskin_add_footer(g_ui_assets.btn_triangle, "Options");
+        mskin_add_footer(g_ui_assets.btn_x, (s_sel == PS_CFG_RTL || s_sel == PS_CFG_VAL) ? "Open App" : lang_get(LK_Select));
+        if (s_sel == PS_RTL || s_sel == PS_CFG_RTL) mskin_add_footer(g_ui_assets.btn_triangle, "Options");
         mskin_end_page(8, 0, PS_COUNT);
     } else if (m == 35) {
-        bool installed = plugin_is_enabled(MF_PLUGIN_RETURN);
-        bool on = installed && rtl_get_int("enabled", 1) != 0 && rtl_launchers_has_self();
-        char cur[32];
-        char skip_lbl[32] = "UP";
-        if (rtl_config_get("skip_button", cur, sizeof(cur)) && cur[0]) snprintf(skip_lbl, sizeof(skip_lbl), "%s", cur);
-        int delay_ms = rtl_get_int("return_delay_ms", 1000);
-        char delay_lbl[32];
-        snprintf(delay_lbl, sizeof(delay_lbl), "%d ms", delay_ms);
-        bool boot_on = rtl_config_get("autoboot", cur, sizeof(cur)) && cur[0];
+        if (!s_rtl_cache_valid) {
+            char cur[32];
+            s_rtl_installed = plugin_is_enabled(MF_PLUGIN_RETURN);
+            s_rtl_on = s_rtl_installed && rtl_get_int("enabled", 1) != 0 && rtl_launchers_has_self();
+            snprintf(s_rtl_skip_lbl, sizeof(s_rtl_skip_lbl), "UP");
+            if (rtl_config_get("skip_button", cur, sizeof(cur)) && cur[0]) snprintf(s_rtl_skip_lbl, sizeof(s_rtl_skip_lbl), "%s", cur);
+            snprintf(s_rtl_delay_lbl, sizeof(s_rtl_delay_lbl), "%d ms", rtl_get_int("return_delay_ms", 1000));
+            s_rtl_boot_on = rtl_config_get("autoboot", cur, sizeof(cur)) && cur[0];
+            s_rtl_input_cancels = (rtl_get_int("input_cancels", 1) != 0);
+            s_rtl_cache_valid = true;
+        }
+        bool installed = s_rtl_installed;
+        bool on = s_rtl_on;
+        const char *skip_lbl = s_rtl_skip_lbl;
+        const char *delay_lbl = s_rtl_delay_lbl;
+        bool boot_on = s_rtl_boot_on;
         bool dim = !installed;
         mskin_begin_page(35, "Return to Launcher", s_sel, 6, s_menu2_last, false);
         mskin_draw_row(0, 92.0f, lang_get(LK_Back_Chevron), NULL, s_sel == 0, NULL, false);
         mskin_draw_row(1, 139.0f, "Return to Launcher", on ? lang_get(LK_On) : lang_get(LK_Off), s_sel == 1, NULL, false);
         mskin_draw_row(2, 186.0f, "Open at startup", boot_on ? lang_get(LK_On) : lang_get(LK_Off), s_sel == 2, NULL, dim);
         mskin_draw_row(3, 233.0f, "Skip button", skip_lbl, s_sel == 3, NULL, dim);
-        mskin_draw_row(4, 280.0f, "Touch or press cancels", rtl_get_int("input_cancels", 1) ? lang_get(LK_On) : lang_get(LK_Off), s_sel == 4, NULL, dim);
+        mskin_draw_row(4, 280.0f, "Touch or press cancels", s_rtl_input_cancels ? lang_get(LK_On) : lang_get(LK_Off), s_sel == 4, NULL, dim);
         mskin_draw_row(5, 327.0f, "Return delay", delay_lbl, s_sel == 5, NULL, dim);
         {
             float rx0, rx1; mskin_content_x(&rx0, &rx1);
@@ -3382,7 +3448,7 @@ void menus_settings_draw(void) {
         mskin_add_footer(g_ui_assets.btn_square, "Delete");
         mskin_end_page(8, 0, s_bak_count + 1);
     } else if (m == 38) {
-        bool pin_set = config_hidden_pin_is_set();
+        bool pin_set = get_cached_pin_set();
         int cnt = 1 + (pin_set ? 4 : 3);
         if (s_sel >= cnt) s_sel = cnt - 1;
         mskin_begin_page(38, lang_get(LK_Hidden_Games), s_sel, cnt, s_menu2_last, false);

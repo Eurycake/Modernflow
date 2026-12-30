@@ -2,6 +2,7 @@
 #include "core/cache.h"
 #include "core/config.h"
 #include "core/systems.h"
+#include "scanner/scanner.h"
 #include "platform/vita_sys.h"
 #include "platform/vita_input.h"
 #include "ui/ui_common.h"
@@ -233,7 +234,7 @@ static bool rf_find_in_root(const char *root, const GameEntry *g, char *out, siz
     if (g->app_type >= 0 && g->app_type <= 3) subs[nsub++] = "";
     if (nsub == 0) return false;
 
-    char san_title[256], stem[256];
+    char san_title[256], stem[256], alt_id[32];
     rf_sanitize(g->apptitle[0] ? g->apptitle : g->name, san_title, sizeof(san_title));
     stem[0] = '\0';
     if (g->game_path[0]) {
@@ -243,12 +244,27 @@ static bool rf_find_in_root(const char *root, const GameEntry *g, char *out, siz
         char *dot = strrchr(stem, '.');
         if (dot && dot != stem) *dot = '\0';
     }
+    alt_id[0] = '\0';
+    if (g->app_type == 2 || g->app_type == 3) {
+        size_t nlen = strlen(g->name);
+        if (nlen == 9) {
+            bool ok = true;
+            for (int k = 0; k < 4; k++) if (!isalpha((unsigned char)g->name[k])) ok = false;
+            for (int k = 4; k < 9; k++) if (!isdigit((unsigned char)g->name[k])) ok = false;
+            if (ok) snprintf(alt_id, sizeof(alt_id), "%.4s-%s", g->name, g->name + 4);
+        } else if (nlen == 10 && g->name[4] == '-') {
+            bool ok = true;
+            for (int k = 0; k < 4; k++) if (!isalpha((unsigned char)g->name[k])) ok = false;
+            for (int k = 5; k < 10; k++) if (!isdigit((unsigned char)g->name[k])) ok = false;
+            if (ok) snprintf(alt_id, sizeof(alt_id), "%.4s%s", g->name, g->name + 5);
+        }
+    }
 
-    const char *cands[4] = { g->name, san_title, g->name_title_search, stem };
+    const char *cands[5] = { g->name, san_title, g->name_title_search, stem, alt_id };
     static const char *const exts[2] = { ".png", ".jpg" };
     char probe[512];
     for (int s = 0; s < nsub; s++) {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             if (rf_cand_dup(cands, i)) continue;
             for (int e = 0; e < 2; e++) {
                 if (subs[s][0]) snprintf(probe, sizeof(probe), "%s/%s/%s%s", root, subs[s], cands[i], exts[e]);
@@ -315,13 +331,228 @@ bool rf_find_bg(const GameEntry *g, char *out, size_t max_len) {
     return rf_find_in_root(MF_RETROFLOW_DIR "/BACKGROUNDS", g, out, max_len);
 }
 
-static GameEntry *find_game_by_key_or_name(const char *token) {
-    if (!token || !token[0]) return NULL;
-    for (int i = 0; i < g_app.all_games.count; i++) {
-        GameEntry *g = &g_app.all_games.items[i];
-        if (strcmp(g->name, token) == 0 || strcasecmp(g->apptitle, token) == 0) return g;
+static bool rf_eq_id_ci(const char *a, const char *b) {
+    if (!a || !b || !a[0] || !b[0]) return false;
+    if (strcasecmp(a, b) == 0) return true;
+    char na[64], nb[64];
+    size_t ia = 0, ib = 0;
+    for (size_t i = 0; a[i] && ia + 1 < sizeof(na); i++) {
+        if (a[i] != '-') na[ia++] = (char)tolower((unsigned char)a[i]);
+    }
+    for (size_t i = 0; b[i] && ib + 1 < sizeof(nb); i++) {
+        if (b[i] != '-') nb[ib++] = (char)tolower((unsigned char)b[i]);
+    }
+    na[ia] = '\0';
+    nb[ib] = '\0';
+    return ia == 9 && ib == 9 && strcmp(na, nb) == 0;
+}
+
+static void rf_path_stem(const char *p, char *out, size_t max_len) {
+    out[0] = '\0';
+    if (!p || !p[0]) return;
+    const char *slash = strrchr(p, '/');
+    const char *base = slash ? (slash + 1) : p;
+    snprintf(out, max_len, "%s", base);
+    char *dot = strrchr(out, '.');
+    if (dot && dot != out) *dot = '\0';
+}
+
+static GameEntry *find_game_match(const char *path, const char *name, const char *title) {
+    if (path && path[0]) {
+        for (int i = 0; i < g_app.all_games.count; i++) {
+            GameEntry *g = &g_app.all_games.items[i];
+            if (g->game_path[0] && strcasecmp(g->game_path, path) == 0) return g;
+        }
+    }
+    if (name && name[0]) {
+        for (int i = 0; i < g_app.all_games.count; i++) {
+            GameEntry *g = &g_app.all_games.items[i];
+            if (rf_eq_id_ci(g->name, name)) return g;
+        }
+        char tok_stem[256];
+        rf_path_stem(name, tok_stem, sizeof(tok_stem));
+        for (int i = 0; i < g_app.all_games.count; i++) {
+            GameEntry *g = &g_app.all_games.items[i];
+            if (!g->game_path[0]) continue;
+            char g_stem[256];
+            rf_path_stem(g->game_path, g_stem, sizeof(g_stem));
+            if (g_stem[0] && (strcasecmp(g_stem, name) == 0 ||
+                              (tok_stem[0] && strcasecmp(g_stem, tok_stem) == 0))) {
+                return g;
+            }
+        }
+    }
+    if (title && title[0]) {
+        for (int i = 0; i < g_app.all_games.count; i++) {
+            GameEntry *g = &g_app.all_games.items[i];
+            if (g->apptitle[0] && strcasecmp(g->apptitle, title) == 0) return g;
+        }
+    }
+    if (name && name[0]) {
+        for (int i = 0; i < g_app.all_games.count; i++) {
+            GameEntry *g = &g_app.all_games.items[i];
+            if (g->apptitle[0] && strcasecmp(g->apptitle, name) == 0) return g;
+        }
     }
     return NULL;
+}
+
+typedef void (*RfLuaEntryCb)(const char *name, const char *title, const char *game_path, void *ud);
+
+static void rf_unescape_copy(const char *src, const char *end, char *dst, size_t max_len) {
+    size_t j = 0;
+    for (const char *p = src; p < end && j + 1 < max_len; p++) {
+        if (*p == '\\' && p + 1 < end) {
+            p++;
+            if (*p == 'n') dst[j++] = ' ';
+            else if (*p == 'r' || *p == 't') continue;
+            else dst[j++] = *p;
+        } else {
+            dst[j++] = *p;
+        }
+    }
+    dst[j] = '\0';
+}
+
+static int rf_parse_lua_entries(const char *buf, RfLuaEntryCb cb, void *ud) {
+    if (!buf || !cb) return 0;
+    int items_seen = 0;
+    int depth = 0;
+    bool in_quote = false;
+    bool in_item = false;
+    char cur_name[256] = "", cur_title[256] = "", cur_path[512] = "";
+    const char *p = buf;
+    while (*p) {
+        const char *eol = strchr(p, '\n');
+        size_t llen = eol ? (size_t)(eol - p) : strlen(p);
+        const char *lend = p + llen;
+        in_quote = false;
+        for (const char *c = p; c < lend; c++) {
+            if (*c == '\\' && in_quote && c + 1 < lend) { c++; continue; }
+            if (*c == '"') { in_quote = !in_quote; continue; }
+            if (in_quote) continue;
+            if (*c == '{') {
+                depth++;
+                if (depth == 2) {
+                    in_item = true;
+                    cur_name[0] = '\0';
+                    cur_title[0] = '\0';
+                    cur_path[0] = '\0';
+                }
+            } else if (*c == '}') {
+                if (depth == 2 && in_item) {
+                    if (cur_name[0] || cur_title[0] || cur_path[0]) {
+                        items_seen++;
+                        cb(cur_name, cur_title, cur_path, ud);
+                    }
+                    in_item = false;
+                }
+                if (depth > 0) depth--;
+            }
+        }
+        if (in_item) {
+            const char *eq = memchr(p, '=', llen);
+            if (eq) {
+                const char *ks = p;
+                while (ks < eq && (*ks == ' ' || *ks == '\t' || *ks == '[' || *ks == '"')) ks++;
+                const char *ke = eq;
+                while (ke > ks && (ke[-1] == ' ' || ke[-1] == '\t' || ke[-1] == ']' || ke[-1] == '"')) ke--;
+                char key[64];
+                size_t klen = (size_t)(ke - ks);
+                if (klen > 0 && klen < sizeof(key)) {
+                    memcpy(key, ks, klen);
+                    key[klen] = '\0';
+                    const char *vs = eq + 1;
+                    while (vs < lend && (*vs == ' ' || *vs == '\t')) vs++;
+                    if (vs < lend && *vs == '"') {
+                        vs++;
+                        const char *ve = vs;
+                        while (ve < lend) {
+                            if (*ve == '\\' && ve + 1 < lend) { ve += 2; continue; }
+                            if (*ve == '"') break;
+                            ve++;
+                        }
+                        if (strcasecmp(key, "name") == 0 || strcasecmp(key, "titleid") == 0) {
+                            if (!cur_name[0] || strcasecmp(key, "name") == 0) {
+                                rf_unescape_copy(vs, ve, cur_name, sizeof(cur_name));
+                            }
+                        } else if (strcasecmp(key, "title") == 0 || strcasecmp(key, "apptitle") == 0) {
+                            if (!cur_title[0] || strcasecmp(key, "title") == 0) {
+                                rf_unescape_copy(vs, ve, cur_title, sizeof(cur_title));
+                            }
+                        } else if (strcasecmp(key, "game_path") == 0 || strcasecmp(key, "path") == 0) {
+                            if (!cur_path[0] || strcasecmp(key, "game_path") == 0) {
+                                rf_unescape_copy(vs, ve, cur_path, sizeof(cur_path));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!eol) break;
+        p = eol + 1;
+    }
+    return items_seen;
+}
+
+typedef struct {
+    const char *col_name;
+    int cidx;
+    int added;
+} RfColImportCtx;
+
+static void rf_col_entry_cb(const char *name, const char *title, const char *game_path, void *ud) {
+    RfColImportCtx *ctx = (RfColImportCtx *)ud;
+    GameEntry *g = find_game_match(game_path, name, title);
+    if (!g) return;
+    if (ctx->cidx < 0) {
+        for (int c = 0; c < g_app.collection_count; c++) {
+            if (strcasecmp(g_app.collections[c].display_name, ctx->col_name) == 0) {
+                ctx->cidx = c;
+                break;
+            }
+        }
+        if (ctx->cidx < 0) ctx->cidx = cache_create_collection(ctx->col_name);
+        if (ctx->cidx < 0) return;
+    }
+    if (!cache_is_in_collection(ctx->cidx, g)) {
+        cache_add_to_collection_deferred(ctx->cidx, g);
+        ctx->added++;
+    }
+}
+
+typedef struct {
+    int imported;
+} RfRenameImportCtx;
+
+static void rf_rename_entry_cb(const char *name, const char *title, const char *game_path, void *ud) {
+    RfRenameImportCtx *ctx = (RfRenameImportCtx *)ud;
+    if (!title || !title[0]) return;
+    GameEntry *g = find_game_match(game_path, name, NULL);
+    if (!g) return;
+    if (!cache_original_title(g) && strcmp(g->apptitle, title) != 0) {
+        cache_set_renamed_game_deferred(g, title);
+        ctx->imported++;
+    }
+}
+
+static void rf_col_display_name(const char *filename, char *out, size_t max_len) {
+    out[0] = '\0';
+    const char *ext = strrchr(filename, '.');
+    size_t nlen = ext ? (size_t)(ext - filename) : strlen(filename);
+    if (nlen == 0 || nlen >= max_len) return;
+    char tmp[128];
+    if (nlen >= sizeof(tmp)) nlen = sizeof(tmp) - 1;
+    memcpy(tmp, filename, nlen);
+    tmp[nlen] = '\0';
+    const char *s = tmp;
+    if (strncasecmp(s, "Collection_", 11) == 0) s += 11;
+    size_t j = 0;
+    for (; s[j] && j + 1 < max_len; j++) {
+        out[j] = (s[j] == '_') ? ' ' : s[j];
+    }
+    out[j] = '\0';
+    rf_trim(out);
 }
 
 static bool copy_file_if_missing(const char *src, const char *dst) {
@@ -379,6 +610,7 @@ int rf_import_data(char *summary, size_t cap) {
         if (summary && cap > 0) snprintf(summary, cap, "RetroFlow folder not found at ux0:/data/RetroFlow/.");
         return 0;
     }
+    scanner_backfill_psp_disc_ids();
     int imp_favs = 0, imp_cols = 0, imp_renames = 0, imp_dirs = 0;
 
     {
@@ -391,7 +623,7 @@ int rf_import_data(char *summary, size_t cap) {
                 if (eol) *eol = '\0';
                 rf_trim(p);
                 if (p[0] && !config_is_favorite(p)) {
-                    config_set_favorite(p, true);
+                    config_set_favorite_deferred(p, true);
                     imp_favs++;
                 }
                 if (!eol) break;
@@ -407,45 +639,36 @@ int rf_import_data(char *summary, size_t cap) {
         int n = sys_list_dir(MF_RETROFLOW_DIR "/COLLECTIONS", &ents);
         for (int i = 0; i < n; i++) {
             if (ents[i].is_dir) continue;
+            if (ents[i].name[0] == '.' || strcasecmp(ents[i].name, "Thumbs.db") == 0) continue;
             const char *ext = strrchr(ents[i].name, '.');
-            if (!ext || (strcasecmp(ext, ".dat") != 0 && strcasecmp(ext, ".txt") != 0)) continue;
+            if (!ext) continue;
+            bool is_lua = (strcasecmp(ext, ".lua") == 0);
+            bool is_txt = (strcasecmp(ext, ".dat") == 0 || strcasecmp(ext, ".txt") == 0);
+            if (!is_lua && !is_txt) continue;
             char col_name[128];
-            size_t nlen = (size_t)(ext - ents[i].name);
-            if (nlen == 0 || nlen >= sizeof(col_name)) continue;
-            memcpy(col_name, ents[i].name, nlen);
-            col_name[nlen] = '\0';
-            int cidx = -1;
-            for (int c = 0; c < g_app.collection_count; c++) {
-                if (strcasecmp(g_app.collections[c].display_name, col_name) == 0) {
-                    cidx = c;
-                    break;
-                }
-            }
-            if (cidx < 0) cidx = cache_create_collection(col_name);
-            if (cidx < 0) continue;
+            rf_col_display_name(ents[i].name, col_name, sizeof(col_name));
+            if (!col_name[0]) continue;
             char path[512];
             snprintf(path, sizeof(path), "%s/COLLECTIONS/%s", MF_RETROFLOW_DIR, ents[i].name);
             size_t sz = 0;
             char *buf = (char *)sys_read_file_all(path, &sz);
             if (buf && sz > 0) {
-                int added_here = 0;
-                char *p = buf;
-                while (*p) {
-                    char *eol = strchr(p, '\n');
-                    if (eol) *eol = '\0';
-                    rf_trim(p);
-                    if (p[0]) {
-                        GameEntry *g = find_game_by_key_or_name(p);
-                        if (g && !cache_is_in_collection(cidx, g)) {
-                            cache_add_to_collection(cidx, g);
-                            added_here++;
-                        }
+                RfColImportCtx cctx = { col_name, -1, 0 };
+                if (is_lua) {
+                    rf_parse_lua_entries(buf, rf_col_entry_cb, &cctx);
+                } else {
+                    char *p = buf;
+                    while (*p) {
+                        char *eol = strchr(p, '\n');
+                        if (eol) *eol = '\0';
+                        rf_trim(p);
+                        if (p[0]) rf_col_entry_cb(p, p, NULL, &cctx);
+                        if (!eol) break;
+                        p = eol + 1;
                     }
-                    if (!eol) break;
-                    p = eol + 1;
                 }
-                if (added_here > 0) {
-                    cache_save_collection(cidx);
+                if (cctx.cidx >= 0 && cctx.added > 0) {
+                    cache_save_collection(cctx.cidx);
                     imp_cols++;
                 }
             }
@@ -464,23 +687,30 @@ int rf_import_data(char *summary, size_t cap) {
             size_t sz = 0;
             char *buf = (char *)sys_read_file_all(k_ren[f], &sz);
             if (!buf || sz == 0) { free(buf); continue; }
-            char *p = buf;
-            while (*p) {
-                char *eol = strchr(p, '\n');
-                if (eol) *eol = '\0';
-                char k[256], v[256];
-                if (parse_lua_kv(p, k, sizeof(k), v, sizeof(v))) {
-                    GameEntry *g = find_game_by_key_or_name(k);
-                    if (g && !cache_original_title(g)) {
-                        cache_set_renamed_game(g, v);
-                        imp_renames++;
+            RfRenameImportCtx rctx = { 0 };
+            int nested = (strchr(buf, '{') != NULL) ? rf_parse_lua_entries(buf, rf_rename_entry_cb, &rctx) : 0;
+            if (nested > 0) {
+                imp_renames += rctx.imported;
+            } else {
+                char *p = buf;
+                while (*p) {
+                    char *eol = strchr(p, '\n');
+                    if (eol) *eol = '\0';
+                    char k[256], v[256];
+                    if (parse_lua_kv(p, k, sizeof(k), v, sizeof(v))) {
+                        GameEntry *g = find_game_match(NULL, k, NULL);
+                        if (g && !cache_original_title(g) && strcmp(g->apptitle, v) != 0) {
+                            cache_set_renamed_game_deferred(g, v);
+                            imp_renames++;
+                        }
                     }
+                    if (!eol) break;
+                    p = eol + 1;
                 }
-                if (!eol) break;
-                p = eol + 1;
             }
             free(buf);
         }
+        if (imp_renames > 0) cache_flush_renamed_games();
     }
 
     {
@@ -498,10 +728,8 @@ int rf_import_data(char *summary, size_t cap) {
                 if (eol) *eol = '\0';
                 char k[128], v[512];
                 if (parse_lua_kv(p, k, sizeof(k), v, sizeof(v))) {
-                    const char *cur = sys_get_rom_dir(k);
-                    if ((!cur || !cur[0]) && sys_does_dir_exist(v)) {
-                        sys_set_rom_dir(k, v);
-                        imp_dirs++;
+                    if (v[0] && sys_does_dir_exist(v)) {
+                        if (sys_add_rom_dir(k, v)) imp_dirs++;
                     }
                 }
                 if (!eol) break;
@@ -532,6 +760,7 @@ int rf_import_data(char *summary, size_t cap) {
 
 int rf_copy_art_to_modernflow(void) {
     if (!rf_is_installed()) return 0;
+    scanner_backfill_psp_disc_ids();
     int saved_flag = g_app.cfg.useRetroFlowArt;
     g_app.cfg.useRetroFlowArt = 1;
     int copied = 0;
@@ -549,8 +778,14 @@ int rf_copy_art_to_modernflow(void) {
         if (!san[0]) snprintf(san, sizeof(san), "%s", g->name);
         if (g->cover_path_local[0] && rf_find_cover(g, src, sizeof(src))) {
             const char *ext = strrchr(src, '.');
+            const char *dst_base = san;
+            if ((g->app_type == 1 || g->app_type == 2) && g->name[0]) {
+                char src_stem[256];
+                rf_path_stem(src, src_stem, sizeof(src_stem));
+                if (rf_eq_id_ci(src_stem, g->name)) dst_base = g->name;
+            }
             sys_create_dir_recursive(g->cover_path_local);
-            snprintf(dst, sizeof(dst), "%s%s%s", g->cover_path_local, san, ext ? ext : ".png");
+            snprintf(dst, sizeof(dst), "%s%s%s", g->cover_path_local, dst_base, ext ? ext : ".png");
             if (copy_file_if_missing(src, dst)) copied++;
         }
         if (g->snap_path_local[0] && rf_find_bg(g, src, sizeof(src))) {

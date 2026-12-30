@@ -63,6 +63,9 @@ static float s_cart_idle_dir = 1.0f;
 static uint32_t s_wobble_rng = 0x13572468u;
 static float s_wobble_px = 1.0f, s_wobble_py = 1.0f, s_wobble_dx = 0.0f, s_wobble_dy = 1.0f;
 static float s_wobble_prev_tgt = -999.0f;
+static char s_ct_pt_name[256] = "";
+static bool s_ct_pt_ok = false;
+static char s_ct_pt_str[48] = "";
 static UiHitRect s_rec_lbl_hit = {0};
 static int s_nsw_hold_dir = 0;
 static uint64_t s_nsw_hold_t0 = 0;
@@ -111,6 +114,9 @@ void view_cartridge_reset(void) {
     s_cart_idle_dir = 1.0f;
     s_cart_insert_active = false;
     s_cart_insert_t = 0.0f;
+    s_ct_pt_name[0] = '\0';
+    s_ct_pt_ok = false;
+    s_ct_pt_str[0] = '\0';
     g_ui.nsw_veil_t = (g_app.cfg.ps5ViewStyle == VIEW_NSWISH) ? 1.0f : 0.0f;
     ui_fling_reset();
 }
@@ -825,6 +831,10 @@ void view_cartridge_draw(void) {
         }
     }
     if (total < 1) {
+        g_ui.tile_hit_count = 0;
+        memset(g_ui.pill_hits, 0, sizeof(g_ui.pill_hits));
+        memset(&s_ct_prev, 0, sizeof(s_ct_prev));
+        memset(&s_ct_next, 0, sizeof(s_ct_next));
         if (is_cart) draw_cart_top();
         else draw_nsw_top_bar();
         gfx_draw_text_center(SCREEN_W * 0.5f, 240, 22, ui_text_muted(), lang_get(LK_Search_No_Results));
@@ -907,6 +917,7 @@ void view_cartridge_draw(void) {
             }
             g_ui.target += (float)dd;
             g_ui.prev_p = nav_p;
+            g_ui.settle = 0;
         }
         if ((int)g_ui.nsw_hoff > hmax) {
             g_ui.target += g_ui.nsw_hoff - (float)hmax;
@@ -1170,7 +1181,15 @@ void view_cartridge_draw(void) {
     const char *title = virtual_selected ? lang_get(LK_All_Software) : sel_game->apptitle;
     const SystemDef *sdef = sys_def_by_apptype(sel_game->app_type);
     const char *sysname = sdef ? cat_get_label(apptype_to_showcat(sel_game->app_type)) : "";
-    char pt[48] = ""; bool has_pt = plugin_get_playtime(sel_game->name, pt, sizeof(pt)) && pt[0];
+    bool has_pt = false;
+    if (s_ct_pt_name[0] && strcmp(s_ct_pt_name, sel_game->name) == 0) {
+        has_pt = s_ct_pt_ok;
+    } else if (g_ui.settle >= 10) {
+        snprintf(s_ct_pt_name, sizeof(s_ct_pt_name), "%s", sel_game->name);
+        s_ct_pt_ok = plugin_get_playtime(sel_game->name, s_ct_pt_str, sizeof(s_ct_pt_str)) && s_ct_pt_str[0];
+        has_pt = s_ct_pt_ok;
+    }
+    const char *pt = has_pt ? s_ct_pt_str : "";
     bool rec_open = (!is_cart && g_ui.nsw_focus == 1 && g_app.recently_played.count > 0);
     if (is_cart) g_ui.recent_hit_count = 0;
     if (is_cart) {
@@ -1475,8 +1494,12 @@ void view_cartridge_update(void) {
         const InputState *in_m = input_get();
         if (in_m->touch_just_pressed) {
             if (in_m->touch_x < 324) {
-                int row = (in_m->touch_y - 72) / 46;
-                if (row >= 0 && row < 9) { s_ct_menu_sel = row; ct_menu_activate(row); }
+                if (in_m->touch_y < 68) {
+                    g_ui.store_open = false;
+                } else if (in_m->touch_y >= 72) {
+                    int row = (in_m->touch_y - 72) / 46;
+                    if (row >= 0 && row < 9) { s_ct_menu_sel = row; ct_menu_activate(row); }
+                }
             } else {
                 g_ui.store_open = false;
             }
@@ -1633,9 +1656,10 @@ void view_cartridge_update(void) {
                     return;
                 }
             }
-            for (int i = 0; i < g_ui.tile_hit_count; i++) {
+            for (int i = g_ui.tile_hit_count - 1; i >= 0; i--) {
                 if (hit_rect(&g_ui.tile_hits[i], tx, ty)) {
                     int tidx = g_ui.tile_hits[i].val;
+                    if (seq_total < 1) return;
                     int l = is_cart ? (((tidx - 1) % seq_total + seq_total) % seq_total + 1) : tidx;
                     if (l < 1 || l > seq_total) return;
                     bool is_all = (!is_cart && l == total + 1);

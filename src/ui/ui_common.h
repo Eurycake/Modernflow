@@ -322,7 +322,36 @@ typedef struct {
     unsigned int warn_text;
     int radius;
 } UiPopupPalette;
+#define UI_DIM_PAD_X        24.0f
+#define UI_DIM_PAD_Y        24.0f
+#define UI_DIM_PAD_IN       16.0f
+#define UI_DIM_GAP_SM        8.0f
+#define UI_DIM_GAP_MD       16.0f
+#define UI_DIM_HDR_H        56.0f
+#define UI_DIM_HDR_SUB_H    76.0f
+#define UI_DIM_FOOT_H       48.0f
+#define UI_DIM_CTRL_H       44.0f
+#define UI_DIM_ROW2_H       52.0f
+
+int ui_concentric_radius(int outer_r, float inset, int min_r);
+bool ui_modal_uses_bottom_bar(void);
 void ui_popup_palette(UiPopupPalette *out);
+unsigned int ui_contrast_fg(unsigned int bg_rgba);
+float ui_theme_open_anim(uint64_t open_ms, float *out_sc, float *out_dy);
+float ui_btn_hint_icon_width(const vita2d_texture *ic, float h);
+void ui_draw_btn_hint_icon(const vita2d_texture *ic, float x, float y, float h,
+                           unsigned int ink_col, unsigned int bg_col, float alpha);
+void ui_theme_draw_modal_panel(float px, float py, float pw, float ph, const UiPopupPalette *p, float alpha);
+void ui_theme_draw_modal_header(float px, float py, float pw, const char *title, const char *subtitle,
+                                const UiPopupPalette *p, float alpha);
+void ui_theme_draw_item_bg(float x, float y, float w, float h, bool is_action_btn,
+                           const UiPopupPalette *p, float alpha);
+void ui_theme_draw_focus_overlay(float x, float y, float w, float h, bool is_action_btn,
+                                 const UiPopupPalette *p, float alpha);
+unsigned int ui_theme_focus_text_color(const UiPopupPalette *p);
+void ui_theme_draw_modal_footer(float px, float py, float pw, float ph,
+                                vita2d_texture *const *icons, const char *const *labels,
+                                int count, const UiPopupPalette *p, float alpha);
 void ui_draw_pill_hint_bar(float cx, float pill_y, float pill_h,
                            vita2d_texture *const *icons, const char *const *labels,
                            int count, const UiPopupPalette *p, float alpha);
@@ -378,6 +407,9 @@ float ui_ease_in_out_cubic(float t);
 unsigned int ui_alpha_mul(unsigned int col, float alpha);
 bool ui_hint_is_pressed(const vita2d_texture *icon);
 float ui_press_scale(bool active);
+float ui_glide_alpha(float speed);
+void ui_glide_rect_ex(float *sx, float *sy, float *sw, float *sh,
+                      float tx, float ty, float tw, float th, float speed);
 void ui_glide_rect(float *sx, float *sy, float *sw, float *sh, float tx, float ty, float tw, float th);
 void ui_music_scan_and_start(void);
 void ui_music_tick(void);

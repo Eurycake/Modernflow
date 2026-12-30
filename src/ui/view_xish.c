@@ -36,8 +36,11 @@
 #define XB_CAT_PITCH  60.0f
 static UiHitRect s_strip_hits[6];
 static float s_hint_left = 660.0f;
-static const GameEntry *s_xb_size_file = NULL;
+static char s_xb_size_path[512] = "";
 static char s_xb_size_str[32] = "-";
+static char s_xb_pt_name[256] = "";
+static bool s_xb_pt_ok = false;
+static char s_xb_pt_str[48] = "";
 static int      s_xb_hold_dir = 0;
 static uint64_t s_xb_hold_t0 = 0;
 static uint64_t s_xb_hold_next = 0;
@@ -56,6 +59,8 @@ void view_xish_reset(void) {
     g_ui.xg_strip_focus = false;
     g_ui.xg_strip_sel = 1;
     g_ui.xish_veil_t = (g_app.cfg.ps5ViewStyle == VIEW_XISH) ? 1.0f : 0.0f;
+    s_xb_size_path[0] = '\0';
+    s_xb_pt_name[0] = '\0';
     ui_fling_reset();
 }
 static bool hit_rect(const UiHitRect *r, float px, float py) {
@@ -63,9 +68,9 @@ static bool hit_rect(const UiHitRect *r, float px, float py) {
 }
 static const char *xb_cached_size(const GameEntry *g) {
     if (!g) return "-";
-    if (s_xb_size_file == g) return s_xb_size_str;
+    if (s_xb_size_path[0] && strcmp(s_xb_size_path, g->game_path) == 0) return s_xb_size_str;
     if (g_ui.settle < 25) return "...";
-    s_xb_size_file = g;
+    snprintf(s_xb_size_path, sizeof(s_xb_size_path), "%s", g->game_path);
     if (!g->game_path[0]) { snprintf(s_xb_size_str, sizeof(s_xb_size_str), "-"); return s_xb_size_str; }
     int64_t bytes = sys_file_size(g->game_path);
     if (bytes <= 0 && g->is_directory) {
@@ -312,8 +317,21 @@ static float xish_cat_block_right(void) {
     return XB_LEFT + XB_CATL_KW + 10.0f + (float)lw + 10.0f + XB_CATL_KW + 12.0f;
 }
 static void draw_xbox_cats(void) {
-    UiGridTab tabs[64];
-    int n = ui_carousel_get_tabs(tabs, 64);
+    static UiGridTab s_tabs[64];
+    static int s_ntabs = 0;
+    static uint32_t s_tabs_rev = 0xFFFFFFFFu;
+    static uint32_t s_tabs_col_sig = 0xFFFFFFFFu;
+    uint32_t col_sig = (uint32_t)g_app.collection_count;
+    for (int i = 0; i < g_app.collection_count; i++) {
+        col_sig = col_sig * 31u + (uint32_t)(g_app.collections[i].games.count > 0 ? 1u : 0u);
+    }
+    if (s_tabs_rev != g_tab_vis_rev || s_tabs_col_sig != col_sig) {
+        s_ntabs = ui_carousel_get_tabs(s_tabs, 64);
+        s_tabs_rev = g_tab_vis_rev;
+        s_tabs_col_sig = col_sig;
+    }
+    UiGridTab *tabs = s_tabs;
+    int n = s_ntabs;
     g_ui.cat_hit_count = 0;
     int cur = 0;
     for (int i = 0; i < n; i++) {
@@ -609,18 +627,24 @@ void view_xish_draw(void) {
     }
     draw_xbox_hints(row_active);
     const GameEntry *shown = focused ? focused : &def->items[p - 1];
-    char pt[48] = "";
-    bool has_pt = plugin_get_playtime(shown->name, pt, sizeof(pt)) && pt[0];
+    bool has_pt = false;
+    if (s_xb_pt_name[0] && strcmp(s_xb_pt_name, shown->name) == 0) {
+        has_pt = s_xb_pt_ok;
+    } else if (g_ui.settle >= 10) {
+        snprintf(s_xb_pt_name, sizeof(s_xb_pt_name), "%s", shown->name);
+        s_xb_pt_ok = plugin_get_playtime(shown->name, s_xb_pt_str, sizeof(s_xb_pt_str)) && s_xb_pt_str[0];
+        has_pt = s_xb_pt_ok;
+    }
     char info[384];
     if (g_ui.xbox_focus == 1) {
         snprintf(info, sizeof(info), "%s | %s%s%s | %s",
                  shown->apptitle, shown->name,
-                 has_pt ? " | Playtime " : "", has_pt ? pt : "",
+                 has_pt ? " | Playtime " : "", has_pt ? s_xb_pt_str : "",
                  lang_get(LK_Recently_Played));
     } else {
         snprintf(info, sizeof(info), "%s | %s%s%s | %s | %d / %d",
                  shown->apptitle, shown->name,
-                 has_pt ? " | Playtime " : "", has_pt ? pt : "",
+                 has_pt ? " | Playtime " : "", has_pt ? s_xb_pt_str : "",
                  xb_cached_size(shown), p, total);
     }
     if (config_show_info_get(shown)) {
@@ -651,6 +675,7 @@ static void xbox_nav(int dir) {
     }
     g_app.selected_index = np - 1;
     g_ui.prev_p = np;
+    g_ui.settle = 0;
 }
 static void activate_strip(int i) {
     if (i == 1) {
@@ -793,6 +818,7 @@ void view_xish_update(void) {
                         }
                         g_app.selected_index = l;
                         g_ui.prev_p = l + 1;
+                        g_ui.settle = 0;
                         audio_play_click();
                     }
                     return;

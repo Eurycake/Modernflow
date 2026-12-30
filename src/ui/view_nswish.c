@@ -642,6 +642,11 @@ void view_nswish_draw(void) {
     float yoff = (g_ui.nsw_focus == 1) ? -124.0f : 0.0f;
     float cyoff = (g_ui.nsw_focus == 1) ? (is_cart ? -89.0f : yoff) : (yoff + (is_cart ? 7.0f : -24.0f));
     if (total < 1) {
+        g_ui.tile_hit_count = 0;
+        g_ui.cat_hit_count = 0;
+        g_ui.recent_hit_count = 0;
+        memset(g_ui.pill_hits, 0, sizeof(g_ui.pill_hits));
+        memset(&s_rec_lbl_hit, 0, sizeof(s_rec_lbl_hit));
         if (is_cart) draw_cart_top();
         else draw_nsw_top_bar();
         gfx_draw_text_center(SCREEN_W * 0.5f, 240, 22, ui_text_muted(), lang_get(LK_Search_No_Results));
@@ -941,6 +946,8 @@ void view_nswish_draw(void) {
     const char *sysname = sdef ? cat_get_label(apptype_to_showcat(sel_game->app_type)) : "";
     char pt[48] = ""; bool has_pt = plugin_get_playtime(sel_game->name, pt, sizeof(pt)) && pt[0];
     bool rec_open = (g_ui.nsw_focus == 1 && g_app.recently_played.count > 0);
+    g_ui.cat_hit_count = 0;
+    g_ui.recent_hit_count = 0;
     if (is_cart) {
         draw_cart_top();
         g_ui.pill_hits[1] = g_ui.pill_hits[2] = g_ui.pill_hits[3] = g_ui.pill_hits[4] = (UiHitRect){0, 0, 0, 0, 0};
@@ -1023,7 +1030,7 @@ void view_nswish_draw(void) {
                 } else if (c == -4) {
                     g_ui.top_media_hit = (UiHitRect){(int)x1, (int)cy0, (int)(x1 + 60), (int)(cy0 + 60), -4};
                 }
-                float csc = (sel_c && g_ui.nsw_focus == 1 && input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) ? 0.97f : 1.0f;
+                float csc = (sel_c && g_ui.nsw_focus == 2 && input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) ? 0.97f : 1.0f;
                 float csz = 60.0f * csc, coff = (60.0f - csz) * 0.5f;
                 float cxp = x1 + coff, cyp = cy0 + coff;
                 ui_ps5_round_rect(cxp, cyp, cxp + csz, cyp + csz, (int)(30.0f * csc), gfx_rgba(184, 190, 192, 190));
@@ -1053,7 +1060,7 @@ void view_nswish_draw(void) {
                 }
             }
             {
-                float rsc = (g_ui.nsw_focus == 1 && input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) ? 0.97f : 1.0f;
+                float rsc = (g_ui.nsw_focus == 2 && input_held(g_app.cfg.setSwap_X_O_buttons ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS)) ? 0.97f : 1.0f;
                 float rsz = 60.0f * rsc, roff = (60.0f - rsz) * 0.5f;
                 ui_mf_outline(floorf(s_nsw_cir_x + 0.5f) + roff, cy0 + roff, rsz, rsz, (int)(30.0f * rsc), gfx_rgba(184, 190, 192, 255), 2, 2);
             }
@@ -1131,6 +1138,8 @@ void view_nswish_draw(void) {
         gfx_draw_text(ax + 32, cat_y, 20, white, det_txt);
         g_ui.pill_hits[2] = (UiHitRect){(int)(ax - 4), (int)(cat_y - 4), (int)(ax + w_det + 4), (int)(cat_y + 28), 2};
         ax += w_det + 26.0f;
+    } else {
+        g_ui.pill_hits[2] = (UiHitRect){0, 0, 0, 0, 0};
     }
     if (!is_cart) {
         if (g_ui_assets.cat_l) gfx_draw_image_scaled(g_ui_assets.cat_l, ax, cat_y + 3, 20, 20, white);

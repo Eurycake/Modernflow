@@ -408,27 +408,31 @@ bool ui_phone_sgdb_key_popup(void) {
 
         UiPopupPalette pal;
         ui_popup_palette(&pal);
-        float t = ui_ease_out_cubic((float)(sys_get_time_ms() - open_ms) / 180.0f);
-        float pw = 660.0f, ph = 336.0f;
+        bool bar_footer = ui_modal_uses_bottom_bar();
+        float avail_h = bar_footer ? 496.0f : SCREEN_H;
+        float foot_h = bar_footer ? UI_DIM_PAD_Y : UI_DIM_FOOT_H;
+        float sc = 1.0f, dy = 0.0f;
+        float t = ui_theme_open_anim(open_ms, &sc, &dy);
+        float pw = 656.0f * sc;
+        float ph = (UI_DIM_HDR_H + 24.0f + 212.0f + foot_h) * sc;
         float px = (SCREEN_W - pw) * 0.5f;
-        float py = (SCREEN_H - ph) * 0.5f;
+        float py = (avail_h - ph) * 0.5f + dy;
 
         gfx_begin_frame();
         ui_draw_background(NULL, 0.62f);
         gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, ui_alpha_mul(pal.backdrop, t));
-        ui_ps5_round_rect(px + 4.0f, py + 6.0f, px + pw + 6.0f, py + ph + 8.0f, pal.radius + 2, ui_alpha_mul(pal.shadow, t));
-        ui_ps5_round_rect(px - 1.0f, py - 1.0f, px + pw + 1.0f, py + ph + 1.0f, pal.radius + 1, ui_alpha_mul(pal.border, t));
-        ui_ps5_round_rect(px, py, px + pw, py + ph, pal.radius, ui_alpha_mul(pal.panel, t));
-
-        gfx_draw_text_center(SCREEN_W * 0.5f, py + 20.0f, 22, ui_alpha_mul(pal.ink_primary, t), lang_get(LK_Send_Key_From_Phone));
-        gfx_fill_rect(px + 28.0f, py + 54.0f, pw - 56.0f, 1.0f, ui_alpha_mul(pal.divider, t));
+        ui_theme_draw_modal_panel(px, py, pw, ph, &pal, t);
+        ui_theme_draw_modal_header(px, py, pw, lang_get(LK_Send_Key_From_Phone), NULL, &pal, t);
 
         int mod_px = (qr.size <= 25) ? 6 : 5;
         int quiet = 4;
         float qbox = (float)((qr.size + quiet * 2) * mod_px);
-        float qx = px + 34.0f;
-        float qy = py + 72.0f + ((ph - 134.0f) - qbox) * 0.5f;
-        ui_ps5_round_rect(qx, qy, qx + qbox, qy + qbox, 10, ui_alpha_mul(gfx_rgba(255, 255, 255, 255), t));
+        float body_top = py + UI_DIM_HDR_H * sc;
+        float body_bot = py + ph - foot_h * sc;
+        float qx = px + UI_DIM_PAD_X * sc;
+        float qy = body_top + ((body_bot - body_top) - qbox) * 0.5f;
+        int qr_r = ui_concentric_radius(pal.radius, 6.0f, 4);
+        ui_ps5_round_rect(qx, qy, qx + qbox, qy + qbox, qr_r, ui_alpha_mul(gfx_rgba(255, 255, 255, 255), t));
         unsigned int black = ui_alpha_mul(gfx_rgba(10, 12, 16, 255), t);
         for (int my = 0; my < qr.size; my++) {
             for (int mx = 0; mx < qr.size; mx++) {
@@ -440,22 +444,21 @@ bool ui_phone_sgdb_key_popup(void) {
             }
         }
 
-        float rx = qx + qbox + 28.0f;
-        float rw = (px + pw - 28.0f) - rx;
-        float ty = qy + 8.0f;
+        float rx = qx + qbox + UI_DIM_PAD_X * sc;
+        float rw = (px + pw - UI_DIM_PAD_X * sc) - rx;
+        float ty = qy + 8.0f * sc;
         gfx_draw_text(rx, ty, 17, ui_alpha_mul(pal.ink_primary, t), lang_get(LK_Phone_Step1));
-        gfx_draw_text(rx, ty + 28.0f, 17, ui_alpha_mul(pal.ink_primary, t), lang_get(LK_Phone_Step2));
-        float pill_y = ty + 62.0f, pill_h = 36.0f;
-        ui_ps5_round_rect(rx, pill_y, rx + rw, pill_y + pill_h, 10, ui_alpha_mul(pal.surface, t));
-        ui_ps5_round_rect(rx, pill_y, rx + rw, pill_y + pill_h, 10, ui_alpha_mul(pal.sel_border, 0.35f * t));
+        gfx_draw_text(rx, ty + 28.0f * sc, 17, ui_alpha_mul(pal.ink_primary, t), lang_get(LK_Phone_Step2));
+        float pill_y = ty + 62.0f * sc, pill_h = 40.0f * sc;
+        ui_theme_draw_item_bg(rx, pill_y, rw, pill_h, true, &pal, t);
         float uw = (float)gfx_text_width(url, 16);
         gfx_draw_text(rx + (rw - uw) * 0.5f, GFX_TEXT_MID(pill_y + pill_h * 0.5f, 16), 16, ui_alpha_mul(pal.ink_primary, t), url);
-        gfx_draw_text_wrapped(rx, pill_y + 52.0f, rw, 20.0f, 15, ui_alpha_mul(pal.ink_muted, t),
+        gfx_draw_text_wrapped(rx, pill_y + 52.0f * sc, rw, 20.0f, 15, ui_alpha_mul(pal.ink_muted, t),
                               "3. Paste your SteamGridDB key or upload a .txt file, then tap Send to PS Vita.", 3);
 
-        vita2d_texture *f_ic[1] = { g_app.cfg.setSwap_X_O_buttons ? g_ui_assets.btn_x : g_ui_assets.btn_o };
+        vita2d_texture *f_ic[1] = { g_ui_assets.btn_o };
         const char *f_lb[1] = { lang_get(LK_Cancel) };
-        ui_draw_pill_hint_bar(SCREEN_W * 0.5f, py + ph - 46.0f, 30.0f, f_ic, f_lb, 1, &pal, t);
+        ui_theme_draw_modal_footer(px, py, pw, ph, f_ic, f_lb, 1, &pal, t);
         gfx_end_frame();
     }
 

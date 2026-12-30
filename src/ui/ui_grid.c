@@ -339,7 +339,7 @@ void ui_grid_toggle_layout(bool direct) {
                 int gr = (sel_row >= GL.sel_rows) ? (sel_row - GL.sel_rows + 1) : 0;
                 if (gr > max_row) gr = max_row;
                 g_ui.grid_scroll = gr;
-                g_ui.dk_scroll_pos = (float)gr * 204.0f;
+                g_ui.dk_scroll_pos = (float)gr;
             } else {
                 g_ui.grid_scroll = 0;
                 g_ui.dk_scroll_pos = 0.0f;
@@ -360,7 +360,9 @@ void ui_grid_toggle_layout(bool direct) {
         g_ui.nsw_ha = 0.0f;
     }
     g_ui.settle = 0;
-    g_ui.grid_scroll = 0;
+    if (!((vs == VIEW_FLIXISH || vs == VIEW_CARTRIDGE) && g_ui.grid_mode)) {
+        g_ui.grid_scroll = 0;
+    }
     audio_play_click();
 }
 static float s_ho_y = 120.0f, s_ho_m, s_ho_a = 1.0f;
@@ -1146,9 +1148,9 @@ static void draw_dk_grid(const GameList *def, bool is_nsw) {
                                               ui_fade_color(gfx_rgba(170, 178, 194, 240), k), g->apptitle);
                     }
                 }
-                if (y >= 80.0f && y < 496.0f && g_ui.grid_hit_count < 64) {
+                if (y >= (float)GL.gy - 4.0f && y < 496.0f && g_ui.grid_hit_count < 64) {
                     g_ui.grid_hits[g_ui.grid_hit_count++] = (UiHitRect){
-                        (int)x, (int)fmaxf(86.0f, y), (int)(x + GL.tw), (int)fminf(502.0f, y + GL.th + cap_h), i - 1
+                        (int)x, (int)fmaxf((float)GL.gy - 2.0f, y), (int)(x + GL.tw), (int)fminf(502.0f, y + GL.th + cap_h), i - 1
                     };
                 }
             }
@@ -1618,7 +1620,7 @@ static void draw_cart_grid(const GameList *def) {
         char sfit[32]; gfx_fit_text(sfit, sizeof(sfit), sys, 11, cw - 14.0f);
         gfx_draw_text_center(cx + cw * 0.5f, cy + 100.0f, 11, p.ink_muted, sfit);
         if (g_ui.grid_hit_count < 32) {
-            g_ui.grid_hits[g_ui.grid_hit_count++] = (UiHitRect){(int)cx, (int)cy, (int)(cx + cw), (int)(cy + ch), i + 1};
+            g_ui.grid_hits[g_ui.grid_hit_count++] = (UiHitRect){(int)cx, (int)cy, (int)(cx + cw), (int)(cy + ch), i};
         }
     }
     gfx_set_clip(0, 0, SCREEN_W, SCREEN_H);

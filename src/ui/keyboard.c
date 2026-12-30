@@ -5,6 +5,7 @@
 #include "platform/vita_gfx.h"
 #include "platform/vita_input.h"
 #include "platform/vita_audio.h"
+#include "platform/vita_sys.h"
 #include <psp2/kernel/processmgr.h>
 #include <psp2/display.h>
 #include <stdint.h>
@@ -283,11 +284,10 @@ static void inv_free(void) {
 static void glyph(const char *h, float cx, float cy, unsigned int c) {
     vita2d_texture *t = NULL;
     float w = 18, ht = 18;
-    bool swapped = input_get()->accept_btn == SCE_CTRL_CIRCLE;
     if (!strcmp(h, "tri")) t = g_ui_assets.btn_triangle;
     else if (!strcmp(h, "sq")) t = g_ui_assets.btn_square;
-    else if (!strcmp(h, "x")) t = swapped ? g_ui_assets.btn_o : g_ui_assets.btn_x;
-    else if (!strcmp(h, "cir")) t = swapped ? g_ui_assets.btn_x : g_ui_assets.btn_o;
+    else if (!strcmp(h, "x")) t = g_ui_assets.btn_x;
+    else if (!strcmp(h, "cir")) t = g_ui_assets.btn_o;
     else if (!strcmp(h, "L")) t = g_ui_assets.btn_l;
     else if (!strcmp(h, "R")) t = g_ui_assets.btn_r;
     else if (!strcmp(h, "SELECT")) { t = g_ui_assets.btn_select; w = 36; ht = 16; }
@@ -298,11 +298,18 @@ static void glyph(const char *h, float cx, float cy, unsigned int c) {
     if (s_glyph_back) t = inv_tex(t);
     gfx_draw_image_scaled(t, cx - w / 2, cy - ht / 2, w, ht, c);
 }
+static float s_kb_gx = -1000.0f, s_kb_gy = 0.0f, s_kb_gw = 0.0f, s_kb_gh = 0.0f;
+static int s_kb_last_page = -1;
+static uint64_t s_kb_open_ms = 0;
 static void draw(int view, const char *title, vita2d_texture *blur) {
     bool ct = view == VIEW_CARTRIDGE;
     bool light = view == VIEW_NSWISH && ui_nsw_is_light();
     CartThemePalette ct_pal;
     if (ct) ui_cart_palette(&ct_pal);
+    float kb_el = (s_kb_open_ms > 0) ? (float)(sys_get_time_ms() - s_kb_open_ms) : 200.0f;
+    float kb_t = ui_ease_out_cubic(kb_el / 150.0f);
+    float kb_dy = (1.0f - kb_t) * 90.0f;
+    if (s_kb_last_page != s_page) { s_kb_gx = -1000.0f; s_kb_last_page = s_page; }
     unsigned int panel, key, alt, fg, sub, acc, W = gfx_rgba(255, 255, 255, 255);
     unsigned int selbg = W, seltxt = gfx_rgba(10, 10, 10, 255), box = gfx_rgba(10, 10, 12, 255), boxln = gfx_rgba(90, 100, 115, 255), shiftbg = gfx_rgba(90, 100, 120, 255);
     if (ct && ct_pal.is_dark) {
@@ -337,7 +344,7 @@ static void draw(int view, const char *title, vita2d_texture *blur) {
     if (ct) gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, panel);
     else gfx_fill_rect(0, 0, SCREEN_W, SCREEN_H, gfx_rgba(0, 0, 0, ((view == VIEW_FLIXISH)) ? (blur ? 95 : 190) : (blur ? 215 : 255)));
     if (view == VIEW_FLIXISH) {
-        gfx_fill_rect(0, 224, SCREEN_W, SCREEN_H - 224, gfx_rgba(13, 15, 20, 225));
+        gfx_fill_rect(0, 224 + kb_dy, SCREEN_W, SCREEN_H - 224, ui_alpha_mul(gfx_rgba(13, 15, 20, 225), kb_t));
         gfx_fill_rect(36, 48, 888, 48, gfx_rgba(12, 14, 18, 210));
         gfx_draw_rect_outline(36, 48, 888, 48, 2, acc);
         if (g_ui_assets.xish_search) gfx_draw_image_scaled(g_ui_assets.xish_search, 50, 62, 20, 20, acc);
@@ -351,7 +358,7 @@ static void draw(int view, const char *title, vita2d_texture *blur) {
         if ((sceKernelGetProcessTimeWide() / 500000) & 1) gfx_fill_rect(80 - offf + cwf, 59, 2, 26, fg);
         gfx_clear_clip();
     } else {
-        gfx_fill_rect(0, KB_TOP - 4, SCREEN_W, SCREEN_H - KB_TOP + 4, panel);
+        gfx_fill_rect(0, KB_TOP - 4 + kb_dy, SCREEN_W, SCREEN_H - KB_TOP + 4, ui_alpha_mul(panel, kb_t));
         gfx_draw_text(80, 14, 24, ct ? fg : W, title);
         if (view == VIEW_NSWISH && light) box = gfx_rgba(245, 245, 245, 255);
         gfx_fill_rect(80, 48, 800, 56, box);
@@ -364,14 +371,12 @@ static void draw(int view, const char *title, vita2d_texture *blur) {
         gfx_draw_text(100 - off, 60, 26, fg, s_buf);
         if ((sceKernelGetProcessTimeWide() / 500000) & 1) gfx_fill_rect(100 - off + cw, 60, 2, 32, fg);
         gfx_clear_clip();
-        const InputState *in = input_get();
-        bool swapped = in->accept_btn == SCE_CTRL_CIRCLE;
         bool pl = ct && (((panel & 0xFF) * 299 + ((panel >> 8) & 0xFF) * 587 + ((panel >> 16) & 0xFF) * 114) / 1000 > 127);
         unsigned int hint_c = ct ? (pl ? gfx_rgba(0, 0, 0, 255) : W) : W;
         unsigned int gc = ct ? W : hint_c;
         s_glyph_back = pl;
-        glyph(swapped ? "x" : "cir", 700, 126, gc); gfx_draw_text(714, 116, 18, hint_c, "Cancel");
-        glyph(swapped ? "cir" : "x", 805, 126, gc); gfx_draw_text(819, 116, 18, hint_c, "Select");
+        glyph("cir", 700, 126, gc); gfx_draw_text(714, 116, 18, hint_c, "Cancel");
+        glyph("x", 805, 126, gc); gfx_draw_text(819, 116, 18, hint_c, "Select");
         s_glyph_back = false;
     }
     for (int i = 0; i < s_n; i++) {
@@ -391,31 +396,43 @@ static void draw(int view, const char *title, vita2d_texture *blur) {
         if (sel && (view == VIEW_DECKISH || ct)) { f = selbg; t = h = seltxt; }
         if (sel && view == VIEW_FLIXISH) { f = acc; t = h = W; }
         if (view == VIEW_FLIXISH && k->type == K_DONE) { f = gfx_rgba(28, 32, 42, 255); t = acc; }
-        gfx_fill_rect(k->x + g, k->y + g, k->w - g * 2, k->h - g * 2, f);
+        gfx_fill_rect(k->x + g, k->y + g + kb_dy, k->w - g * 2, k->h - g * 2, f);
         if (ct) {
             unsigned int lum = ((f & 0xFF) * 299 + ((f >> 8) & 0xFF) * 587 + ((f >> 16) & 0xFF) * 114) / 1000;
             t = h = lum > 127 ? gfx_rgba(0, 0, 0, 255) : W;
         }
-        if (sel && view != VIEW_DECKISH && !ct) {
-            if ((view == VIEW_FLIXISH || view == VIEW_CARTRIDGE)) gfx_draw_rect_outline(k->x, k->y, k->w, k->h, 2, W);
-            else if (view == VIEW_PSISH) gfx_draw_rounded_rect_outline(k->x, k->y, k->w, k->h, 6, 2.0f, acc);
-            else gfx_draw_rect_outline(k->x - 1, k->y - 1, k->w + 2, k->h + 2, view == VIEW_NSWISH ? 4 : 3, acc);
-        }
         if ((view == VIEW_PSISH && k->type == K_SYM) &&
             ((s_page == 0 && !strcmp(k->label, "ABC")) || (s_page == 1 && !strcmp(k->label, "@#:"))))
-            gfx_fill_rect(k->x + 8, k->y + k->h - 5, k->w - 16, 3, acc);
+            gfx_fill_rect(k->x + 8, k->y + k->h - 5 + kb_dy, k->w - 16, 3, acc);
         const char *lab = k->type == K_CHAR ? key_text(i) : k->label;
         unsigned int sz = k->type == K_CHAR ? 32 : 24;
-        gfx_draw_text(k->x + k->w / 2 - gfx_text_width(lab, sz) / 2.0f, k->y + k->h / 2 - sz / 2.0f - 3, sz, t, lab);
+        gfx_draw_text(k->x + k->w / 2 - gfx_text_width(lab, sz) / 2.0f, k->y + k->h / 2 - sz / 2.0f - 3 + kb_dy, sz, t, lab);
         if (k->hint) {
             float hw = !strcmp(k->hint, "START") || !strcmp(k->hint, "SELECT") ? 18 : 12;
             if (hw < 14) hw = 14;
             if (ct) {
                 unsigned int fl = ((f & 0xFF) * 299 + ((f >> 8) & 0xFF) * 587 + ((f >> 16) & 0xFF) * 114) / 1000;
                 s_glyph_back = fl > 127;
-                glyph(k->hint, k->x + k->w - hw - 3, k->y + 12, W);
+                glyph(k->hint, k->x + k->w - hw - 3, k->y + 12 + kb_dy, W);
                 s_glyph_back = false;
-            } else glyph(k->hint, k->x + k->w - hw - 3, k->y + 12, h);
+            } else glyph(k->hint, k->x + k->w - hw - 3, k->y + 12 + kb_dy, h);
+        }
+    }
+    if (s_sel >= 0 && s_sel < s_n) {
+        Key *sk = &s_k[s_sel];
+        if (s_kb_gx < -900.0f || fabsf(sk->x - s_kb_gx) > 360.0f || fabsf(sk->y - s_kb_gy) > 180.0f) {
+            s_kb_gx = sk->x; s_kb_gy = sk->y; s_kb_gw = sk->w; s_kb_gh = sk->h;
+        } else {
+            ui_glide_rect_ex(&s_kb_gx, &s_kb_gy, &s_kb_gw, &s_kb_gh, sk->x, sk->y, sk->w, sk->h, 32.0f);
+        }
+        if (view == VIEW_FLIXISH || view == VIEW_CARTRIDGE) {
+            gfx_draw_rect_outline(s_kb_gx, s_kb_gy + kb_dy, s_kb_gw, s_kb_gh, 2, ct ? selbg : W);
+        } else if (view == VIEW_PSISH) {
+            gfx_draw_rounded_rect_outline(s_kb_gx, s_kb_gy + kb_dy, s_kb_gw, s_kb_gh, 6, 2.0f, acc);
+        } else if (view == VIEW_DECKISH) {
+            gfx_draw_rect_outline(s_kb_gx, s_kb_gy + kb_dy, s_kb_gw, s_kb_gh, 2, selbg);
+        } else {
+            gfx_draw_rect_outline(s_kb_gx - 1, s_kb_gy - 1 + kb_dy, s_kb_gw + 2, s_kb_gh + 2, view == VIEW_NSWISH ? 4 : 3, acc);
         }
     }
 }
@@ -430,6 +447,9 @@ bool keyboard_run(int view, const char *title, const char *initial, char *out, s
     vita2d_texture *blur = make_blur();
     s_sel = 0;
     s_nx = s_ny = -1.0f;
+    s_kb_gx = -1000.0f;
+    s_kb_last_page = s_page;
+    s_kb_open_ms = sys_get_time_ms();
     for (int i = 0; i < s_n; i++) if (s_k[i].type == K_CHAR && !strcmp(s_k[i].ch, "g")) s_sel = i;
     bool swap = input_get()->accept_btn == SCE_CTRL_CIRCLE, ok = false;
     int touch_key = -1;
@@ -452,7 +472,7 @@ bool keyboard_run(int view, const char *title, const char *initial, char *out, s
         if (in->touch_just_pressed) {
             touch_key = -1;
             for (int i = 0; i < s_n; i++)
-                if (input_touch_in_rect(s_k[i].x, s_k[i].y, s_k[i].w, s_k[i].h)) touch_key = i;
+                if (usable(i) && input_touch_in_rect(s_k[i].x, s_k[i].y, s_k[i].w, s_k[i].h)) touch_key = i;
             if (touch_key >= 0) s_sel = touch_key;
         }
         if (in->touch_just_released && touch_key >= 0 &&

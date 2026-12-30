@@ -480,7 +480,7 @@ bool launcher_launch_game(const GameEntry *g) {
         sys_create_dir_recursive("ux0:data/rebox");
         FILE *rfp = fopen("ux0:data/rebox/rbx_game", "wb");
         if (!rfp) {
-            return finish_launch_res(false, "ReBOX (could not write rbx_game)", false);
+            return finish_launch_res(-1, "ReBOX (could not write rbx_game)", false);
         }
         fprintf(rfp, "%s\n", g->game_path);
         fclose(rfp);

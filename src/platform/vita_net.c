@@ -837,6 +837,7 @@ static bool http_execute_get(const char *start_url, const char *auth_bearer,
             while (1) {
                 int r = http_conn_read_buffered(c, buf, sizeof(buf));
                 if (r < 0) {
+                    ok = false;
                     break;
                 }
                 if (r == 0) break;
@@ -1236,7 +1237,7 @@ char *net_http_post_ocr_jpeg(const char *url, const char *ocr_apikey,
         boundary, boundary, boundary);
     char part_post[96];
     int post_len = snprintf(part_post, sizeof(part_post), "\r\n--%s--\r\n", boundary);
-    if (pre_len <= 0 || post_len <= 0) return NULL;
+    if (pre_len <= 0 || (size_t)pre_len >= sizeof(part_pre) || post_len <= 0 || (size_t)post_len >= sizeof(part_post)) return NULL;
     size_t body_len = (size_t)pre_len + jpeg_len + (size_t)post_len;
     char hdr[1024];
     int hdr_len = snprintf(hdr, sizeof(hdr),
@@ -1318,7 +1319,8 @@ char *net_http_post_ocr_jpeg(const char *url, const char *ocr_apikey,
     } else {
         while (1) {
             int r = http_conn_read_buffered(c, buf, sizeof(buf));
-            if (r <= 0) break;
+            if (r < 0) { ok = false; break; }
+            if (r == 0) break;
             if (!mem_sink_cb(&ms, buf, (size_t)r)) { ok = false; break; }
         }
     }

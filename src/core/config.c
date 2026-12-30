@@ -1099,7 +1099,7 @@ bool config_is_favorite(const char *name) {
     }
     return false;
 }
-void config_set_favorite(const char *name, bool fav) {
+void config_set_favorite_deferred(const char *name, bool fav) {
     if (!name || !name[0]) return;
     if (fav) {
         if (config_is_favorite(name)) return;
@@ -1118,6 +1118,10 @@ void config_set_favorite(const char *name, bool fav) {
         }
     }
     g_tab_vis_rev++;
+}
+void config_set_favorite(const char *name, bool fav) {
+    if (!name || !name[0]) return;
+    config_set_favorite_deferred(name, fav);
     config_save_favorites();
 }
 void config_load_overrides(void) {
@@ -1364,6 +1368,7 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
         return false;
     }
     char (*cur_keys)[300] = total_games > 0 ? (char (*)[300])malloc((size_t)total_games * sizeof(*cur_keys)) : NULL;
+    if (total_games > 0 && !cur_keys) return false;
     int cur_n = 0;
     StrHashSet cur_set = { NULL, 0 };
     if (cur_keys) {
@@ -1380,6 +1385,31 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
                 }
             }
         }
+    }
+    if (s_known_n + cur_n > s_known_cap) {
+        int ncap = s_known_cap == 0 ? 64 : s_known_cap;
+        while (ncap < s_known_n + cur_n) ncap *= 2;
+        char (*nb)[300] = (char (*)[300])realloc(s_known_keys, (size_t)ncap * sizeof(*s_known_keys));
+        if (!nb) {
+            hs_free(&cur_set);
+            free(cur_keys);
+            return false;
+        }
+        s_known_keys = nb;
+        s_known_cap = ncap;
+    }
+    if (s_new_n + cur_n > s_new_cap) {
+        int ncap = s_new_cap == 0 ? 64 : s_new_cap;
+        while (ncap < s_new_n + cur_n) ncap *= 2;
+        char (*nb)[300] = (char (*)[300])realloc(s_new_keys, (size_t)ncap * sizeof(*s_new_keys));
+        if (!nb) {
+            hs_free(&cur_set);
+            free(cur_keys);
+            return false;
+        }
+        s_new_keys = nb;
+        s_new_cap = ncap;
+        s_new_set_dirty = true;
     }
     StrHashSet known_set = { NULL, 0 };
     hs_init(&known_set, s_known_n + cur_n + 16);
@@ -1399,7 +1429,6 @@ bool config_sync_new_games_after_scan(char *out_first_new_key, size_t max_len) {
                 add_str_key(&s_new_keys, &s_new_n, &s_new_cap, key);
                 new_dirty = true;
                 s_new_set_dirty = true;
-                ensure_new_set();
             }
             if (!first_fresh[0]) snprintf(first_fresh, sizeof(first_fresh), "%s", key);
         }
@@ -1447,11 +1476,13 @@ static int config_get_whats_new_games_ex(GameList *out, int max_items) {
     if (!out) return 0;
     gamelist_clear(out);
     if (s_new_n <= 0) return 0;
+    int all_total = 0;
+    for (int t = 0; t < 48; t++) all_total += g_app.by_apptype[t].count;
     int cap = 16;
-    while (cap < g_app.all_games.count * 2 + 16) cap <<= 1;
+    while (cap < all_total * 2 + 16) cap <<= 1;
     uint32_t mask = (uint32_t)(cap - 1);
     WnMapSlot *map = (WnMapSlot *)calloc((size_t)cap, sizeof(WnMapSlot));
-    char *keys = (char *)malloc((size_t)(g_app.all_games.count > 0 ? g_app.all_games.count : 1) * 300u);
+    char *keys = (char *)malloc((size_t)(all_total > 0 ? all_total : 1) * 300u);
     if (!map || !keys) {
         free(map);
         free(keys);
@@ -1463,7 +1494,7 @@ static int config_get_whats_new_games_ex(GameList *out, int max_items) {
         for (int j = 0; j < gl->count; j++) {
             const GameEntry *g = &gl->items[j];
             if (g->is_hidden && !g_app.cfg.showHidden) continue;
-            if (kidx >= g_app.all_games.count) break;
+            if (kidx >= all_total) break;
             char *kp = keys + (size_t)kidx * 300u;
             config_make_game_new_key(g, kp, 300u);
             kidx++;
@@ -1676,6 +1707,7 @@ void config_set_art_source(const char *game_id, int kind, int src) {
     const char *orig = game_id;
     char scoped[256];
     game_id = art_scope_key(game_id, scoped, sizeof(scoped));
+    bool orig_cleared = false;
     if (src == 0) {
         for (int i = 0; i < s_art_src_n; i++) {
             if (strcmp(s_art_src[i].key, orig) == 0) {
@@ -1685,6 +1717,7 @@ void config_set_art_source(const char *game_id, int kind, int src) {
                 else if (kind == 3) s_art_src[i].enlarged = 0;
                 else if (kind == 4) s_art_src[i].square = 0;
                 else s_art_src[i].cart = 0;
+                orig_cleared = true;
                 break;
             }
         }
@@ -1694,7 +1727,10 @@ void config_set_art_source(const char *game_id, int kind, int src) {
         if (strcmp(s_art_src[i].key, game_id) == 0) { idx = i; break; }
     }
     if (idx < 0) {
-        if (src == 0) return;
+        if (src == 0) {
+            if (orig_cleared && !s_art_batch) config_save_art_sources();
+            return;
+        }
         if (s_art_src_n >= s_art_src_cap) {
             s_art_src_cap = s_art_src_cap == 0 ? 32 : s_art_src_cap * 2;
             s_art_src = (ArtSrcItem *)realloc(s_art_src, (size_t)s_art_src_cap * sizeof(ArtSrcItem));
@@ -1728,6 +1764,7 @@ const char *config_art_source_name(int src) {
         case ART_SRC_HERO4:     return "Hero 4";
         case ART_SRC_HERO5:     return "Hero 5";
         case ART_SRC_BG_CART:   return "Background";
+        case ART_SRC_CART_LB:   return "LaunchBox Cart";
         case ART_SRC_LIBRETRO:  return "Cover (Libretro)";
         case ART_SRC_HEXFLOW:   return "Cover (HexFlow)";
         case ART_SRC_LAUNCHBOX: return "Cover (LaunchBox)";

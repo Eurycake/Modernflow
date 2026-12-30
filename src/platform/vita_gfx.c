@@ -180,7 +180,22 @@ int __wrap_sceGxmSetUniformDataF(void *uniformBuffer, const SceGxmProgramParamet
     if (!uniformBuffer) return SCE_GXM_ERROR_INVALID_POINTER;
     return __real_sceGxmSetUniformDataF(uniformBuffer, parameter, componentOffset, componentCount, sourceData);
 }
+static uint64_t s_frame_last_ms = 0;
+static float s_frame_dt = 1.0f / 60.0f;
+float gfx_frame_dt(void) {
+    return s_frame_dt;
+}
 void gfx_begin_frame(void) {
+    uint64_t now_ms = sys_get_time_ms();
+    if (s_frame_last_ms > 0 && now_ms >= s_frame_last_ms) {
+        float dt = (float)(now_ms - s_frame_last_ms) * 0.001f;
+        if (dt < 0.004f) dt = 0.004f;
+        if (dt > 0.050f) dt = 0.050f;
+        s_frame_dt = dt;
+    } else {
+        s_frame_dt = 1.0f / 60.0f;
+    }
+    s_frame_last_ms = now_ms;
     flush_pending_frees();
     if (s_gxm_need_recovery || vita2d_pool_free_space() < 3 * 1024 * 1024) {
         s_gxm_need_recovery = false;
@@ -552,8 +567,12 @@ static vita2d_font *font_ptr_for_size(MfFontId id, unsigned int size) {
         }
         int max_slots = (id == s_active_font) ? CJK_FONT_CACHE_MAX : 1;
         if (s_cjk_sized_count[id] < max_slots) {
-            if (!s_cjk_buf[id] && sys_does_file_exist(s_font_paths[id])) {
-                s_cjk_buf[id] = sys_read_file_all(s_font_paths[id], &s_cjk_sz[id]);
+            static bool s_cjk_missing[FONT_COUNT];
+            if (!s_cjk_buf[id] && !s_cjk_missing[id]) {
+                if (sys_does_file_exist(s_font_paths[id])) {
+                    s_cjk_buf[id] = sys_read_file_all(s_font_paths[id], &s_cjk_sz[id]);
+                }
+                if (!s_cjk_buf[id] || s_cjk_sz[id] == 0) s_cjk_missing[id] = true;
             }
             if (s_cjk_buf[id] && s_cjk_sz[id] > 0) {
                 vita2d_font *cf = vita2d_load_font_mem(s_cjk_buf[id], (unsigned int)s_cjk_sz[id]);

@@ -1,3 +1,23 @@
+## v0.6.7 - 2026-12-30
+
+### What's New
+- **Theme-native menus:** Popups, pickers, keyboard, phone QR, and PIN keypad now match each theme with consistent spacing, smoother open/glide animations, and proper PSish checkboxes.
+- **PSP / PS1 `EBOOT.PBP` & disc IDs (Issue #15):** Reads titles and disc IDs from PBP headers and migrates existing entries with their favorites, collections, renames, overrides, art, and crops.
+- **`ur0:` in Drive Select:** Added `ur0:` to the storage browser for scanning ROMs.
+- **Bulk download auto-continue:** Error popups during bulk artwork downloads now auto-continue after 3 seconds (D-pad pauses the timer).
+
+### Improvements
+- **Smoother scrolling & menus:** Vertical fast-scroll gating in grid mode, skipped hidden Flixish background behind grid, cached playtime/size behind settle gates, and cached dropdown widths, Xish tabs, plugin settings, Adrenaline folders, and PIN state.
+- **Cleaner scans & lighter saves:** Excluded non-ROM/arcade media folders during scans, skipped duplicate SteamGridDB wide-cover downloads, dirty-only crop saves, Cartridge crop "Square" target, and removed unused SFX and dropdown row stagger.
+
+### Fixes
+- Fixed RetroFlow import for custom collections, renamed games (including quotes in titles), and `rom_directories.lua`, with batched writes for faster importing.
+- Fixed PBP icon offsets, duplicate PBP entries, and non-game PS1 PBPs.
+- Fixed HexFlow "Unavailable" covers on arcade systems (FBA 2012, MAME 2003 Plus, MAME 2000, Neo Geo, with Neo Geo fallback for FBA).
+- Fixed unselected "Start Download" highlight and tapping the favorites heart doing nothing / dropping to ~11 FPS.
+- Fixed plugin auto-launch conflicts, ReBOX launch error reporting, rapid collection overwrites, partial failed downloads, stuck "Loading" descriptions, DXT `.tmp` races, PNG error leak, and What's New large-library sizing.
+- Fixed touch hitboxes (empty lists, Cartridge, NSwish, PSish, Xish/Cartridge "Show Info", Cartridge slide menu, skin dropdown outside-tap, disabled keyboard keys), Cartridge slider Left key, Plugins footer hints, grid row/scroll bugs, custom sort bounds, X/O swap hint states, and Game Backgrounds cover fallback.
+
 ## v0.6.6 - 2026-12-29
 
 ### What's New

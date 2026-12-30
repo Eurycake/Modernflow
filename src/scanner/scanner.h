@@ -15,6 +15,7 @@ bool scanner_quick_detect_new_vita_apps(void);
 bool scanner_get_inserted_cartridge_id(char *out_id, int max_len);
 void scanner_poll_cartridge(void);
 void scanner_resolve_artwork_paths(GameEntry *g);
+int  scanner_backfill_psp_disc_ids(void);
 #ifdef __cplusplus
 }
 #endif

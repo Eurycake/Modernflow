@@ -544,6 +544,7 @@ static bool al_line_base(const char *line, bool *commented, char *out, size_t ma
     if (commented) *commented = c;
     return i > 0;
 }
+#define AL_OTHER 5
 static int al_classify(const char *base) {
     if (strcasecmp(base, "return-to-launcher.suprx") == 0) return AL_RTL;
     if (strcasecmp(base, "modernflowreturn.suprx") == 0) return AL_MFRETURN;
@@ -553,7 +554,7 @@ static int al_classify(const char *base) {
     size_t i = 0;
     for (; base[i] && i < sizeof(low) - 1; i++) low[i] = (char)((base[i] >= 'A' && base[i] <= 'Z') ? base[i] + 32 : base[i]);
     low[i] = '\0';
-    for (int k = 0; s_al_known[k]; k++) if (strstr(low, s_al_known[k])) return 3;
+    for (int k = 0; s_al_known[k]; k++) if (strstr(low, s_al_known[k])) return AL_OTHER;
     return -1;
 }
 static bool al_paused_has(const char *list, const char *base) {
@@ -594,14 +595,14 @@ static int al_group(int k, const char *base) {
     return strstr(low, "return") ? 0 : 1;
 }
 static bool al_conflict(int keep, int k, const char *base) {
-    int g = (k == 3) ? al_group(k, base) : -1;
-    bool is_ret = (k == AL_RTL || k == AL_VAL || k == AL_MFRETURN || (k == 3 && g == 0));
-    bool is_ab  = (k == AL_AUTOBOOT || (k == 3 && g == 1));
+    int g = (k == AL_OTHER) ? al_group(k, base) : -1;
+    bool is_ret = (k == AL_RTL || k == AL_VAL || k == AL_MFRETURN || (k == AL_OTHER && g == 0));
+    bool is_ab  = (k == AL_AUTOBOOT || (k == AL_OTHER && g == 1));
     switch (keep) {
-        case AL_MFRETURN: return (k == AL_RTL || k == AL_VAL || (k == 3 && g == 0));
+        case AL_MFRETURN: return (k == AL_RTL || k == AL_VAL || (k == AL_OTHER && g == 0));
         case AL_RTL:
         case AL_VAL:      return is_ret || is_ab;
-        case AL_AUTOBOOT: return (k == AL_RTL || k == AL_VAL || (k == 3 && g == 0));
+        case AL_AUTOBOOT: return (k == AL_RTL || k == AL_VAL || (k == AL_OTHER && g == 0));
         case AL_RTL_STARTUP: return is_ab;
     }
     return false;

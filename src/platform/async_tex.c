@@ -135,8 +135,10 @@ static uint8_t *decode_png_mem(const uint8_t *buf, size_t sz, uint32_t *out_w, u
         if (png_ptr) png_destroy_read_struct(&png_ptr, info_ptr ? &info_ptr : NULL, NULL);
         return NULL;
     }
-    uint8_t *pixels = NULL;
+    uint8_t *volatile pixels = NULL;
+    png_bytep *volatile rows = NULL;
     if (setjmp(png_jmpbuf(png_ptr))) {
+        free(rows);
         free(pixels);
         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
         return NULL;
@@ -168,11 +170,12 @@ static uint8_t *decode_png_mem(const uint8_t *buf, size_t sz, uint32_t *out_w, u
     }
     pixels = (uint8_t *)malloc((size_t)w * (size_t)h * 4);
     if (!pixels) longjmp(png_jmpbuf(png_ptr), 1);
-    png_bytep *rows = (png_bytep *)malloc((size_t)h * sizeof(png_bytep));
+    rows = (png_bytep *)malloc((size_t)h * sizeof(png_bytep));
     if (!rows) { free(pixels); pixels = NULL; longjmp(png_jmpbuf(png_ptr), 1); }
     for (png_uint_32 y = 0; y < h; y++) rows[y] = pixels + (size_t)y * w * 4;
     png_read_image(png_ptr, rows);
     free(rows);
+    rows = NULL;
     png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
     *out_w = w;
     *out_h = h;
@@ -193,7 +196,7 @@ static uint8_t *decode_jpeg_mem(const uint8_t *buf, size_t sz, uint32_t max_w, u
     JpegErr jerr;
     cinfo.err = jpeg_std_error(&jerr.pub);
     jerr.pub.error_exit = jpeg_err_exit;
-    uint8_t *pixels = NULL;
+    uint8_t *volatile pixels = NULL;
     if (setjmp(jerr.env)) {
         free(pixels);
         jpeg_destroy_decompress(&cinfo);

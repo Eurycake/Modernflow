@@ -579,11 +579,26 @@ static bool probe_sgdb_cover_file_t(const GameEntry *g, const char *suffix, char
         }
     }
     if (!cdir[0]) return false;
-    char san[256];
+    char san[256], alt_id[32];
     sanitize_bg_name(g->apptitle, san, sizeof(san));
-    const char *cands[4] = { san, g->apptitle, g->name_title_search, g->name };
+    alt_id[0] = '\0';
+    if (g->app_type == 2 || g->app_type == 3) {
+        size_t nlen = strlen(g->name);
+        if (nlen == 9) {
+            bool ok = true;
+            for (int k = 0; k < 4; k++) if (!isalpha((unsigned char)g->name[k])) ok = false;
+            for (int k = 4; k < 9; k++) if (!isdigit((unsigned char)g->name[k])) ok = false;
+            if (ok) snprintf(alt_id, sizeof(alt_id), "%.4s-%s", g->name, g->name + 4);
+        } else if (nlen == 10 && g->name[4] == '-') {
+            bool ok = true;
+            for (int k = 0; k < 4; k++) if (!isalpha((unsigned char)g->name[k])) ok = false;
+            for (int k = 5; k < 10; k++) if (!isdigit((unsigned char)g->name[k])) ok = false;
+            if (ok) snprintf(alt_id, sizeof(alt_id), "%.4s%s", g->name, g->name + 5);
+        }
+    }
+    const char *cands[5] = { san, g->apptitle, g->name_title_search, g->name, alt_id };
     static const char *exts[2] = { ".jpg", ".png" };
-    for (int ci = 0; ci < 4; ci++) {
+    for (int ci = 0; ci < 5; ci++) {
         if (cand_is_dup(cands, ci)) continue;
         for (int ei = 0; ei < 2; ei++) {
             snprintf(out, max_len, "%s%s%s%s", cdir, cands[ci], suffix ? suffix : "", exts[ei]);
@@ -815,6 +830,14 @@ const char *ui_game_cart_art_path(const GameEntry *g) {
     const char *r = ui_game_cart_art_path_nl(g);
     art_unlock();
     return r;
+}
+static bool ui_game_cart_art_path_buf(const GameEntry *g, char *out, size_t max_len) {
+    if (out && max_len > 0) out[0] = '\0';
+    if (!g || g->app_type == 42 || !out || max_len == 0) return false;
+    art_lock();
+    bool ok = probe_sgdb_cover_file(g, "_cart", out, max_len);
+    art_unlock();
+    return ok;
 }
 static const char *cart_label_resolve(const GameEntry *g, const CartLabelCrop *crop) {
     if (!g) return "";
@@ -1286,16 +1309,19 @@ const char *ui_resolve_art_source_preview(const GameEntry *g, int kind, int src,
 }
 static uint64_t s_last_scroll_input_ms = 0;
 bool ui_is_fast_scrolling(void) {
-    if (input_pressed(SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER) ||
-        input_held(SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) {
+    uint32_t btns = SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER;
+    if (g_ui.grid_mode) btns |= SCE_CTRL_UP | SCE_CTRL_DOWN;
+    if (input_pressed(btns) || input_held(btns)) {
         s_last_scroll_input_ms = sys_get_time_ms();
         return true;
     }
     if ((sys_get_time_ms() - s_last_scroll_input_ms) < 180) return true;
     if (g_ui.fling.active) return true;
     if (fabsf(g_ui.scroll - (float)g_ui.target) > 0.35f) return true;
+    if (g_ui.grid_mode && fabsf((float)g_ui.grid_scroll - g_ui.dk_scroll_pos) > 0.35f) return true;
     const InputState *in = input_get();
     if (in && (in->lx < -64 || in->lx > 64)) return true;
+    if (g_ui.grid_mode && in && (in->ly < -64 || in->ly > 64)) return true;
     return false;
 }
 
@@ -1512,7 +1538,7 @@ void ui_batch_preload_check(void (*draw_view_cb)(void)) {
     async_tex_clear_preload_queue();
     preloader_reset_state();
 }
-static void draw_8dot_spinner(float cx, float cy, float ring_r, float dot_r);
+static void draw_8dot_spinner(float cx, float cy, float ring_r, float dot_r, unsigned int col);
 static bool boot_anim_done(void) {
     switch (g_app.cfg.ps5ViewStyle) {
         case VIEW_DECKISH:   return g_ui.dk_veil_t <= 0.0f;
@@ -1582,7 +1608,7 @@ bool ui_boot_wait_update(void) {
 void ui_boot_wait_draw(void) {
     if (!s_boot_wait) return;
     if (boot_anim_done()) gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, gfx_rgba(0, 0, 0, 70));
-    draw_8dot_spinner(SCREEN_W * 0.5f, SCREEN_H * 0.5f, 22.0f, 4.0f);
+    draw_8dot_spinner(SCREEN_W * 0.5f, SCREEN_H * 0.5f, 22.0f, 4.0f, gfx_rgba(255, 255, 255, 255));
 }
 void mf_boot_mark(const char *name);
 static void boot_preload_impl(bool block) {
@@ -2081,7 +2107,7 @@ void ui_draw_background(const GameEntry *focused_game, float darken_alpha) {
         if (focused_game) target.has_crop = config_art_crop_get(focused_game, ART_CROP_BG, &target.crop);
     } else if (waiting_async_bg && s_bg_cur.kind != 0) {
         target = s_bg_cur;
-    } else if (bg_mode == 0 && focused_game && focused_game->icon_path[0]) {
+    } else if (bg_mode == 0 && g_app.cfg.Game_Backgrounds && focused_game && focused_game->icon_path[0]) {
         char ic_key_buf[516];
         const char *ic_key = ui_hd_tex_key(focused_game->icon_path, ic_key_buf, sizeof(ic_key_buf));
         vita2d_texture *cov = async_tex_request(ic_key);
@@ -2493,14 +2519,27 @@ void ui_draw_logo_cropped(const GameEntry *g, const vita2d_texture *tex, float x
 }
 void ui_draw_skeleton_cover(float x, float y, float w, float h, int cr, float alpha) {
     if (w <= 2.0f || h <= 2.0f || alpha <= 0.01f) return;
-    uint8_t fill_a = (uint8_t)(22.0f * alpha);
-    uint8_t rim_a  = (uint8_t)(52.0f * alpha);
-    if (cr > 1) {
-        ui_ps5_round_rect(x, y, x + w, y + h, cr, gfx_rgba(255, 255, 255, fill_a));
-        ui_mf_outline(x, y, w, h, cr, gfx_rgba(255, 255, 255, rim_a), 1, 0);
+    unsigned int fill_col, rim_col;
+    if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) {
+        CartThemePalette cp;
+        ui_cart_palette(&cp);
+        if (!cp.is_dark) {
+            fill_col = ui_alpha_mul(cp.surface_alt, alpha);
+            rim_col  = ui_alpha_mul(cp.surface_border, alpha);
+        } else {
+            fill_col = gfx_rgba(255, 255, 255, (uint8_t)(22.0f * alpha));
+            rim_col  = gfx_rgba(255, 255, 255, (uint8_t)(52.0f * alpha));
+        }
     } else {
-        gfx_fill_rect(x, y, w, h, gfx_rgba(255, 255, 255, fill_a));
-        gfx_draw_rect_outline(x, y, w, h, 1.0f, gfx_rgba(255, 255, 255, rim_a));
+        fill_col = gfx_rgba(255, 255, 255, (uint8_t)(22.0f * alpha));
+        rim_col  = gfx_rgba(255, 255, 255, (uint8_t)(52.0f * alpha));
+    }
+    if (cr > 1) {
+        ui_ps5_round_rect(x, y, x + w, y + h, cr, fill_col);
+        ui_mf_outline(x, y, w, h, cr, rim_col, 1, 0);
+    } else {
+        gfx_fill_rect(x, y, w, h, fill_col);
+        gfx_draw_rect_outline(x, y, w, h, 1.0f, rim_col);
     }
 }
 void ui_draw_cover_shine(float x, float y, float w, float h, int cr, float alpha) {
@@ -2882,8 +2921,9 @@ unsigned int ui_alpha_mul(unsigned int col, float alpha) {
 }
 bool ui_hint_is_pressed(const vita2d_texture *icon) {
     if (!icon) return false;
-    if (icon == g_ui_assets.btn_x)        return input_held(SCE_CTRL_CROSS);
-    if (icon == g_ui_assets.btn_o)        return input_held(SCE_CTRL_CIRCLE);
+    bool swap = (g_app.cfg.setSwap_X_O_buttons != 0);
+    if (icon == g_ui_assets.btn_x)        return input_held(swap ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS);
+    if (icon == g_ui_assets.btn_o)        return input_held(swap ? SCE_CTRL_CROSS : SCE_CTRL_CIRCLE);
     if (icon == g_ui_assets.btn_square)   return input_held(SCE_CTRL_SQUARE);
     if (icon == g_ui_assets.btn_triangle) return input_held(SCE_CTRL_TRIANGLE);
     if (icon == g_ui_assets.btn_l)        return input_held(SCE_CTRL_LTRIGGER);
@@ -2899,16 +2939,27 @@ float ui_press_scale(bool active) {
     if (s_pulse_ms > 0 && (sys_get_time_ms() - s_pulse_ms) < 120) return 0.97f;
     return 1.0f;
 }
-void ui_glide_rect(float *sx, float *sy, float *sw, float *sh, float tx, float ty, float tw, float th) {
+float ui_glide_alpha(float speed) {
+    float a = 1.0f - expf(-speed * gfx_frame_dt());
+    if (a < 0.08f) a = 0.08f;
+    if (a > 0.92f) a = 0.92f;
+    return a;
+}
+void ui_glide_rect_ex(float *sx, float *sy, float *sw, float *sh,
+                      float tx, float ty, float tw, float th, float speed) {
     if (*sx < -900.0f || fabsf(tx - *sx) > 650.0f || fabsf(ty - *sy) > 400.0f) {
         *sx = tx; *sy = ty; *sw = tw; *sh = th;
         return;
     }
+    float a = ui_glide_alpha(speed);
     float dx = tx - *sx, dy = ty - *sy, dw = tw - *sw, dh = th - *sh;
-    *sx = (fabsf(dx) < 0.5f) ? tx : (*sx + dx * 0.48f);
-    *sy = (fabsf(dy) < 0.5f) ? ty : (*sy + dy * 0.48f);
-    *sw = (fabsf(dw) < 0.5f) ? tw : (*sw + dw * 0.48f);
-    *sh = (fabsf(dh) < 0.5f) ? th : (*sh + dh * 0.48f);
+    *sx = (fabsf(dx) < 0.5f) ? tx : (*sx + dx * a);
+    *sy = (fabsf(dy) < 0.5f) ? ty : (*sy + dy * a);
+    *sw = (fabsf(dw) < 0.5f) ? tw : (*sw + dw * a);
+    *sh = (fabsf(dh) < 0.5f) ? th : (*sh + dh * a);
+}
+void ui_glide_rect(float *sx, float *sy, float *sw, float *sh, float tx, float ty, float tw, float th) {
+    ui_glide_rect_ex(sx, sy, sw, sh, tx, ty, tw, th, 26.0f);
 }
 void ui_fling_reset(void) {
     memset(&g_ui.fling, 0, sizeof(g_ui.fling));
@@ -3383,6 +3434,7 @@ static void sync_game_cover_lists(const GameEntry *src) {
 static bool themed_choice_confirm_ex(const char *title, const char *msg, const char *opt0, const char *opt1) {
     return ui_themed_confirm(title, msg, opt0, opt1);
 }
+static volatile bool s_dl_workers_active = false;
 bool ui_download_game_extra_wallpapers(GameEntry *g) {
     if (!g) return false;
     if (!g->snap_path_local[0]) scanner_resolve_artwork_paths(g);
@@ -3390,11 +3442,13 @@ bool ui_download_game_extra_wallpapers(GameEntry *g) {
     if (!net_is_wifi_enabled()) return false;
     if (!sgdb_has_api_key()) return false;
     if (sgdb_download_extra_wallpapers(g)) {
-        s_bg_path_resolved = false;
-        s_bg_resolved_path[0] = '\0';
-        s_bg_id_valid = false;
-        art_index_forget(g);
-        ui_invalidate_art_caches();
+        if (!s_dl_workers_active) {
+            s_bg_path_resolved = false;
+            s_bg_resolved_path[0] = '\0';
+            s_bg_id_valid = false;
+            art_index_forget(g);
+            ui_invalidate_art_caches();
+        }
         return true;
     }
     return false;
@@ -3404,8 +3458,10 @@ bool ui_download_game_logo(GameEntry *g) {
     if (!net_is_wifi_enabled()) return false;
     if (!sgdb_has_api_key()) return false;
     bool ok = sgdb_download_logo(g);
-    art_index_forget(g);
-    if (ok) ui_invalidate_logo_cache();
+    if (!s_dl_workers_active) {
+        art_index_forget(g);
+        if (ok) ui_invalidate_logo_cache();
+    }
     return ok;
 }
 bool ui_download_game_cart(GameEntry *g) {
@@ -3414,8 +3470,10 @@ bool ui_download_game_cart(GameEntry *g) {
     if (!g->cover_path_local[0]) return false;
     if (!net_is_wifi_enabled()) return false;
     if (sgdb_download_cart_art(g)) {
-        art_index_forget(g);
-        ui_invalidate_art_caches();
+        if (!s_dl_workers_active) {
+            art_index_forget(g);
+            ui_invalidate_art_caches();
+        }
         return true;
     }
     return false;
@@ -3542,7 +3600,8 @@ static int dl_worker_thread(SceSize args, void *argp) {
             scanner_resolve_artwork_paths(g);
             if (ctx->mode == 0 || ctx->mode == 1 || ctx->mode == 2 || ctx->mode == 5) {
                 int hit = 0;
-                bool do_cart = (ctx->mode == 0) && (ctx->cart_replace || !ui_game_cart_art_path(g)[0]);
+                char cart_buf[512];
+                bool do_cart = (ctx->mode == 0) && (ctx->cart_replace || !ui_game_cart_art_path_buf(g, cart_buf, sizeof(cart_buf)));
                 any = sgdb_download_sources_for_game(g, ctx->mode, ctx->source_mask,
                                                      ctx->has_key, ctx->redownload, do_cart, &hit);
                 bool rate_lim = net_was_rate_limited();
@@ -3583,7 +3642,8 @@ static int dl_worker_thread(SceSize args, void *argp) {
             } else if (ctx->mode == 3) {
                 if ((ctx->redownload || !ui_resolve_game_logo_path(g, lprobe, sizeof(lprobe))) && ui_download_game_logo(g)) any = true;
             } else if (ctx->mode == 6) {
-                if ((ctx->cart_replace || !ui_game_cart_art_path(g)[0]) && ui_download_game_cart(g)) any = true;
+                char cart_buf[512];
+                if ((ctx->cart_replace || !ui_game_cart_art_path_buf(g, cart_buf, sizeof(cart_buf))) && ui_download_game_cart(g)) any = true;
             } else {
                 if ((ctx->redownload || !game_has_extra_wallpapers(g)) && ui_download_game_extra_wallpapers(g)) any = true;
             }
@@ -3753,6 +3813,7 @@ void ui_download_missing_artwork_for_cats(int mode, const int *cats, int n_cats)
 
     int nworkers = (total < DL_WORKERS) ? total : DL_WORKERS;
     SceUID thids[DL_WORKERS];
+    s_dl_workers_active = true;
     for (int w = 0; w < nworkers; w++) {
         char tname[32];
         snprintf(tname, sizeof(tname), "mf_dl_w%d", w);
@@ -3824,6 +3885,7 @@ void ui_download_missing_artwork_for_cats(int mode, const int *cats, int n_cats)
             sceKernelDeleteThread(thids[w]);
         }
     }
+    s_dl_workers_active = false;
     int got = ctx.got_cnt;
     if (ctx.mtx >= 0) sceKernelDeleteMutex(ctx.mtx);
 
@@ -4000,14 +4062,14 @@ void ui_maybe_prompt_fast_cache(void) {
     }
 }
 static bool s_initial_setup_mode = false;
-static void draw_8dot_spinner(float cx, float cy, float ring_r, float dot_r) {
+static void draw_8dot_spinner(float cx, float cy, float ring_r, float dot_r, unsigned int col) {
     static const uint8_t alphas[8] = { 255, 200, 155, 115, 85, 62, 44, 32 };
     float head = (float)(sys_get_time_ms() % 600ULL) / 600.0f * 8.0f;
     for (int dist = 0; dist < 8; dist++) {
         float ang = (head - (float)dist) * (2.0f * (float)M_PI / 8.0f) - (float)M_PI * 0.5f;
         float dx = cx + cosf(ang) * ring_r;
         float dy = cy + sinf(ang) * ring_r;
-        gfx_draw_circle(dx, dy, dot_r, gfx_rgba(255, 255, 255, alphas[dist]));
+        gfx_draw_circle(dx, dy, dot_r, ui_alpha_mul(col, (float)alphas[dist] / 255.0f));
     }
 }
 void ui_set_initial_setup_mode(bool on) {
@@ -4047,6 +4109,8 @@ void ui_run_initial_artwork_setup(void) {
         }
     }
     int sel = 0;
+    uint64_t open_ms = sys_get_time_ms();
+    float gx = -1000.0f, gy = 0.0f, gw = 0.0f, gh = 0.0f;
     while (1) {
         bool has_key = sgdb_has_api_key();
         const char *opts[6];
@@ -4128,39 +4192,46 @@ void ui_run_initial_artwork_setup(void) {
         }
         UiPopupPalette pal;
         ui_popup_palette(&pal);
+        float sc = 1.0f, dy = 0.0f;
+        float anim_t = ui_theme_open_anim(open_ms, &sc, &dy);
         gfx_begin_frame();
         draw_default_vita_bg_frame(0.42f);
-        float pw = 620.0f;
-        float ph = has_key ? 250.0f : 438.0f;
+        bool bar_footer = ui_modal_uses_bottom_bar();
+        float foot_h = bar_footer ? UI_DIM_PAD_Y : UI_DIM_FOOT_H;
+        float avail_h = bar_footer ? 496.0f : SCREEN_H;
+        float base_pw = 624.0f;
+        float base_ph = UI_DIM_HDR_SUB_H + UI_DIM_GAP_MD + (float)opt_cnt * UI_DIM_CTRL_H + (float)(opt_cnt > 1 ? opt_cnt - 1 : 0) * UI_DIM_GAP_SM + foot_h;
+        float pw = base_pw * sc, ph = base_ph * sc;
         float px = (SCREEN_W - pw) * 0.5f;
-        float py = (SCREEN_H - ph) * 0.5f - 6.0f;
-        ui_ps5_round_rect(px + 4.0f, py + 6.0f, px + pw + 6.0f, py + ph + 8.0f, pal.radius + 2, pal.shadow);
-        ui_ps5_round_rect(px - 1.0f, py - 1.0f, px + pw + 1.0f, py + ph + 1.0f, pal.radius + 1, pal.border);
-        ui_ps5_round_rect(px, py, px + pw, py + ph, pal.radius, pal.panel);
-        gfx_draw_text_center(SCREEN_W * 0.5f, py + 22.0f, 22, pal.ink_primary, "Wi-Fi Connected - Download Artwork?");
-        gfx_draw_text_center(SCREEN_W * 0.5f, py + 52.0f, 15, pal.ink_muted,
-                      has_key ? "SteamGridDB key detected. Download HD covers, backgrounds, and logos now?"
-                              : "Add a SteamGridDB API key for HD art & logos, or download basic covers.");
-        gfx_fill_rect(px + 28.0f, py + 82.0f, pw - 56.0f, 1.0f, pal.divider);
+        float py = (avail_h - ph) * 0.5f + dy;
+        ui_theme_draw_modal_panel(px, py, pw, ph, &pal, anim_t);
+        ui_theme_draw_modal_header(px, py, pw, "Wi-Fi Connected - Download Artwork?",
+                                   has_key ? "SteamGridDB key detected. Download HD covers, backgrounds, and logos now?"
+                                           : "Add a SteamGridDB API key for HD art & logos, or download basic covers.",
+                                   &pal, anim_t);
+        float oy0 = py + (UI_DIM_HDR_SUB_H + UI_DIM_GAP_MD) * sc;
+        float rx = px + UI_DIM_PAD_X * sc, rw = pw - UI_DIM_PAD_X * 2.0f * sc, rh = UI_DIM_CTRL_H * sc;
+        float pitch = (UI_DIM_CTRL_H + UI_DIM_GAP_SM) * sc;
         for (int i = 0; i < opt_cnt; i++) {
-            float ry = py + 98.0f + (float)i * 48.0f;
+            float ry = oy0 + (float)i * pitch;
+            ui_theme_draw_item_bg(rx, ry, rw, rh, false, &pal, anim_t);
+        }
+        {
+            float tgt_y = oy0 + (float)sel * pitch;
+            ui_glide_rect_ex(&gx, &gy, &gw, &gh, rx, tgt_y, rw, rh, 24.0f);
+            ui_theme_draw_focus_overlay(gx, gy, gw, gh, false, &pal, anim_t);
+        }
+        unsigned int foc_fg = ui_theme_focus_text_color(&pal);
+        for (int i = 0; i < opt_cnt; i++) {
+            float ry = oy0 + (float)i * pitch;
             bool is_sel = (i == sel);
-            if (is_sel) {
-                ui_ps5_round_rect(px + 26.0f, ry - 2.0f, px + pw - 26.0f, ry + 42.0f, 10, pal.sel_border);
-                ui_ps5_round_rect(px + 28.0f, ry, px + pw - 28.0f, ry + 40.0f, 8, pal.sel_fill);
-            } else {
-                ui_ps5_round_rect(px + 28.0f, ry, px + pw - 28.0f, ry + 40.0f, 8, pal.surface);
-            }
-            gfx_draw_text_center(SCREEN_W * 0.5f, GFX_TEXT_MID(ry + 20.0f, 18), 18,
-                                 is_sel ? pal.sel_text : pal.ink_primary,
+            gfx_draw_text_center(SCREEN_W * 0.5f, GFX_TEXT_MID(ry + rh * 0.5f, 17), 17,
+                                 ui_alpha_mul(is_sel ? foc_fg : pal.ink_primary, anim_t),
                                  opts[i]);
         }
-        vita2d_texture *footer_ics[2] = {
-            g_app.cfg.setSwap_X_O_buttons ? g_ui_assets.btn_o : g_ui_assets.btn_x,
-            g_app.cfg.setSwap_X_O_buttons ? g_ui_assets.btn_x : g_ui_assets.btn_o
-        };
+        vita2d_texture *footer_ics[2] = { g_ui_assets.btn_x, g_ui_assets.btn_o };
         const char *footer_lbls[2] = { lang_get(LK_Select), lang_get(LK_Skip_for_Now) };
-        ui_draw_pill_hint_bar(SCREEN_W * 0.5f, py + ph - 42.0f, 28.0f, footer_ics, footer_lbls, 2, &pal, 1.0f);
+        ui_theme_draw_modal_footer(px, py, pw, ph, footer_ics, footer_lbls, 2, &pal, anim_t);
         gfx_end_frame();
     }
 }
@@ -4199,7 +4270,7 @@ void ui_show_initial_boot_splash(void) {
     ui_ps5_round_rect(px + 4.0f, py + 6.0f, px + pw + 6.0f, py + ph + 8.0f, 18, gfx_rgba(0, 0, 0, 115));
     ui_ps5_round_rect(px - 1.0f, py - 1.0f, px + pw + 1.0f, py + ph + 1.0f, 17, gfx_rgba(255, 255, 255, 58));
     ui_ps5_round_rect(px, py, px + pw, py + ph, 16, gfx_rgba(14, 19, 32, 232));
-    draw_8dot_spinner(SCREEN_W * 0.5f, py + 36.0f, 13.0f, 3.0f);
+    draw_8dot_spinner(SCREEN_W * 0.5f, py + 36.0f, 13.0f, 3.0f, gfx_rgba(255, 255, 255, 255));
     {
         const char *t1 = lang_get(LK_Setting_up);
         const char *t2 = lang_get(LK_Preparing_scan);
@@ -4216,11 +4287,272 @@ void ui_show_initial_boot_splash(void) {
     sys_sleep_ms(70);
     }
 }
+unsigned int ui_contrast_fg(unsigned int bg_rgba) {
+    unsigned int r = bg_rgba & 0xFFU;
+    unsigned int g = (bg_rgba >> 8) & 0xFFU;
+    unsigned int b = (bg_rgba >> 16) & 0xFFU;
+    unsigned int lum = (r * 2126U + g * 7152U + b * 722U) / 10000U;
+    return (lum >= 160U) ? gfx_rgba(16, 18, 24, 255) : gfx_rgba(255, 255, 255, 255);
+}
+static int ui_item_radius_for_view(int view, float h) {
+    if (view == VIEW_XISH)      return 0;
+    if (view == VIEW_NSWISH)    return 2;
+    if (view == VIEW_DECKISH)   return 4;
+    if (view == VIEW_FLIXISH)   return 6;
+    if (view == VIEW_CARTRIDGE) return (int)(h * 0.5f);
+    return 10;
+}
+static bool ui_is_keycap_icon(const vita2d_texture *ic, const char **out_txt, float *out_w) {
+    if (!ic) return false;
+    if (ic == g_ui_assets.btn_start)  { if (out_txt) *out_txt = "START";  if (out_w) *out_w = 46.0f; return true; }
+    if (ic == g_ui_assets.btn_select) { if (out_txt) *out_txt = "SELECT"; if (out_w) *out_w = 54.0f; return true; }
+    if (ic == g_ui_assets.btn_l)      { if (out_txt) *out_txt = "L";      if (out_w) *out_w = 24.0f; return true; }
+    if (ic == g_ui_assets.btn_r)      { if (out_txt) *out_txt = "R";      if (out_w) *out_w = 24.0f; return true; }
+    return false;
+}
+static bool ui_use_native_keycap(const vita2d_texture *ic, unsigned int ink_col) {
+    if (!ui_is_keycap_icon(ic, NULL, NULL)) return false;
+    unsigned int r = ink_col & 0xFFU;
+    unsigned int g = (ink_col >> 8) & 0xFFU;
+    unsigned int b = (ink_col >> 16) & 0xFFU;
+    unsigned int lum = (r * 2126U + g * 7152U + b * 722U) / 10000U;
+    return (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) || (lum < 140U);
+}
+int ui_concentric_radius(int outer_r, float inset, int min_r) {
+    if (outer_r <= 0) return 0;
+    int r = outer_r - (int)(inset + 0.5f);
+    return (r < min_r) ? min_r : r;
+}
+bool ui_modal_uses_bottom_bar(void) {
+    int view = g_app.cfg.ps5ViewStyle;
+    return (view == VIEW_DECKISH || view == VIEW_FLIXISH || view == VIEW_XISH);
+}
+static float ui_btn_hint_icon_width_for(const vita2d_texture *ic, float h, unsigned int ink_col) {
+    if (!ic) return 0.0f;
+    float kw = 0.0f;
+    if (ui_use_native_keycap(ic, ink_col) && ui_is_keycap_icon(ic, NULL, &kw)) {
+        return kw;
+    }
+    int tw = (int)vita2d_texture_get_width(ic);
+    int th = (int)vita2d_texture_get_height(ic);
+    float iw = (tw > 0 && th > 0) ? (h * ((float)tw / (float)th)) : h;
+    if (iw < h) iw = h;
+    if (iw > h * 2.4f) iw = h * 2.4f;
+    return iw;
+}
+float ui_btn_hint_icon_width(const vita2d_texture *ic, float h) {
+    return ui_btn_hint_icon_width_for(ic, h, (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 0U : 0xFFFFFFFFU);
+}
+void ui_draw_btn_hint_icon(const vita2d_texture *ic, float x, float y, float h,
+                           unsigned int ink_col, unsigned int bg_col, float alpha) {
+    if (!ic) return;
+    const char *ktxt = NULL;
+    float kw = 0.0f;
+    if (ui_is_keycap_icon(ic, &ktxt, &kw)) {
+        if (ui_use_native_keycap(ic, ink_col)) {
+            int r = (int)(h * 0.5f);
+            ui_ps5_round_rect(x, y, x + kw, y + h, r, ui_alpha_mul(ink_col, alpha));
+            int fsz = (kw > 30.0f) ? 11 : 12;
+            gfx_draw_text_center(x + kw * 0.5f, GFX_TEXT_MID(y + h * 0.5f, fsz), fsz,
+                                 ui_alpha_mul(bg_col, alpha), ktxt);
+            return;
+        }
+        float iw = ui_btn_hint_icon_width(ic, h);
+        gfx_draw_image_scaled(ic, x, y, iw, h, ui_alpha_mul(0xFFFFFFFFU, alpha));
+        return;
+    }
+    float iw = ui_btn_hint_icon_width(ic, h);
+    gfx_draw_image_scaled(ic, x, y, iw, h, ui_alpha_mul(ink_col, alpha));
+}
+float ui_theme_open_anim(uint64_t open_ms, float *out_sc, float *out_dy) {
+    int view = g_app.cfg.ps5ViewStyle;
+    float dur = 140.0f;
+    if (view == VIEW_XISH) dur = 110.0f;
+    uint64_t now = sys_get_time_ms();
+    float p = (now >= open_ms) ? ((float)(now - open_ms) / dur) : 1.0f;
+    float t = ui_ease_out_cubic(p);
+    float sc = 0.97f + 0.03f * t;
+    if (out_sc) *out_sc = sc;
+    if (out_dy) *out_dy = 0.0f;
+    return t;
+}
+void ui_theme_draw_modal_panel(float px, float py, float pw, float ph, const UiPopupPalette *p, float alpha) {
+    if (!p) return;
+    int view = g_app.cfg.ps5ViewStyle;
+    if (view == VIEW_XISH) {
+        gfx_fill_rect(px, py + 6.0f, pw, ph, ui_alpha_mul(p->shadow, alpha));
+        gfx_fill_rect(px - 1.0f, py - 1.0f, pw + 2.0f, ph + 2.0f, ui_alpha_mul(p->border, alpha));
+        gfx_fill_rect(px, py, pw, ph, ui_alpha_mul(p->panel, alpha));
+    } else {
+        int r = p->radius;
+        ui_ps5_round_rect(px - 2.0f, py + 5.0f, px + pw + 2.0f, py + ph + 9.0f, r + 2, ui_alpha_mul(p->shadow, alpha));
+        ui_ps5_round_rect(px - 1.0f, py - 1.0f, px + pw + 1.0f, py + ph + 1.0f, r + 1, ui_alpha_mul(p->border, alpha));
+        ui_ps5_round_rect(px, py, px + pw, py + ph, r, ui_alpha_mul(p->panel, alpha));
+    }
+}
+void ui_theme_draw_modal_header(float px, float py, float pw, const char *title, const char *subtitle,
+                                const UiPopupPalette *p, float alpha) {
+    if (!p) return;
+    int view = g_app.cfg.ps5ViewStyle;
+    bool has_sub = (subtitle && subtitle[0]);
+    float div_y = py + (has_sub ? UI_DIM_HDR_SUB_H : UI_DIM_HDR_H);
+    float title_cy = py + (has_sub ? 24.0f : UI_DIM_HDR_H * 0.5f);
+    float sub_cy = py + 52.0f;
+    if (view == VIEW_PSISH) {
+        if (title && title[0]) {
+            gfx_draw_text_center(px + pw * 0.5f, GFX_TEXT_MID(title_cy, 20), 20, ui_alpha_mul(p->ink_primary, alpha), title);
+        }
+        if (has_sub) {
+            gfx_draw_text_center(px + pw * 0.5f, GFX_TEXT_MID(sub_cy, 14), 14, ui_alpha_mul(p->ink_muted, alpha), subtitle);
+        }
+    } else {
+        if (title && title[0]) {
+            float max_tw = (view == VIEW_XISH) ? (pw - UI_DIM_PAD_X * 2.0f - 52.0f) : (pw - UI_DIM_PAD_X * 2.0f);
+            gfx_draw_text_clipped(px + UI_DIM_PAD_X, GFX_TEXT_MID(title_cy, 20), max_tw, 20, ui_alpha_mul(p->ink_primary, alpha), title);
+        }
+        if (view == VIEW_XISH) {
+            int mw = gfx_text_width("MENU", 12);
+            gfx_draw_text(px + pw - UI_DIM_PAD_X - (float)mw, GFX_TEXT_MID(title_cy, 12), 12, ui_alpha_mul(p->accent, alpha), "MENU");
+        }
+        if (has_sub) {
+            gfx_draw_text_clipped(px + UI_DIM_PAD_X, GFX_TEXT_MID(sub_cy, 14), pw - UI_DIM_PAD_X * 2.0f, 14, ui_alpha_mul(p->ink_muted, alpha), subtitle);
+        }
+    }
+    gfx_fill_rect(px + UI_DIM_PAD_X, div_y, pw - UI_DIM_PAD_X * 2.0f, 1.0f, ui_alpha_mul(p->divider, alpha));
+}
+void ui_theme_draw_item_bg(float x, float y, float w, float h, bool is_action_btn,
+                           const UiPopupPalette *p, float alpha) {
+    if (!p) return;
+    int view = g_app.cfg.ps5ViewStyle;
+    int r = ui_item_radius_for_view(view, h);
+    unsigned int bd = is_action_btn ? p->accent : p->border;
+    if (view == VIEW_CARTRIDGE && !p->is_light && is_action_btn) bd = p->border;
+    if (view == VIEW_XISH) {
+        if (is_action_btn) {
+            gfx_fill_rect(x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f, ui_alpha_mul(bd, alpha));
+        }
+        gfx_fill_rect(x, y, w, h, ui_alpha_mul(p->surface, alpha));
+    } else {
+        if (is_action_btn) {
+            ui_ps5_round_rect(x - 1.0f, y - 1.0f, x + w + 1.0f, y + h + 1.0f, r + 1, ui_alpha_mul(bd, alpha));
+        } else {
+            ui_ps5_round_rect(x - 1.0f, y - 1.0f, x + w + 1.0f, y + h + 1.0f, r + 1, ui_alpha_mul(p->divider, alpha * 0.70f));
+        }
+        ui_ps5_round_rect(x, y, x + w, y + h, r, ui_alpha_mul(p->surface, alpha));
+    }
+}
+void ui_theme_draw_focus_overlay(float x, float y, float w, float h, bool is_action_btn,
+                                 const UiPopupPalette *p, float alpha) {
+    if (!p) return;
+    int view = g_app.cfg.ps5ViewStyle;
+    int r = ui_item_radius_for_view(view, h);
+    if (view == VIEW_PSISH) {
+        ui_ps5_round_rect(x - 2.0f, y - 2.0f, x + w + 2.0f, y + h + 2.0f, r + 2, ui_alpha_mul(gfx_rgba(255, 255, 255, 232), alpha));
+        ui_ps5_round_rect(x, y, x + w, y + h, r, ui_alpha_mul(gfx_rgba(30, 34, 48, 252), alpha));
+    } else if (view == VIEW_DECKISH) {
+        ui_ps5_round_rect(x - 1.0f, y - 1.0f, x + w + 1.0f, y + h + 1.0f, r + 1, ui_alpha_mul(gfx_rgba(255, 255, 255, 42), alpha));
+        ui_ps5_round_rect(x, y, x + w, y + h, r, ui_alpha_mul(gfx_rgba(78, 84, 94, 255), alpha));
+    } else if (view == VIEW_FLIXISH) {
+        if (is_action_btn) {
+            ui_ps5_round_rect(x - 1.5f, y - 1.5f, x + w + 1.5f, y + h + 1.5f, r + 1, ui_alpha_mul(gfx_rgba(255, 255, 255, 224), alpha));
+        }
+        ui_ps5_round_rect(x, y, x + w, y + h, r, ui_alpha_mul(gfx_rgba(32, 36, 46, 255), alpha));
+        gfx_fill_rect(x, y, 4.0f, h, ui_alpha_mul(p->accent, alpha));
+    } else if (view == VIEW_XISH) {
+        gfx_fill_rect(x - 2.0f, y - 2.0f, w + 4.0f, h + 4.0f, ui_alpha_mul(p->sel_border, alpha));
+        gfx_fill_rect(x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f, ui_alpha_mul(gfx_rgba(66, 66, 66, 255), alpha));
+    } else if (view == VIEW_NSWISH) {
+        ui_ps5_round_rect(x - 2.0f, y - 2.0f, x + w + 2.0f, y + h + 2.0f, r + 2, ui_alpha_mul(p->sel_border, alpha));
+        ui_ps5_round_rect(x + 1.0f, y + 1.0f, x + w - 1.0f, y + h - 1.0f, r, ui_alpha_mul(gfx_rgba(16, 20, 24, 255), alpha));
+        ui_ps5_round_rect(x + 3.0f, y + 3.0f, x + w - 3.0f, y + h - 3.0f, r > 0 ? r - 1 : 0, ui_alpha_mul(gfx_rgba(26, 30, 34, 255), alpha));
+    } else {
+        ui_ps5_round_rect(x, y, x + w, y + h, r, ui_alpha_mul(p->sel_fill, alpha));
+    }
+}
+unsigned int ui_theme_focus_text_color(const UiPopupPalette *p) {
+    if (!p) return gfx_rgba(255, 255, 255, 255);
+    if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) return p->sel_text;
+    return gfx_rgba(255, 255, 255, 255);
+}
+void ui_theme_draw_modal_footer(float px, float py, float pw, float ph,
+                                vita2d_texture *const *icons, const char *const *labels,
+                                int count, const UiPopupPalette *p, float alpha) {
+    if (count <= 0 || !p) return;
+    if (count > 6) count = 6;
+    int view = g_app.cfg.ps5ViewStyle;
+    const int font_sz = 14;
+    const float icon_h = 18.0f;
+    const float gap_ic = 8.0f;
+    const float gap_item = 24.0f;
+    float iws[6], lws[6], tot_w = 0.0f;
+    for (int i = 0; i < count; i++) {
+        iws[i] = (icons && icons[i]) ? ui_btn_hint_icon_width_for(icons[i], icon_h, p->ink_primary) : 0.0f;
+        lws[i] = (labels && labels[i]) ? (float)gfx_text_width(labels[i], font_sz) : 0.0f;
+        tot_w += (iws[i] > 0.0f ? (iws[i] + gap_ic) : 0.0f) + lws[i];
+    }
+    tot_w += gap_item * (float)(count - 1);
+
+    if ((view == VIEW_DECKISH || view == VIEW_FLIXISH || view == VIEW_XISH) && (py + ph <= 500.0f)) {
+        unsigned int bar_bg = (view == VIEW_DECKISH) ? gfx_rgba(0, 0, 0, 255)
+                            : (view == VIEW_FLIXISH) ? gfx_rgba(10, 11, 15, 248)
+                            : gfx_rgba(20, 20, 20, 255);
+        unsigned int bar_bd = (view == VIEW_XISH) ? gfx_rgba(62, 62, 62, 255) : gfx_rgba(255, 255, 255, 24);
+        gfx_fill_rect(0.0f, 496.0f, SCREEN_W, 48.0f, ui_alpha_mul(bar_bg, alpha));
+        gfx_fill_rect(0.0f, 496.0f, SCREEN_W, 1.0f, ui_alpha_mul(bar_bd, alpha));
+        float cy = 520.0f;
+        float x = SCREEN_W - UI_DIM_PAD_X - tot_w;
+        for (int i = 0; i < count; i++) {
+            if (icons && icons[i]) {
+                ui_draw_btn_hint_icon(icons[i], x, cy - icon_h * 0.5f, icon_h, p->ink_primary, bar_bg, alpha);
+                x += iws[i] + gap_ic;
+            }
+            if (labels && labels[i]) {
+                gfx_draw_text(x, GFX_TEXT_MID(cy, font_sz), font_sz, ui_alpha_mul(p->ink_primary, alpha), labels[i]);
+                x += lws[i];
+            }
+            x += gap_item;
+        }
+        return;
+    }
+
+    if (view == VIEW_NSWISH) {
+        float div_y = py + ph - UI_DIM_FOOT_H + 8.0f;
+        gfx_fill_rect(px + UI_DIM_PAD_X, div_y, pw - UI_DIM_PAD_X * 2.0f, 1.0f, ui_alpha_mul(p->divider, alpha));
+        float cy = div_y + (UI_DIM_FOOT_H - 8.0f) * 0.5f;
+        float x = px + pw - UI_DIM_PAD_X - tot_w;
+        for (int i = 0; i < count; i++) {
+            if (icons && icons[i]) {
+                ui_draw_btn_hint_icon(icons[i], x, cy - icon_h * 0.5f, icon_h, p->ink_primary, p->panel, alpha);
+                x += iws[i] + gap_ic;
+            }
+            if (labels && labels[i]) {
+                gfx_draw_text(x, GFX_TEXT_MID(cy, font_sz), font_sz, ui_alpha_mul(p->ink_primary, alpha), labels[i]);
+                x += lws[i];
+            }
+            x += gap_item;
+        }
+        return;
+    }
+
+    float cy = py + ph - UI_DIM_FOOT_H * 0.5f;
+    float x = px + (pw - tot_w) * 0.5f;
+    for (int i = 0; i < count; i++) {
+        if (icons && icons[i]) {
+            ui_draw_btn_hint_icon(icons[i], x, cy - icon_h * 0.5f, icon_h, p->ink_primary, p->panel, alpha);
+            x += iws[i] + gap_ic;
+        }
+        if (labels && labels[i]) {
+            gfx_draw_text(x, GFX_TEXT_MID(cy, font_sz), font_sz, ui_alpha_mul(p->ink_primary, alpha), labels[i]);
+            x += lws[i];
+        }
+        x += gap_item;
+    }
+}
 void ui_popup_palette(UiPopupPalette *p) {
     memset(p, 0, sizeof(*p));
     int view = g_app.cfg.ps5ViewStyle;
-    p->backdrop = gfx_rgba(0, 0, 0, 108);
-    p->shadow = gfx_rgba(0, 0, 0, 130);
+    p->backdrop = gfx_rgba(0, 0, 0, 118);
+    p->shadow = gfx_rgba(0, 0, 0, 140);
     p->warn_bg = gfx_rgba(235, 165, 38, 46);
     p->warn_text = gfx_rgba(255, 214, 128, 255);
     p->radius = 16;
@@ -4229,7 +4561,7 @@ void ui_popup_palette(UiPopupPalette *p) {
         ui_cart_palette(&cp);
         p->is_light = !cp.is_dark;
         p->backdrop = cp.is_dark ? gfx_rgba(0, 0, 0, 118) : gfx_rgba(24, 24, 34, 72);
-        p->shadow = cp.is_dark ? gfx_rgba(0, 0, 0, 145) : gfx_rgba(24, 24, 34, 60);
+        p->shadow = cp.is_dark ? gfx_rgba(0, 0, 0, 145) : gfx_rgba(24, 24, 34, 52);
         p->border = cp.surface_border;
         p->panel = cp.surface_bg;
         p->surface = cp.surface_alt;
@@ -4242,66 +4574,66 @@ void ui_popup_palette(UiPopupPalette *p) {
         p->accent = cp.pill_bg;
         p->warn_bg = cp.is_dark ? gfx_rgba(235, 165, 38, 52) : gfx_rgba(218, 132, 18, 36);
         p->warn_text = cp.is_dark ? gfx_rgba(255, 214, 128, 255) : gfx_rgba(148, 82, 6, 255);
-        p->radius = 12;
+        p->radius = 22;
     } else if (view == VIEW_NSWISH) {
         bool lt = ui_nsw_is_light();
         p->is_light = lt;
-        p->panel = lt ? gfx_rgba(238, 238, 238, 250) : gfx_rgba(32, 36, 42, 248);
-        p->surface = lt ? gfx_rgba(218, 218, 218, 255) : gfx_rgba(52, 56, 64, 255);
-        p->border = ui_nsw_accent(220);
-        p->divider = lt ? gfx_rgba(180, 180, 180, 255) : gfx_rgba(255, 255, 255, 30);
+        p->panel = lt ? gfx_rgba(238, 238, 238, 250) : gfx_rgba(45, 45, 45, 250);
+        p->surface = lt ? gfx_rgba(218, 218, 218, 255) : gfx_rgba(56, 56, 56, 255);
+        p->border = lt ? gfx_rgba(160, 160, 160, 255) : gfx_rgba(92, 92, 92, 255);
+        p->divider = lt ? gfx_rgba(170, 170, 170, 255) : gfx_rgba(122, 122, 122, 255);
         p->ink_primary = lt ? gfx_rgba(36, 36, 36, 255) : gfx_rgba(255, 255, 255, 255);
-        p->ink_muted = lt ? gfx_rgba(92, 92, 92, 255) : gfx_rgba(186, 194, 206, 255);
+        p->ink_muted = lt ? gfx_rgba(92, 92, 92, 255) : gfx_rgba(196, 196, 196, 255);
         p->sel_border = ui_nsw_hl(255);
         p->sel_fill = ui_nsw_accent(255);
-        p->sel_text = gfx_rgba(12, 14, 18, 255);
+        p->sel_text = ui_contrast_fg(p->sel_fill);
         p->accent = ui_nsw_accent(255);
         p->warn_bg = lt ? gfx_rgba(218, 132, 18, 34) : gfx_rgba(235, 165, 38, 48);
         p->warn_text = lt ? gfx_rgba(140, 78, 0, 255) : gfx_rgba(255, 214, 128, 255);
-        p->radius = 8;
+        p->radius = 4;
     } else if (view == VIEW_FLIXISH) {
-        p->panel = gfx_rgba(14, 16, 22, 248);
-        p->surface = gfx_rgba(28, 32, 42, 255);
-        p->border = ui_steam_accent(215);
-        p->divider = gfx_rgba(255, 255, 255, 28);
-        p->ink_primary = gfx_rgba(250, 252, 255, 255);
-        p->ink_muted = gfx_rgba(176, 184, 198, 255);
+        p->panel = gfx_rgba(16, 18, 24, 250);
+        p->surface = gfx_rgba(24, 27, 36, 255);
+        p->border = gfx_rgba(42, 47, 61, 255);
+        p->divider = gfx_rgba(255, 255, 255, 26);
+        p->ink_primary = gfx_rgba(248, 249, 252, 255);
+        p->ink_muted = gfx_rgba(164, 174, 192, 255);
         p->sel_border = ui_steam_accent(255);
         p->sel_fill = ui_steam_accent(255);
-        p->sel_text = gfx_rgba(255, 255, 255, 255);
+        p->sel_text = ui_contrast_fg(p->sel_fill);
         p->accent = ui_steam_accent(255);
         p->radius = 12;
     } else if (view == VIEW_DECKISH) {
-        p->panel = gfx_rgba(18, 23, 30, 248);
-        p->surface = gfx_rgba(36, 42, 52, 255);
-        p->border = ui_steam_accent(210);
+        p->panel = gfx_rgba(27, 30, 36, 250);
+        p->surface = gfx_rgba(38, 43, 52, 255);
+        p->border = gfx_rgba(56, 60, 67, 255);
         p->divider = gfx_rgba(255, 255, 255, 28);
-        p->ink_primary = gfx_rgba(246, 248, 252, 255);
-        p->ink_muted = gfx_rgba(172, 182, 198, 255);
+        p->ink_primary = gfx_rgba(240, 244, 250, 255);
+        p->ink_muted = gfx_rgba(164, 176, 194, 255);
         p->sel_border = ui_steam_accent(255);
-        p->sel_fill = gfx_rgba(44, 52, 66, 255);
+        p->sel_fill = gfx_rgba(78, 84, 94, 255);
         p->sel_text = gfx_rgba(255, 255, 255, 255);
         p->accent = ui_steam_accent(255);
-        p->radius = 10;
+        p->radius = 8;
     } else if (view == VIEW_XISH) {
-        p->panel = gfx_rgba(22, 22, 24, 248);
-        p->surface = gfx_rgba(44, 44, 48, 255);
-        p->border = ui_xbox_hl(220);
-        p->divider = gfx_rgba(255, 255, 255, 32);
+        p->panel = gfx_rgba(30, 30, 30, 252);
+        p->surface = gfx_rgba(46, 46, 46, 255);
+        p->border = gfx_rgba(72, 72, 72, 255);
+        p->divider = gfx_rgba(64, 64, 64, 255);
         p->ink_primary = gfx_rgba(255, 255, 255, 255);
         p->ink_muted = gfx_rgba(184, 188, 196, 255);
         p->sel_border = ui_xbox_hl(255);
-        p->sel_fill = gfx_rgba(58, 60, 64, 255);
+        p->sel_fill = gfx_rgba(66, 66, 66, 255);
         p->sel_text = gfx_rgba(255, 255, 255, 255);
         p->accent = ui_xbox_hl(255);
-        p->radius = 4;
+        p->radius = 0;
     } else {
-        p->panel = gfx_rgba(16, 19, 28, 246);
-        p->surface = gfx_rgba(36, 40, 52, 235);
-        p->border = ui_theme_color(210);
-        p->divider = gfx_rgba(255, 255, 255, 28);
-        p->ink_primary = gfx_rgba(248, 250, 255, 255);
-        p->ink_muted = gfx_rgba(178, 188, 206, 255);
+        p->panel = gfx_rgba(18, 22, 34, 232);
+        p->surface = gfx_rgba(34, 38, 52, 255);
+        p->border = gfx_rgba(255, 255, 255, 68);
+        p->divider = gfx_rgba(255, 255, 255, 34);
+        p->ink_primary = gfx_rgba(246, 248, 255, 255);
+        p->ink_muted = gfx_rgba(174, 184, 204, 255);
         p->sel_border = ui_ps5_hl(255);
         p->sel_fill = ui_panel_color(255);
         p->sel_text = gfx_rgba(255, 255, 255, 255);
@@ -4323,14 +4655,7 @@ void ui_draw_pill_hint_bar(float cx, float pill_y, float pill_h,
     float total_w = 0.0f;
     if (count > 6) count = 6;
     for (int i = 0; i < count; i++) {
-        float iw_px = 0.0f;
-        if (icons && icons[i]) {
-            int tw = (int)vita2d_texture_get_width(icons[i]);
-            int th = (int)vita2d_texture_get_height(icons[i]);
-            iw_px = (tw > 0 && th > 0) ? (icon_sz * ((float)tw / (float)th)) : icon_sz;
-            if (iw_px < icon_sz) iw_px = icon_sz;
-            if (iw_px > icon_sz * 2.4f) iw_px = icon_sz * 2.4f;
-        }
+        float iw_px = (icons && icons[i]) ? ui_btn_hint_icon_width_for(icons[i], icon_sz, p->ink_primary) : 0.0f;
         icon_ws[i] = iw_px;
         float lw = (labels && labels[i]) ? (float)gfx_text_width(labels[i], font_sz) : 0.0f;
         float iw = (iw_px > 0.0f) ? (iw_px + gap_ic) : 0.0f;
@@ -4339,14 +4664,14 @@ void ui_draw_pill_hint_bar(float cx, float pill_y, float pill_h,
     }
     total_w += gap_pill * (float)(count - 1);
     float x = cx - total_w * 0.5f;
-    int r = (int)(pill_h * 0.5f);
+    int r = (g_app.cfg.ps5ViewStyle == VIEW_XISH) ? 0 : (int)(pill_h * 0.5f);
     for (int i = 0; i < count; i++) {
         float w = widths[i];
         ui_ps5_round_rect(x, pill_y, x + w, pill_y + pill_h, r, ui_alpha_mul(p->surface, alpha));
         float ix = x + pad_x;
         float cy = pill_y + pill_h * 0.5f;
         if (icons && icons[i]) {
-            gfx_draw_image_scaled(icons[i], ix, cy - icon_sz * 0.5f, icon_ws[i], icon_sz, ui_alpha_mul(0xFFFFFFFFU, alpha));
+            ui_draw_btn_hint_icon(icons[i], ix, cy - icon_sz * 0.5f, icon_sz, p->ink_primary, p->surface, alpha);
             ix += icon_ws[i] + gap_ic;
         }
         if (labels && labels[i]) {
@@ -4355,8 +4680,9 @@ void ui_draw_pill_hint_bar(float cx, float pill_y, float pill_h,
         x += w + gap_pill;
     }
 }
-static int ui_themed_popup(const char *title, const char *msg,
-                           const char *const *opts, int opt_count, int *sel_io) {
+static int ui_themed_popup_ex(const char *title, const char *msg,
+                              const char *const *opts, int opt_count, int *sel_io,
+                              uint32_t auto_ms) {
     int sel = sel_io ? *sel_io : 0;
     if (sel < 0 || sel >= opt_count) sel = 0;
     int lines = 1;
@@ -4364,24 +4690,29 @@ static int ui_themed_popup(const char *title, const char *msg,
         if (*p == '\n') lines++;
     }
     uint64_t open_ms = sys_get_time_ms();
+    bool auto_active = (auto_ms > 0 && opt_count > 0);
     bool closing = false;
     uint64_t close_ms = 0;
     int result = -1;
+    float gx = -1000.0f, gy = 0.0f, gw = 0.0f, gh = 0.0f;
     UiPopupPalette pal;
     ui_popup_palette(&pal);
     while (1) {
         uint64_t now = sys_get_time_ms();
+        uint64_t elapsed = (now >= open_ms) ? (now - open_ms) : 0;
+        uint32_t rem_ms = (auto_active && elapsed < auto_ms) ? (uint32_t)(auto_ms - elapsed) : 0;
         float anim_t = 1.0f;
+        float sc = 1.0f, dy = 0.0f;
         if (closing) {
-            float p = (float)(now - close_ms) / 144.0f;
+            float p = (float)(now - close_ms) / 110.0f;
             if (p >= 1.0f) {
                 if (sel_io) *sel_io = sel;
                 return result;
             }
             anim_t = 1.0f - ui_ease_in_out_cubic(p);
+            sc = 0.96f + 0.04f * anim_t;
         } else {
-            float p = (float)(now - open_ms) / 180.0f;
-            anim_t = ui_ease_out_cubic(p);
+            anim_t = ui_theme_open_anim(open_ms, &sc, &dy);
         }
         if (!closing) {
             input_update(g_app.cfg.setSwap_X_O_buttons != 0);
@@ -4392,31 +4723,38 @@ static int ui_themed_popup(const char *title, const char *msg,
                 result = -1;
             } else if (opt_count > 1 && (input_repeated(SCE_CTRL_UP) || input_repeated(SCE_CTRL_LEFT))) {
                 sel = (sel + opt_count - 1) % opt_count;
+                auto_active = false;
                 audio_play_click();
             } else if (opt_count > 1 && (input_repeated(SCE_CTRL_DOWN) || input_repeated(SCE_CTRL_RIGHT))) {
                 sel = (sel + 1) % opt_count;
+                auto_active = false;
                 audio_play_click();
             } else if (input_accept_pressed()) {
                 audio_play_click();
                 closing = true;
                 close_ms = now;
                 result = sel;
+            } else if (auto_active && rem_ms == 0) {
+                closing = true;
+                close_ms = now;
+                result = 0;
             }
         }
-        float sc = 0.95f + 0.05f * anim_t;
-        float pw = 580.0f * sc;
-        float base_ph = 76.0f + (float)lines * 24.0f + (float)opt_count * 48.0f + 58.0f;
+        bool bar_footer = ui_modal_uses_bottom_bar();
+        float pw = 560.0f * sc;
+        float foot_h = bar_footer ? UI_DIM_PAD_Y : UI_DIM_FOOT_H;
+        float msg_h = (float)lines * 24.0f;
+        float opts_h = (float)opt_count * UI_DIM_CTRL_H + (float)(opt_count > 0 ? opt_count - 1 : 0) * UI_DIM_GAP_SM;
+        float base_ph = UI_DIM_HDR_H + UI_DIM_GAP_MD + msg_h + UI_DIM_GAP_MD + opts_h + foot_h;
         float ph = base_ph * sc;
         float px = (SCREEN_W - pw) * 0.5f;
-        float py = (SCREEN_H - ph) * 0.5f;
+        float avail_h = bar_footer ? 496.0f : SCREEN_H;
+        float py = (avail_h - ph) * 0.5f + dy;
         gfx_begin_frame();
         ui_draw_background(NULL, 0.62f);
         gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, ui_alpha_mul(pal.backdrop, anim_t));
-        ui_ps5_round_rect(px + 4.0f, py + 6.0f, px + pw + 6.0f, py + ph + 8.0f, pal.radius + 2, ui_alpha_mul(pal.shadow, anim_t));
-        ui_ps5_round_rect(px - 1.0f, py - 1.0f, px + pw + 1.0f, py + ph + 1.0f, pal.radius + 1, ui_alpha_mul(pal.border, anim_t));
-        ui_ps5_round_rect(px, py, px + pw, py + ph, pal.radius, ui_alpha_mul(pal.panel, anim_t));
-        gfx_draw_text_center(SCREEN_W * 0.5f, py + 22.0f * sc, 22, ui_alpha_mul(pal.ink_primary, anim_t), title ? title : "");
-        gfx_fill_rect(px + 28.0f * sc, py + 58.0f * sc, pw - 56.0f * sc, 1.0f, ui_alpha_mul(pal.divider, anim_t));
+        ui_theme_draw_modal_panel(px, py, pw, ph, &pal, anim_t);
+        ui_theme_draw_modal_header(px, py, pw, title ? title : "", NULL, &pal, anim_t);
         {
             const char *p = msg ? msg : "";
             for (int i = 0; i < lines; i++) {
@@ -4425,41 +4763,57 @@ static int ui_themed_popup(const char *title, const char *msg,
                 while (*p && *p != '\n' && n + 1 < sizeof(line)) line[n++] = *p++;
                 line[n] = '\0';
                 if (*p == '\n') p++;
-                gfx_draw_text_center(SCREEN_W * 0.5f, py + (74.0f + (float)i * 24.0f) * sc, 16,
+                gfx_draw_text_center(SCREEN_W * 0.5f,
+                                     GFX_TEXT_MID(py + (UI_DIM_HDR_H + UI_DIM_GAP_MD + 12.0f + (float)i * 24.0f) * sc, 15), 15,
                                      ui_alpha_mul(pal.ink_muted, anim_t), line);
             }
         }
-        float oy0 = py + (76.0f + (float)lines * 24.0f + 10.0f) * sc;
+        float oy0 = py + (UI_DIM_HDR_H + UI_DIM_GAP_MD + msg_h + UI_DIM_GAP_MD) * sc;
+        float bw = pw - UI_DIM_PAD_X * 2.0f * sc;
+        float bh = UI_DIM_CTRL_H * sc;
+        float pitch = (UI_DIM_CTRL_H + UI_DIM_GAP_SM) * sc;
+        float bx = (SCREEN_W - bw) * 0.5f;
         for (int i = 0; i < opt_count; i++) {
-            float ry = oy0 + (float)i * 48.0f * sc;
-            bool is_sel = (i == sel);
-            float btn_sc = (closing && result == i) ? 0.97f : 1.0f;
-            float bw = (pw - 56.0f * sc) * btn_sc;
-            float bh = 40.0f * sc;
-            float bx = (SCREEN_W - bw) * 0.5f;
-            if (is_sel) {
-                ui_ps5_round_rect(bx - 2.0f, ry - 2.0f, bx + bw + 2.0f, ry + bh + 2.0f, 10, ui_alpha_mul(pal.sel_border, anim_t));
-                ui_ps5_round_rect(bx, ry, bx + bw, ry + bh, 8, ui_alpha_mul(pal.sel_fill, anim_t));
-            } else {
-                ui_ps5_round_rect(bx, ry, bx + bw, ry + bh, 8, ui_alpha_mul(pal.surface, anim_t));
-            }
-            gfx_draw_text_center(SCREEN_W * 0.5f, GFX_TEXT_MID(ry + bh * 0.5f, 18), 18,
-                                 ui_alpha_mul(is_sel ? pal.sel_text : pal.ink_primary, anim_t),
-                                 opts[i] ? opts[i] : "");
+            float ry = oy0 + (float)i * pitch;
+            ui_theme_draw_item_bg(bx, ry, bw, bh, false, &pal, anim_t);
         }
-        vita2d_texture *acc_ic = g_app.cfg.setSwap_X_O_buttons ? g_ui_assets.btn_o : g_ui_assets.btn_x;
-        vita2d_texture *bck_ic = g_app.cfg.setSwap_X_O_buttons ? g_ui_assets.btn_x : g_ui_assets.btn_o;
+        {
+            float tgt_y = oy0 + (float)sel * pitch;
+            float btn_sc = (closing && result == sel) ? 0.97f : 1.0f;
+            float fbw = bw * btn_sc;
+            float fbx = (SCREEN_W - fbw) * 0.5f;
+            ui_glide_rect_ex(&gx, &gy, &gw, &gh, fbx, tgt_y, fbw, bh, 24.0f);
+            ui_theme_draw_focus_overlay(gx, gy, gw, gh, true, &pal, anim_t);
+        }
+        unsigned int foc_fg = ui_theme_focus_text_color(&pal);
+        for (int i = 0; i < opt_count; i++) {
+            float ry = oy0 + (float)i * pitch;
+            bool is_sel = (i == sel);
+            char lbl_buf[160];
+            const char *lbl = opts[i] ? opts[i] : "";
+            if (i == 0 && auto_active && !closing) {
+                int secs = (int)((rem_ms + 999U) / 1000U);
+                snprintf(lbl_buf, sizeof(lbl_buf), "%s (%ds)", lbl, secs);
+                lbl = lbl_buf;
+            }
+            gfx_draw_text_center(SCREEN_W * 0.5f, GFX_TEXT_MID(ry + bh * 0.5f, 16), 16,
+                                 ui_alpha_mul(is_sel ? foc_fg : pal.ink_primary, anim_t), lbl);
+        }
         if (opt_count > 1) {
-            vita2d_texture *ics[2] = { acc_ic, bck_ic };
+            vita2d_texture *ics[2] = { g_ui_assets.btn_x, g_ui_assets.btn_o };
             const char *lbs[2] = { lang_get(LK_Select), lang_get(LK_Back) };
-            ui_draw_pill_hint_bar(SCREEN_W * 0.5f, py + ph - 40.0f * sc, 28.0f * sc, ics, lbs, 2, &pal, anim_t);
+            ui_theme_draw_modal_footer(px, py, pw, ph, ics, lbs, 2, &pal, anim_t);
         } else {
-            vita2d_texture *ics[1] = { acc_ic };
+            vita2d_texture *ics[1] = { g_ui_assets.btn_x };
             const char *lbs[1] = { "OK" };
-            ui_draw_pill_hint_bar(SCREEN_W * 0.5f, py + ph - 40.0f * sc, 28.0f * sc, ics, lbs, 1, &pal, anim_t);
+            ui_theme_draw_modal_footer(px, py, pw, ph, ics, lbs, 1, &pal, anim_t);
         }
         gfx_end_frame();
     }
+}
+static int ui_themed_popup(const char *title, const char *msg,
+                           const char *const *opts, int opt_count, int *sel_io) {
+    return ui_themed_popup_ex(title, msg, opts, opt_count, sel_io, 0);
 }
 void ui_themed_alert(const char *title, const char *msg) {
     static const char *const ok_row[1] = { "OK" };
@@ -4487,6 +4841,8 @@ int ui_pick_art_sources_popup(int *mask_io) {
     };
     int mask = (mask_io && *mask_io > 0) ? *mask_io : ART_DL_DEFAULT;
     int sel = 0;
+    uint64_t open_ms = sys_get_time_ms();
+    float gx = -1000.0f, gy = 0.0f, gw = 0.0f, gh = 0.0f;
     UiPopupPalette pal;
     ui_popup_palette(&pal);
     while (1) {
@@ -4518,64 +4874,92 @@ int ui_pick_art_sources_popup(int *mask_io) {
                 return mask;
             }
         }
-        float pw = 660.0f;
+        float sc = 1.0f, dy = 0.0f;
+        float anim_t = ui_theme_open_anim(open_ms, &sc, &dy);
+        bool bar_footer = ui_modal_uses_bottom_bar();
+        float base_pw = 656.0f;
         bool show_warn = (checked_cnt >= 2);
-        float ph = show_warn ? 430.0f : 386.0f;
+        float warn_block = show_warn ? (36.0f + 12.0f) : 0.0f;
+        float rows_h = 4.0f * UI_DIM_ROW2_H + 3.0f * UI_DIM_GAP_SM;
+        float foot_h = bar_footer ? UI_DIM_PAD_Y : UI_DIM_FOOT_H;
+        float base_ph = UI_DIM_HDR_H + UI_DIM_GAP_MD + warn_block + rows_h + UI_DIM_GAP_MD + UI_DIM_CTRL_H + foot_h;
+        float pw = base_pw * sc, ph = base_ph * sc;
         float px = (SCREEN_W - pw) * 0.5f;
-        float py = (SCREEN_H - ph) * 0.5f;
+        float avail_h = bar_footer ? 496.0f : SCREEN_H;
+        float py = (avail_h - ph) * 0.5f + dy;
         gfx_begin_frame();
         ui_draw_background(NULL, 0.62f);
-        gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, pal.backdrop);
-        ui_ps5_round_rect(px + 4.0f, py + 6.0f, px + pw + 6.0f, py + ph + 8.0f, pal.radius + 2, pal.shadow);
-        ui_ps5_round_rect(px - 1.0f, py - 1.0f, px + pw + 1.0f, py + ph + 1.0f, pal.radius + 1, pal.border);
-        ui_ps5_round_rect(px, py, px + pw, py + ph, pal.radius, pal.panel);
-        gfx_draw_text_center(SCREEN_W * 0.5f, py + 18.0f, 22, pal.ink_primary, lang_get(LK_Choose_Artwork_Sources));
-        gfx_fill_rect(px + 28.0f, py + 52.0f, pw - 56.0f, 1.0f, pal.divider);
-        float y = py + 64.0f;
+        gfx_fill_rect(0.0f, 0.0f, SCREEN_W, SCREEN_H, ui_alpha_mul(pal.backdrop, anim_t));
+        ui_theme_draw_modal_panel(px, py, pw, ph, &pal, anim_t);
+        ui_theme_draw_modal_header(px, py, pw, lang_get(LK_Choose_Artwork_Sources), NULL, &pal, anim_t);
+        float y = py + (UI_DIM_HDR_H + UI_DIM_GAP_MD) * sc;
+        float rx = px + UI_DIM_PAD_X * sc, rw = pw - UI_DIM_PAD_X * 2.0f * sc;
+        float row_h = UI_DIM_ROW2_H * sc;
+        float pitch = (UI_DIM_ROW2_H + UI_DIM_GAP_SM) * sc;
+        float btn_h = UI_DIM_CTRL_H * sc;
         if (show_warn) {
-            ui_ps5_round_rect(px + 28.0f, y, px + pw - 28.0f, y + 34.0f, 8, pal.warn_bg);
-            gfx_draw_text_center(SCREEN_W * 0.5f, GFX_TEXT_MID(y + 17.0f, 14), 14, pal.warn_text,
-                                 lang_get(LK_Multi_source_warn));
-            y += 44.0f;
+            int wr = ui_concentric_radius(pal.radius, 8.0f, 4);
+            ui_ps5_round_rect(rx, y, rx + rw, y + 36.0f * sc, wr, ui_alpha_mul(pal.warn_bg, anim_t));
+            gfx_draw_text_center(SCREEN_W * 0.5f, GFX_TEXT_MID(y + 18.0f * sc, 13), 13,
+                                 ui_alpha_mul(pal.warn_text, anim_t), lang_get(LK_Multi_source_warn));
+            y += 48.0f * sc;
         }
         for (int i = 0; i < 4; i++) {
-            float ry = y + (float)i * 56.0f;
+            float ry = y + (float)i * pitch;
+            ui_theme_draw_item_bg(rx, ry, rw, row_h, false, &pal, anim_t);
+        }
+        float btn_y = y + rows_h * sc + UI_DIM_GAP_MD * sc;
+        ui_theme_draw_item_bg(rx, btn_y, rw, btn_h, true, &pal, anim_t);
+        {
+            float tgt_y = (sel < 4) ? (y + (float)sel * pitch) : btn_y;
+            float tgt_h = (sel < 4) ? row_h : btn_h;
+            ui_glide_rect_ex(&gx, &gy, &gw, &gh, rx, tgt_y, rw, tgt_h, 24.0f);
+            ui_theme_draw_focus_overlay(gx, gy, gw, gh, sel == 4, &pal, anim_t);
+        }
+        unsigned int foc_fg = ui_theme_focus_text_color(&pal);
+        for (int i = 0; i < 4; i++) {
+            float ry = y + (float)i * pitch;
             bool is_sel = (sel == i);
             bool on = (mask & bits[i]) != 0;
-            if (is_sel) {
-                ui_ps5_round_rect(px + 26.0f, ry - 2.0f, px + pw - 26.0f, ry + 50.0f, 10, pal.sel_border);
-                ui_ps5_round_rect(px + 28.0f, ry, px + pw - 28.0f, ry + 48.0f, 8, pal.sel_fill);
-            } else {
-                ui_ps5_round_rect(px + 28.0f, ry, px + pw - 28.0f, ry + 48.0f, 8, pal.surface);
-            }
-            unsigned int fg = is_sel ? pal.sel_text : pal.ink_primary;
-            unsigned int sub = is_sel ? ui_alpha_mul(pal.sel_text, 0.80f) : pal.ink_muted;
-            float bx = px + 44.0f, by = ry + 14.0f;
-            ui_ps5_round_rect(bx, by, bx + 20.0f, by + 20.0f, 4, fg);
-            ui_ps5_round_rect(bx + 2.0f, by + 2.0f, bx + 18.0f, by + 18.0f, 3, is_sel ? pal.sel_fill : pal.surface);
+            unsigned int fg = is_sel ? foc_fg : pal.ink_primary;
+            unsigned int sub = is_sel ? ui_alpha_mul(foc_fg, 0.78f) : pal.ink_muted;
+            float csz = 20.0f * sc;
+            float bx = rx + UI_DIM_PAD_IN * sc, by = ry + (row_h - csz) * 0.5f;
+            int cr = (g_app.cfg.ps5ViewStyle == VIEW_XISH) ? 0 : 5;
             if (on) {
-                ui_ps5_round_rect(bx + 5.0f, by + 5.0f, bx + 15.0f, by + 15.0f, 2, is_sel ? pal.sel_text : pal.accent);
+                unsigned int chk_fill = pal.accent;
+                if (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) {
+                    chk_fill = is_sel ? foc_fg : pal.ink_primary;
+                }
+                unsigned int tick_col = ui_contrast_fg(chk_fill);
+                ui_ps5_round_rect(bx, by, bx + csz, by + csz, cr, ui_alpha_mul(chk_fill, anim_t));
+                float pw_t = 2.4f * sc;
+                for (int kk = 0; kk <= 3; kk++) {
+                    gfx_fill_rect(bx + (4.5f + (float)kk) * sc, by + (9.5f + (float)kk) * sc,
+                                  pw_t, pw_t, ui_alpha_mul(tick_col, anim_t));
+                }
+                for (int kk = 0; kk <= 7; kk++) {
+                    gfx_fill_rect(bx + (7.5f + (float)kk) * sc, by + (12.5f - (float)kk) * sc,
+                                  pw_t, pw_t, ui_alpha_mul(tick_col, anim_t));
+                }
+            } else {
+                unsigned int bd_col = ui_alpha_mul(fg, anim_t * 0.72f);
+                unsigned int inner_fill = is_sel
+                    ? ((g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? pal.sel_fill : gfx_rgba(24, 28, 38, 255))
+                    : pal.surface;
+                ui_ps5_round_rect(bx, by, bx + csz, by + csz, cr, bd_col);
+                ui_ps5_round_rect(bx + 2.0f, by + 2.0f, bx + csz - 2.0f, by + csz - 2.0f,
+                                  cr > 0 ? cr - 1 : 0, ui_alpha_mul(inner_fill, anim_t));
             }
-            gfx_draw_text(bx + 32.0f, ry + 7.0f, 17, fg, names[i]);
-            gfx_draw_text(bx + 32.0f, ry + 27.0f, 13, sub, descs[i]);
+            float tx = bx + csz + 12.0f * sc;
+            gfx_draw_text(tx, GFX_TEXT_MID(ry + 17.0f * sc, 16), 16, ui_alpha_mul(fg, anim_t), names[i]);
+            gfx_draw_text(tx, GFX_TEXT_MID(ry + 36.0f * sc, 13), 13, ui_alpha_mul(sub, anim_t), descs[i]);
         }
-        {
-            float ry = y + 4.0f * 56.0f + 4.0f;
-            bool is_sel = (sel == 4);
-            ui_ps5_round_rect(px + 28.0f, ry, px + pw - 28.0f, ry + 40.0f, 10, is_sel ? pal.sel_border : pal.accent);
-            if (is_sel) {
-                ui_ps5_round_rect(px + 30.0f, ry + 2.0f, px + pw - 30.0f, ry + 38.0f, 8, pal.sel_fill);
-            }
-            gfx_draw_text_center(SCREEN_W * 0.5f, GFX_TEXT_MID(ry + 20.0f, 17), 17,
-                                 is_sel ? pal.sel_text : gfx_rgba(255, 255, 255, 255), lang_get(LK_Start_Download));
-        }
-        vita2d_texture *ics[3] = {
-            g_app.cfg.setSwap_X_O_buttons ? g_ui_assets.btn_o : g_ui_assets.btn_x,
-            g_ui_assets.btn_start,
-            g_app.cfg.setSwap_X_O_buttons ? g_ui_assets.btn_x : g_ui_assets.btn_o
-        };
+        gfx_draw_text_center(SCREEN_W * 0.5f, GFX_TEXT_MID(btn_y + btn_h * 0.5f, 16), 16,
+                             ui_alpha_mul((sel == 4) ? foc_fg : pal.ink_primary, anim_t), lang_get(LK_Start_Download));
+        vita2d_texture *ics[3] = { g_ui_assets.btn_x, g_ui_assets.btn_start, g_ui_assets.btn_o };
         const char *lbs[3] = { lang_get(LK_Toggle), lang_get(LK_Start), lang_get(LK_Cancel) };
-        ui_draw_pill_hint_bar(SCREEN_W * 0.5f, py + ph - 40.0f, 28.0f, ics, lbs, 3, &pal, 1.0f);
+        ui_theme_draw_modal_footer(px, py, pw, ph, ics, lbs, 3, &pal, anim_t);
         gfx_end_frame();
     }
 }
@@ -4585,24 +4969,25 @@ int ui_dl_error_prompt(const char *game_title, const char *reason, bool is_batch
     snprintf(msg, sizeof(msg), "%s\n%s",
              (game_title && game_title[0]) ? game_title : "Download error",
              (reason && reason[0]) ? reason : "Could not download artwork.");
+    uint32_t auto_ms = is_batch ? 3000U : 0U;
     if (is_batch && disable_src_name && disable_src_name[0]) {
         char dis_lbl[80];
         snprintf(dis_lbl, sizeof(dis_lbl), lang_get(LK_Disable_and_Continue), disable_src_name);
         const char *opts[2] = { dis_lbl, lang_get(LK_Cancel) };
         int sel = 0;
-        return (ui_themed_popup(lang_get(LK_Rate_Limit_Reached), msg, opts, 2, &sel) == 0) ? 3 : 1;
+        return (ui_themed_popup_ex(lang_get(LK_Rate_Limit_Reached), msg, opts, 2, &sel, auto_ms) == 0) ? 3 : 1;
     }
     if (is_batch && is_404) {
         const char *opts[3] = { lang_get(LK_Continue), lang_get(LK_Skip_all_not_found), lang_get(LK_Cancel) };
         int sel = 0;
-        int r = ui_themed_popup(lang_get(LK_Download_Error), msg, opts, 3, &sel);
+        int r = ui_themed_popup_ex(lang_get(LK_Download_Error), msg, opts, 3, &sel, auto_ms);
         if (r == 0) return 0;
         if (r == 1) return 2;
         return 1;
     }
     const char *opts[2] = { lang_get(LK_Continue), lang_get(LK_Cancel) };
     int sel = 0;
-    return (ui_themed_popup(lang_get(LK_Download_Error), msg, opts, 2, &sel) == 0) ? 0 : 1;
+    return (ui_themed_popup_ex(lang_get(LK_Download_Error), msg, opts, 2, &sel, auto_ms) == 0) ? 0 : 1;
 }
 bool ui_ensure_sgdb_api_key(void) {
     if (sgdb_has_api_key()) return true;
@@ -4654,13 +5039,15 @@ void ui_no_connection_popup(void) {
     int sel = 0;
     ui_themed_popup(lang_get(LK_No_Connection_Title), lang_get(LK_No_Connection_Msg), ok_row, 1, &sel);
 }
-static void draw_cancel_hint_inline(float y) {
+static void draw_cancel_hint_inline(float y, const UiPopupPalette *pal) {
     const char *clbl = lang_get(LK_Hold_O_cancel_save);
     if (!clbl || !clbl[0]) clbl = "Hold O to Cancel & Save Progress";
     const char *tok = strstr(clbl, " O ");
     const float icon_sz = 18.0f;
     const float gap = 6.0f;
-    const unsigned int col = gfx_rgba(196, 212, 236, 255);
+    const unsigned int col = pal ? pal->ink_muted : gfx_rgba(196, 212, 236, 255);
+    const unsigned int ic_col = pal ? pal->ink_primary : gfx_rgba(255, 255, 255, 255);
+    const unsigned int bg_col = pal ? pal->panel : gfx_rgba(14, 19, 32, 255);
     if (tok && g_ui_assets.btn_o) {
         size_t pre_len = (size_t)(tok - clbl);
         if (pre_len > 127) pre_len = 127;
@@ -4673,13 +5060,13 @@ static void draw_cancel_hint_inline(float y) {
         float total_w = w_pre + gap + icon_sz + gap + w_suf;
         float x = SCREEN_W * 0.5f - total_w * 0.5f;
         gfx_draw_text(x, y, 15, col, pre);
-        gfx_draw_image_scaled(g_ui_assets.btn_o, x + w_pre + gap, y - 1.0f, icon_sz, icon_sz, 0xFFFFFFFFU);
+        ui_draw_btn_hint_icon(g_ui_assets.btn_o, x + w_pre + gap, y - 1.0f, icon_sz, ic_col, bg_col, 1.0f);
         gfx_draw_text(x + w_pre + gap + icon_sz + gap, y, 15, col, suf);
     } else {
         float tw = (float)gfx_text_width(clbl, 15);
         float tx = SCREEN_W * 0.5f - tw * 0.5f + 12.0f;
         if (g_ui_assets.btn_o) {
-            gfx_draw_image_scaled(g_ui_assets.btn_o, tx - 24.0f, y - 1.0f, icon_sz, icon_sz, 0xFFFFFFFFU);
+            ui_draw_btn_hint_icon(g_ui_assets.btn_o, tx - 24.0f, y - 1.0f, icon_sz, ic_col, bg_col, 1.0f);
         }
         gfx_draw_text(tx, y, 15, col, clbl);
     }
@@ -4721,16 +5108,18 @@ void ui_render_scan_progress(int done, int total, const char *status_text) {
     } else {
         ui_draw_background(NULL, 0.48f);
     }
-    float pw = s_initial_setup_mode ? 600.0f : 540.0f;
-    float ph = s_initial_setup_mode ? 196.0f : (s_dl_progress_cancelable ? 156.0f : 134.0f);
+    float pw = s_initial_setup_mode ? 600.0f : 544.0f;
+    float ph = s_initial_setup_mode ? 196.0f : (s_dl_progress_cancelable ? 152.0f : 120.0f);
     float px = (SCREEN_W - pw) * 0.5f;
     float py = (SCREEN_H - ph) * 0.5f;
-    ui_ps5_round_rect(px + 4.0f, py + 6.0f, px + pw + 6.0f, py + ph + 8.0f, 18, gfx_rgba(0, 0, 0, 115));
-    ui_ps5_round_rect(px - 1.0f, py - 1.0f, px + pw + 1.0f, py + ph + 1.0f, 17, gfx_rgba(255, 255, 255, 58));
-    ui_ps5_round_rect(px, py, px + pw, py + ph, 16, gfx_rgba(14, 19, 32, 236));
+    UiPopupPalette pal;
+    ui_popup_palette(&pal);
     if (s_initial_setup_mode) {
-        draw_8dot_spinner(SCREEN_W * 0.5f, py + 34.0f, 13.0f, 3.0f);
-        gfx_draw_text_center(SCREEN_W * 0.5f, py + 58.0f, 22, gfx_rgba(255, 255, 255, 255), "ModernFlow — Initial Setup");
+        ui_ps5_round_rect(px + 4.0f, py + 6.0f, px + pw + 6.0f, py + ph + 8.0f, 18, gfx_rgba(0, 0, 0, 115));
+        ui_ps5_round_rect(px - 1.0f, py - 1.0f, px + pw + 1.0f, py + ph + 1.0f, 17, gfx_rgba(255, 255, 255, 58));
+        ui_ps5_round_rect(px, py, px + pw, py + ph, 16, gfx_rgba(14, 19, 32, 236));
+        draw_8dot_spinner(SCREEN_W * 0.5f, py + 34.0f, 13.0f, 3.0f, gfx_rgba(255, 255, 255, 255));
+        gfx_draw_text_center(SCREEN_W * 0.5f, py + 58.0f, 22, gfx_rgba(255, 255, 255, 255), "ModernFlow - Initial Setup");
         {
             char st[160];
             snprintf(st, sizeof(st), "%s", status_text ? status_text : "");
@@ -4753,32 +5142,34 @@ void ui_render_scan_progress(int done, int total, const char *status_text) {
             gfx_draw_text(px + pw - 28.0f - tw, py + 22.0f, 16, gfx_rgba(255, 255, 255, 255), pc);
         }
         if (s_dl_progress_cancelable) {
-            draw_cancel_hint_inline(py + 156.0f);
+            draw_cancel_hint_inline(py + 156.0f, NULL);
         } else {
             gfx_draw_text_center(SCREEN_W * 0.5f, py + 156.0f, 15, gfx_rgba(164, 184, 214, 255),
                                  lang_get(LK_Runs_once_note));
         }
     } else {
-        draw_8dot_spinner(px + 42.0f, py + 38.0f, 11.0f, 2.6f);
-        gfx_draw_text(px + 70.0f, py + 22.0f, 21, ui_text_primary(), "ModernFlow");
-        gfx_draw_text_clipped(px + 70.0f, py + 50.0f, pw - 98.0f, 16, ui_text_muted(), status_text ? status_text : "");
-        float bx = px + 28.0f, by = py + 88.0f, bw = pw - 56.0f, bh = 10.0f;
-        ui_ps5_round_rect(bx, by, bx + bw, by + bh, 5, gfx_rgba(255, 255, 255, 36));
+        ui_theme_draw_modal_panel(px, py, pw, ph, &pal, 1.0f);
+        draw_8dot_spinner(px + 36.0f, py + 38.0f, 10.0f, 2.5f, pal.ink_primary);
+        gfx_draw_text(px + 60.0f, GFX_TEXT_MID(py + 28.0f, 20), 20, pal.ink_primary, "ModernFlow");
+        gfx_draw_text_clipped(px + 60.0f, GFX_TEXT_MID(py + 52.0f, 15), pw - 84.0f, 15, pal.ink_muted, status_text ? status_text : "");
+        float bx = px + UI_DIM_PAD_X, by = py + 84.0f, bw = pw - UI_DIM_PAD_X * 2.0f, bh = 8.0f;
+        int br = (g_app.cfg.ps5ViewStyle == VIEW_XISH) ? 0 : 4;
+        ui_ps5_round_rect(bx, by, bx + bw, by + bh, br, pal.surface);
         float frac = (total > 0) ? ((float)done / (float)total) : 0.0f;
         if (frac > 1.0f) frac = 1.0f;
         if (frac > 0.01f) {
-            ui_ps5_round_rect(bx, by, bx + bw * frac, by + bh, 5, ui_theme_color(255));
+            ui_ps5_round_rect(bx, by, bx + bw * frac, by + bh, br, pal.accent);
         }
         if (total > 0) {
             char pc[48], eta[32];
             format_eta_text(done, total, eta, sizeof(eta));
             if (eta[0]) snprintf(pc, sizeof(pc), "%s  %d%%", eta, (int)(frac * 100.0f));
             else snprintf(pc, sizeof(pc), "%d%%", (int)(frac * 100.0f));
-            float tw = (float)gfx_text_width(pc, 16);
-            gfx_draw_text(px + pw - 28.0f - tw, py + 22.0f, 16, ui_text_primary(), pc);
+            float tw = (float)gfx_text_width(pc, 15);
+            gfx_draw_text(px + pw - UI_DIM_PAD_X - tw, GFX_TEXT_MID(py + 28.0f, 15), 15, pal.ink_primary, pc);
         }
         if (s_dl_progress_cancelable) {
-            draw_cancel_hint_inline(py + 118.0f);
+            draw_cancel_hint_inline(py + 114.0f, &pal);
         }
     }
     gfx_end_frame();
@@ -5024,6 +5415,8 @@ bool ui_hidden_exit_if_active(void) {
     ui_select_category((s_hid_prev_cat == MF_CAT_HIDDEN) ? 0 : s_hid_prev_cat);
     return true;
 }
+static uint64_t s_pin_open_ms = 0;
+static float s_pin_gx = -1000.0f, s_pin_gy = 0.0f, s_pin_gw = 0.0f, s_pin_gh = 0.0f;
 static void pin_modal_open(int mode) {
     s_pin_mode = mode;
     s_pin_buf[0] = '\0';
@@ -5031,6 +5424,8 @@ static void pin_modal_open(int mode) {
     s_pin_sel = 4;
     s_pin_err[0] = '\0';
     s_pin_err_t0 = 0;
+    s_pin_open_ms = sys_get_time_ms();
+    s_pin_gx = -1000.0f;
 }
 void ui_hidden_open_request(void) {
     if (count_hidden_games() == 0) {
@@ -5146,16 +5541,18 @@ bool ui_hidden_update(void) {
             fabsf((float)(in->touch_x - in->touch_start_x)) < 16.0f &&
             fabsf((float)(in->touch_y - in->touch_start_y)) < 16.0f) {
             float tx = (float)in->touch_x, ty = (float)in->touch_y;
-            float mw = 356.0f, mh = 376.0f;
-            float mx = floorf((960.0f - mw) * 0.5f), my = floorf((544.0f - mh) * 0.5f);
+            bool bar_footer = ui_modal_uses_bottom_bar();
+            float mw = 360.0f, mh = 348.0f + (bar_footer ? UI_DIM_PAD_Y : UI_DIM_FOOT_H);
+            float avail_h = bar_footer ? 496.0f : 544.0f;
+            float mx = floorf((960.0f - mw) * 0.5f), my = floorf((avail_h - mh) * 0.5f);
             if (tx < mx || tx > mx + mw || ty < my || ty > my + mh) {
                 audio_play_click();
                 s_pin_mode = PIN_MODE_NONE;
                 return true;
             }
-            float bw = 92.0f, bh = 46.0f, gap = 10.0f;
-            float gx0 = floorf(mx + (mw - (bw * 3.0f + gap * 2.0f)) * 0.5f);
-            float gy0 = my + 128.0f;
+            float bw = 96.0f, bh = UI_DIM_CTRL_H, gap = 12.0f;
+            float gx0 = floorf(mx + UI_DIM_PAD_X);
+            float gy0 = my + 136.0f;
             for (int i = 0; i < 12; i++) {
                 float bx = gx0 + (float)(i % 3) * (bw + gap);
                 float by = gy0 + (float)(i / 3) * (bh + gap);
@@ -5320,11 +5717,16 @@ void ui_hidden_draw(void) {
         return;
     }
 
-    gfx_fill_rect(0.0f, 0.0f, 960.0f, 544.0f, th.dim_bg);
-    float mw = 356.0f, mh = 376.0f;
-    float mx = floorf((960.0f - mw) * 0.5f), my = floorf((544.0f - mh) * 0.5f);
-    gfx_draw_rounded_rect(mx - 1.0f, my - 1.0f, mw + 2.0f, mh + 2.0f, th.cr + (th.cr > 0.0f ? 1.0f : 0.0f), th.panel_bd);
-    gfx_draw_rounded_rect(mx, my, mw, mh, th.cr, th.panel_bg);
+    UiPopupPalette pal;
+    ui_popup_palette(&pal);
+    float sc = 1.0f, dy = 0.0f;
+    float anim_t = ui_theme_open_anim(s_pin_open_ms, &sc, &dy);
+    gfx_fill_rect(0.0f, 0.0f, 960.0f, 544.0f, ui_alpha_mul(pal.backdrop, anim_t));
+    bool bar_footer = ui_modal_uses_bottom_bar();
+    float mw = 360.0f, mh = 348.0f + (bar_footer ? UI_DIM_PAD_Y : UI_DIM_FOOT_H);
+    float avail_h = bar_footer ? 496.0f : 544.0f;
+    float mx = floorf((960.0f - mw) * 0.5f), my = floorf((avail_h - mh) * 0.5f + dy);
+    ui_theme_draw_modal_panel(mx, my, mw, mh, &pal, anim_t);
 
     const char *title = (s_pin_mode == PIN_MODE_SET_NEW)       ? "Set Hidden PIN"
                       : (s_pin_mode == PIN_MODE_CONFIRM_NEW)   ? "Confirm Hidden PIN"
@@ -5333,71 +5735,72 @@ void ui_hidden_draw(void) {
                       : "Enter Hidden PIN";
     int tw = gfx_text_width(title, 18);
     gfx_draw_text(floorf(mx + (mw - (float)tw) * 0.5f + 0.5f),
-                  floorf(GFX_TEXT_MID(my + 26.0f, 18) + 0.5f),
-                  18, th.ink_pri, title);
+                  floorf(GFX_TEXT_MID(my + 28.0f, 18) + 0.5f),
+                  18, ui_alpha_mul(pal.ink_primary, anim_t), title);
 
-    float dbw = 46.0f, dbh = 46.0f, dgap = 12.0f;
-    float dx0 = floorf(mx + (mw - (dbw * 4.0f + dgap * 3.0f)) * 0.5f);
-    float dy0 = my + 50.0f;
-    bool err_active = (s_pin_err[0] != '\0' && (sys_get_time_ms() - s_pin_err_t0) < 2500ULL);
+    float dbw = 48.0f, dbh = 48.0f, dgap = 12.0f;
+    uint64_t now_ms = sys_get_time_ms();
+    bool err_active = (s_pin_err[0] != '\0' && (now_ms - s_pin_err_t0) < 2500ULL);
+    float shake_x = 0.0f;
+    if (err_active && (now_ms - s_pin_err_t0) < 240ULL) {
+        float el = (float)(now_ms - s_pin_err_t0);
+        shake_x = sinf(el * 0.055f) * 6.0f * (1.0f - el / 240.0f);
+    }
+    float dx0 = floorf(mx + (mw - (dbw * 4.0f + dgap * 3.0f)) * 0.5f + shake_x);
+    float dy0 = my + 56.0f;
+    int dcr = ui_concentric_radius(pal.radius, 8.0f, 4);
     for (int i = 0; i < 4; i++) {
         float bx = dx0 + (float)i * (dbw + dgap);
-        unsigned int bd = err_active ? gfx_rgba(235, 72, 72, 255) : th.panel_bd;
-        gfx_draw_rounded_rect(bx - 1.0f, dy0 - 1.0f, dbw + 2.0f, dbh + 2.0f, th.bcr + (th.bcr > 0.0f ? 1.0f : 0.0f), bd);
-        gfx_draw_rounded_rect(bx, dy0, dbw, dbh, th.bcr, th.key_bg);
+        unsigned int bd = err_active ? gfx_rgba(235, 72, 72, 255) : pal.border;
+        if (g_app.cfg.ps5ViewStyle == VIEW_XISH) {
+            gfx_fill_rect(bx - 1.0f, dy0 - 1.0f, dbw + 2.0f, dbh + 2.0f, ui_alpha_mul(bd, anim_t));
+            gfx_fill_rect(bx, dy0, dbw, dbh, ui_alpha_mul(pal.surface, anim_t));
+        } else {
+            ui_ps5_round_rect(bx - 1.0f, dy0 - 1.0f, bx + dbw + 1.0f, dy0 + dbh + 1.0f, dcr + 1, ui_alpha_mul(bd, anim_t));
+            ui_ps5_round_rect(bx, dy0, bx + dbw, dy0 + dbh, dcr, ui_alpha_mul(pal.surface, anim_t));
+        }
         if (i < s_pin_len) {
             float dot_sz = 10.0f;
             float dot_x = floorf(bx + (dbw - dot_sz) * 0.5f + 0.5f);
             float dot_y = floorf(dy0 + (dbh - dot_sz) * 0.5f + 0.5f);
-            gfx_draw_rounded_rect(dot_x, dot_y, dot_sz, dot_sz, 5.0f, th.ink_pri);
+            ui_ps5_round_rect(dot_x, dot_y, dot_x + dot_sz, dot_y + dot_sz, 5, ui_alpha_mul(pal.ink_primary, anim_t));
         }
     }
     if (err_active) {
         int ew = gfx_text_width(s_pin_err, 13);
         gfx_draw_text(floorf(mx + (mw - (float)ew) * 0.5f + 0.5f),
-                      floorf(GFX_TEXT_MID(my + 111.0f, 13) + 0.5f),
-                      13, gfx_rgba(235, 85, 85, 255), s_pin_err);
+                      floorf(GFX_TEXT_MID(my + 118.0f, 13) + 0.5f),
+                      13, ui_alpha_mul(gfx_rgba(235, 85, 85, 255), anim_t), s_pin_err);
     }
 
     static const char *const klbls[12] = { "1","2","3","4","5","6","7","8","9","Clear","0","Del" };
-    float bw = 92.0f, bh = 46.0f, gap = 10.0f;
-    float gx0 = floorf(mx + (mw - (bw * 3.0f + gap * 2.0f)) * 0.5f);
-    float gy0 = my + 128.0f;
+    float bw = 96.0f, bh = UI_DIM_CTRL_H, gap = 12.0f;
+    float gx0 = floorf(mx + UI_DIM_PAD_X);
+    float gy0 = my + 136.0f;
+    for (int i = 0; i < 12; i++) {
+        float bx = gx0 + (float)(i % 3) * (bw + gap);
+        float by = gy0 + (float)(i / 3) * (bh + gap);
+        ui_theme_draw_item_bg(bx, by, bw, bh, false, &pal, anim_t);
+    }
+    {
+        float tbx = gx0 + (float)(s_pin_sel % 3) * (bw + gap);
+        float tby = gy0 + (float)(s_pin_sel / 3) * (bh + gap);
+        ui_glide_rect_ex(&s_pin_gx, &s_pin_gy, &s_pin_gw, &s_pin_gh, tbx, tby, bw, bh, 28.0f);
+        ui_theme_draw_focus_overlay(s_pin_gx, s_pin_gy, s_pin_gw, s_pin_gh, false, &pal, anim_t);
+    }
+    unsigned int foc_fg = ui_theme_focus_text_color(&pal);
     for (int i = 0; i < 12; i++) {
         float bx = gx0 + (float)(i % 3) * (bw + gap);
         float by = gy0 + (float)(i / 3) * (bh + gap);
         bool sel = (s_pin_sel == i);
-        float bt = sel ? 2.0f : 1.0f;
-        unsigned int bd = sel ? th.sel_fg : th.panel_bd;
-        gfx_draw_rounded_rect(bx - bt, by - bt, bw + 2.0f * bt, bh + 2.0f * bt, th.bcr + (th.bcr > 0.0f ? bt : 0.0f), bd);
-        gfx_draw_rounded_rect(bx, by, bw, bh, th.bcr, sel ? th.sel_bg : th.key_bg);
         int fsz = (i == 9 || i == 11) ? 14 : 18;
         int lw = gfx_text_width(klbls[i], fsz);
         gfx_draw_text(floorf(bx + (bw - (float)lw) * 0.5f + 0.5f),
                       floorf(GFX_TEXT_MID(by + bh * 0.5f, fsz) + 0.5f),
-                      fsz, sel ? th.sel_fg : th.ink_pri, klbls[i]);
+                      fsz, ui_alpha_mul(sel ? foc_fg : pal.ink_primary, anim_t), klbls[i]);
     }
 
-    vita2d_texture *acc_ico = g_ui_assets.btn_x;
-    vita2d_texture *can_ico = g_ui_assets.btn_o;
-    const char *acc_lbl = lang_get(LK_Select);
-    const char *del_lbl = "Del";
-    const char *can_lbl = mskin_o_label();
-    float ico_sz = 16.0f, ico_gap = 5.0f, grp_gap = 18.0f;
-    float w0 = (acc_ico ? (ico_sz + ico_gap) : 0.0f) + (float)gfx_text_width(acc_lbl, 13);
-    float w1 = (g_ui_assets.btn_square ? (ico_sz + ico_gap) : 0.0f) + (float)gfx_text_width(del_lbl, 13);
-    float w2 = (can_ico ? (ico_sz + ico_gap) : 0.0f) + (float)gfx_text_width(can_lbl, 13);
-    float tot_w = w0 + grp_gap + w1 + grp_gap + w2;
-    float fx = floorf(mx + (mw - tot_w) * 0.5f + 0.5f);
-    float sf_cy = my + mh - 20.0f;
-    float ico_y = floorf(sf_cy - ico_sz * 0.5f + 0.5f);
-    float txt_y = floorf(GFX_TEXT_MID(sf_cy, 13) + 0.5f);
-    if (acc_ico) { gfx_draw_image_scaled(acc_ico, fx, ico_y, ico_sz, ico_sz, th.ink_pri); fx += ico_sz + ico_gap; }
-    gfx_draw_text(fx, txt_y, 13, th.ink_mut, acc_lbl);
-    fx += (float)gfx_text_width(acc_lbl, 13) + grp_gap;
-    if (g_ui_assets.btn_square) { gfx_draw_image_scaled(g_ui_assets.btn_square, fx, ico_y, ico_sz, ico_sz, th.ink_pri); fx += ico_sz + ico_gap; }
-    gfx_draw_text(fx, txt_y, 13, th.ink_mut, del_lbl);
-    fx += (float)gfx_text_width(del_lbl, 13) + grp_gap;
-    if (can_ico) { gfx_draw_image_scaled(can_ico, fx, ico_y, ico_sz, ico_sz, th.ink_pri); fx += ico_sz + ico_gap; }
-    gfx_draw_text(fx, txt_y, 13, th.ink_mut, can_lbl);
+    vita2d_texture *f_ics[3] = { g_ui_assets.btn_x, g_ui_assets.btn_square, g_ui_assets.btn_o };
+    const char *f_lbs[3] = { lang_get(LK_Select), "Del", mskin_o_label() };
+    ui_theme_draw_modal_footer(mx, my, mw, mh, f_ics, f_lbs, 3, &pal, anim_t);
 }

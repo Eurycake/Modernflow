@@ -41,6 +41,7 @@ void config_load_favorites(void);
 void config_save_favorites(void);
 bool config_is_favorite(const char *name);
 void config_set_favorite(const char *name, bool fav);
+void config_set_favorite_deferred(const char *name, bool fav);
 void config_load_overrides(void);
 int  config_get_override_apptype(const char *name);
 void config_set_override_apptype(const char *name, int app_type);

@@ -7,6 +7,7 @@
 #include <psp2/io/dirent.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
 #include <psp2/gxm.h>
 
 #include <stdio.h>
@@ -406,11 +407,11 @@ bool dxt_cache_save_from_rgba(const char *src_path, const uint8_t *rgba, uint32_
     }
     free(scaled);
 
-    char cdir[256], cpath[256], tmp[264];
+    char cdir[256], cpath[256], tmp[280];
     make_cache_dir_for_key(src_path, cdir, sizeof(cdir));
     sceIoMkdir(cdir, 0777);
     make_cache_path(src_path, cpath, sizeof(cpath));
-    snprintf(tmp, sizeof(tmp), "%s.tmp", cpath);
+    snprintf(tmp, sizeof(tmp), "%s.%08x.tmp", cpath, (unsigned)sceKernelGetThreadId());
 
     MfdHeader hd;
     memset(&hd, 0, sizeof(hd));

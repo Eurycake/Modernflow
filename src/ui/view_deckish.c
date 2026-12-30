@@ -60,21 +60,21 @@ static int      s_wide_state = 0;
 static const GameEntry *s_wide_file = NULL;
 static int      s_wide_l = 0;
 static float    s_wide_W = 0.0f;
-static const GameEntry *s_dk_size_file = NULL;
+static char s_dk_size_path[512] = "";
 static char s_dk_size_str[32] = "-";
-static const GameEntry *s_dk_pt_file = NULL;
+static char s_dk_pt_name[256] = "";
 static bool s_dk_pt_ok = false;
 static char s_dk_pt_str[48] = "";
 static bool dk_cached_playtime(const GameEntry *g, char *out, size_t max_len) {
     if (!g || !out || max_len == 0) return false;
     out[0] = '\0';
-    if (s_dk_pt_file == g) {
+    if (s_dk_pt_name[0] && strcmp(s_dk_pt_name, g->name) == 0) {
         if (!s_dk_pt_ok) return false;
         snprintf(out, max_len, "%s", s_dk_pt_str);
         return true;
     }
     if (g_ui.settle < 10) return false;
-    s_dk_pt_file = g;
+    snprintf(s_dk_pt_name, sizeof(s_dk_pt_name), "%s", g->name);
     s_dk_pt_ok = plugin_get_playtime(g->name, s_dk_pt_str, sizeof(s_dk_pt_str)) && s_dk_pt_str[0];
     if (!s_dk_pt_ok) return false;
     snprintf(out, max_len, "%s", s_dk_pt_str);
@@ -105,6 +105,8 @@ void view_deckish_reset(void) {
     g_ui.steam_focus = 0;
     g_ui.steam_hoff = 0.0f;
     g_ui.steam_ha = 0.0f;
+    s_dk_size_path[0] = '\0';
+    s_dk_pt_name[0] = '\0';
     g_ui.steam_tab = config_has_whats_new() ? 0 : 1;
     g_ui.steam_rsel = 1;
     g_ui.steam_roff = 0;
@@ -209,9 +211,9 @@ static void steam_step_tab(int dir) {
 }
 static const char *dk_cached_size(const GameEntry *g) {
     if (!g) return "-";
-    if (s_dk_size_file == g) return s_dk_size_str;
+    if (s_dk_size_path[0] && strcmp(s_dk_size_path, g->game_path) == 0) return s_dk_size_str;
     if (g_ui.settle < 25) return "...";
-    s_dk_size_file = g;
+    snprintf(s_dk_size_path, sizeof(s_dk_size_path), "%s", g->game_path);
     if (!g->game_path[0]) { snprintf(s_dk_size_str, sizeof(s_dk_size_str), "-"); return s_dk_size_str; }
     int64_t bytes = sys_file_size(g->game_path);
     if (bytes <= 0 && g->is_directory) {
@@ -1104,6 +1106,7 @@ static void steam_nav(int dir) {
     g_ui.bg_dir = dir;
     g_app.selected_index = np - 1;
     g_ui.prev_p = np;
+    g_ui.settle = 0;
 }
 static void view_deckish_update_impl(void) {
     if (g_ui.store_open) {
@@ -1281,6 +1284,7 @@ static void view_deckish_update_impl(void) {
                         }
                         g_app.selected_index = l;
                         g_ui.prev_p = l + 1;
+                        g_ui.settle = 0;
                         audio_play_click();
                     }
                     return;

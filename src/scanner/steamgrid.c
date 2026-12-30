@@ -1095,7 +1095,7 @@ static bool sgdb_download_cover_by_id(GameEntry *g, int game_id, const char *api
     g->has_cover = true;
     return true;
 }
-static bool sgdb_download_hero_by_id(const GameEntry *g, int game_id, const char *api_key, int max_variants) {
+static bool sgdb_download_hero_by_id(const GameEntry *g, int game_id, const char *api_key, int max_variants, bool skip_wide) {
     if (!g || !g->snap_path_local[0] || game_id <= 0) return false;
     if (max_variants < 1) max_variants = 1;
     if (max_variants > 5) max_variants = 5;
@@ -1112,7 +1112,7 @@ static bool sgdb_download_hero_by_id(const GameEntry *g, int game_id, const char
     char path_bg[512] = "";
     bool got_hero = sgdb_fetch_best_assets(url_hero, api_key, true, base_bg, max_variants, path_bg, sizeof(path_bg));
     bool got_wide = false;
-    if (!net_is_cancelled() && g->cover_path_local[0]) {
+    if (!skip_wide && !net_is_cancelled() && g->cover_path_local[0]) {
         sys_create_dir_recursive(g->cover_path_local);
         char base_wide[512], url_wide[512], path_wide[512] = "";
         snprintf(base_wide, sizeof(base_wide), "%s%s_wide", g->cover_path_local, san);
@@ -1137,8 +1137,9 @@ bool sgdb_download_all_ex(GameEntry *g, bool want_cover, bool want_bg, bool want
     int game_id = sgdb_find_game_id(g, api_key);
     if (game_id <= 0) return false;
     bool any = false;
-    if (want_cover && !net_is_cancelled()) { stage("Cover", k++, n);      if (sgdb_download_cover_by_id(g, game_id, api_key)) any = true; }
-    if (want_bg && !net_is_cancelled())    { stage("Background", k++, n); if (sgdb_download_hero_by_id(g, game_id, api_key, include_extra_wallpapers ? 5 : 1)) any = true; }
+    bool cov_ok = false;
+    if (want_cover && !net_is_cancelled()) { stage("Cover", k++, n);      if (sgdb_download_cover_by_id(g, game_id, api_key)) { any = true; cov_ok = true; } }
+    if (want_bg && !net_is_cancelled())    { stage("Background", k++, n); if (sgdb_download_hero_by_id(g, game_id, api_key, include_extra_wallpapers ? 5 : 1, cov_ok && !include_extra_wallpapers)) any = true; }
     if (want_logo && !net_is_cancelled())  { stage("Logo", k++, n);       if (sgdb_download_logo_by_id(g, game_id, api_key))  any = true; }
     if (!net_is_cancelled()) stage("Done", n, n);
     return any;
@@ -1157,7 +1158,7 @@ bool sgdb_download_extra_wallpapers(GameEntry *g) {
     int game_id = sgdb_find_game_id(g, api_key);
     if (game_id <= 0 || net_is_cancelled()) return false;
     stage("Extra Wallpapers", 1, 2);
-    bool ok = sgdb_download_hero_by_id(g, game_id, api_key, 5);
+    bool ok = sgdb_download_hero_by_id(g, game_id, api_key, 5, false);
     if (!net_is_cancelled()) stage("Done", 2, 2);
     return ok;
 }
@@ -1165,6 +1166,11 @@ static bool try_download_url_candidates(const char *base_url, const char *const 
     if (!base_url || !base_url[0] || !dest_png || !dest_png[0]) return false;
     for (int i = 0; i < n_names; i++) {
         if (!names[i] || !names[i][0]) continue;
+        bool dup = false;
+        for (int j = 0; j < i; j++) {
+            if (names[j] && names[j][0] && strcmp(names[j], names[i]) == 0) { dup = true; break; }
+        }
+        if (dup) continue;
         char enc[512];
         net_url_encode_segment(names[i], enc, sizeof(enc));
         if (!enc[0]) continue;
@@ -1223,6 +1229,7 @@ bool sgdb_download_fallback_cover(GameEntry *g) {
             }
             if (!ok) ok = try_download_url_candidates(sd->online_cover_url, cands_id_first, 5, dst);
         } else {
+            bool is_arcade = (g->app_type == 34 || g->app_type == 35 || g->app_type == 36 || g->app_type == 37);
             char hf_fn[3][320];
             int n_hf = hexflow_match_index(g->app_type, raw_q, g->game_path, hf_fn, 3);
             for (int i = 0; i < n_hf && !ok; i++) {
@@ -1232,7 +1239,20 @@ bool sgdb_download_fallback_cover(GameEntry *g) {
                 snprintf(url, sizeof(url), "%s%s", sd->online_cover_url, enc);
                 ok = net_download_image(url, dst);
             }
-            if (!ok) ok = try_download_url_candidates(sd->online_cover_url, cands_title_first, 5, dst);
+            if (!ok && g->app_type == 34) {
+                const SystemDef *ng_sd = sys_def_by_apptype(37);
+                if (ng_sd && ng_sd->online_cover_url && ng_sd->online_cover_url[0]) {
+                    int n_ng = hexflow_match_index(37, raw_q, g->game_path, hf_fn, 3);
+                    for (int i = 0; i < n_ng && !ok; i++) {
+                        char enc[512], url[1024];
+                        net_url_encode_segment(hf_fn[i], enc, sizeof(enc));
+                        if (!enc[0]) continue;
+                        snprintf(url, sizeof(url), "%s%s", ng_sd->online_cover_url, enc);
+                        ok = net_download_image(url, dst);
+                    }
+                }
+            }
+            if (!ok && !is_arcade) ok = try_download_url_candidates(sd->online_cover_url, cands_title_first, 5, dst);
         }
     }
     if (!ok && has_u2) {
@@ -1933,6 +1953,14 @@ static int hexflow_match_index(int app_type, const char *query, const char *game
     normalize_title(cleaned, qnorm, sizeof(qnorm));
     int qregion = mf_detect_region_tag(query);
     if (qregion == 0 && game_path && game_path[0]) qregion = mf_detect_region_tag(game_path);
+    char arcade_stem[128] = "";
+    if ((app_type == 34 || app_type == 35 || app_type == 36 || app_type == 37) && game_path && game_path[0]) {
+        const char *slash = strrchr(game_path, '/');
+        const char *base = slash ? (slash + 1) : game_path;
+        snprintf(arcade_stem, sizeof(arcade_stem), "%s", base);
+        char *dot = strrchr(arcade_stem, '.');
+        if (dot) *dot = '\0';
+    }
     int cap = (max_out > 6) ? 6 : max_out;
     int top_sc[6] = { 0 };
     int top_n = 0;
@@ -1953,7 +1981,16 @@ static int hexflow_match_index(int app_type, const char *query, const char *game
                 }
             }
             if (!skip) {
-                int sc = score_libretro_entry(qnorm, qregion, line);
+                int sc = 0;
+                if (arcade_stem[0]) {
+                    size_t sl = strlen(arcade_stem);
+                    size_t ll = strlen(line);
+                    if (ll == sl + 4 && strncasecmp(line, arcade_stem, sl) == 0 &&
+                        strcasecmp(line + sl, ".png") == 0) {
+                        sc = 200;
+                    }
+                }
+                if (sc == 0) sc = score_libretro_entry(qnorm, qregion, line);
                 if (sc >= 55) {
                     int pos = -1;
                     if (top_n < cap) pos = top_n++;
@@ -2845,7 +2882,34 @@ int sgdb_collect_art_candidates(const GameEntry *g, int sgdb_game_id, int mode, 
                         c.checked = (n_hf_cov == 0);
                         hf_cov[n_hf_cov++] = c;
                     }
-                    if (n_hf_cov == 0) {
+                    if (n_hf_cov == 0 && g->app_type == 34) {
+                        const SystemDef *ng_sd = sys_def_by_apptype(37);
+                        if (ng_sd && ng_sd->online_cover_url && ng_sd->online_cover_url[0]) {
+                            int n_ng = hexflow_match_index(37, raw_q, g->game_path, hf_fn, 4);
+                            if (n_ng > 0 && !top_hf_fn[0]) snprintf(top_hf_fn, sizeof(top_hf_fn), "%s", hf_fn[0]);
+                            for (int i = 0; i < n_ng && n_hf_cov < 4; i++) {
+                                char enc[512], url[1024];
+                                net_url_encode_segment(hf_fn[i], enc, sizeof(enc));
+                                snprintf(url, sizeof(url), "%s%s", ng_sd->online_cover_url, enc);
+                                bool dup = false;
+                                for (int k = 0; k < n_hf_cov; k++) {
+                                    if (strcmp(hf_cov[k].thumb_url, url) == 0) { dup = true; break; }
+                                }
+                                if (dup) continue;
+                                ArtCandidate c;
+                                memset(&c, 0, sizeof(c));
+                                c.kind = ART_KIND_COVER;
+                                c.source_bit = ART_DL_HEXFLOW;
+                                snprintf(c.label, sizeof(c.label), "HexFlow (Neo Geo)");
+                                snprintf(c.thumb_url, sizeof(c.thumb_url), "%s", url);
+                                snprintf(c.full_url, sizeof(c.full_url), "%s", url);
+                                c.checked = (n_hf_cov == 0);
+                                hf_cov[n_hf_cov++] = c;
+                            }
+                        }
+                    }
+                    bool is_arcade = (g->app_type == 34 || g->app_type == 35 || g->app_type == 36 || g->app_type == 37);
+                    if (n_hf_cov == 0 && !is_arcade) {
                         char folded_san[256];
                         mf_fold_accents_utf8(san, folded_san, sizeof(folded_san));
                         const char *pri_name = (search_term && search_term[0]) ? search_term

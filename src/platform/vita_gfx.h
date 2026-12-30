@@ -21,6 +21,7 @@ void gfx_init(void);
 void gfx_fonts_init(void);
 void gfx_shutdown(void);
 void gfx_begin_frame(void);
+float gfx_frame_dt(void);
 void gfx_mark_gpu_recovery(void);
 void gfx_end_frame(void);
 void gfx_end_frame_dialog(void);

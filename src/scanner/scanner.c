@@ -1,4 +1,5 @@
 ﻿#include "ui/art_index.h"
+#include "ui/ui_common.h"
 #include <psp2/kernel/threadmgr.h>
 #include "scanner/scanner.h"
 #include "scanner/crc.h"
@@ -75,7 +76,11 @@ static bool is_excluded_rom_ext(const char *fn) {
         ".sna", ".szx", ".replay", ".cfg",
         ".txt", ".nfo", ".diz", ".xml", ".json", ".ini",
         ".log", ".url", ".lnk", ".pdf", ".doc", ".docx",
-        ".rtf", ".htm", ".html", ".db", ".lua", ".sh", ".bat"
+        ".rtf", ".htm", ".html", ".db", ".lua", ".sh", ".bat",
+        ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tga", ".webp",
+        ".ico", ".dds", ".mp3", ".ogg", ".wav", ".flac", ".mp4",
+        ".mkv", ".avi", ".ttf", ".otf", ".fnt", ".bak", ".old",
+        ".tmp", ".md5", ".sha1", ".sfv", ".torrent", ".dat"
     };
     const char *ext = strrchr(fn, '.');
     if (!ext) return false;
@@ -106,6 +111,47 @@ static void sanitize_art_name(const char *src, char *dst, size_t max_len) {
     dst[j] = '\0';
     while (j > 0 && (dst[j - 1] == ' ' || dst[j - 1] == '\t')) dst[--j] = '\0';
 }
+static bool is_psp_title_id(const char *s) {
+    if (!s) return false;
+    size_t len = strlen(s);
+    if (len == 9) {
+        for (int i = 0; i < 4; i++) if (!isalpha((unsigned char)s[i])) return false;
+        for (int i = 4; i < 9; i++) if (!isdigit((unsigned char)s[i])) return false;
+        return true;
+    }
+    if (len == 10 && s[4] == '-') {
+        for (int i = 0; i < 4; i++) if (!isalpha((unsigned char)s[i])) return false;
+        for (int i = 5; i < 10; i++) if (!isdigit((unsigned char)s[i])) return false;
+        return true;
+    }
+    return false;
+}
+static bool psp_id_variant(const char *in, char *out, size_t max_len) {
+    if (out && max_len > 0) out[0] = '\0';
+    if (!in || !out || max_len < 12) return false;
+    if (!is_psp_title_id(in)) return false;
+    size_t len = strlen(in);
+    if (len == 9) {
+        snprintf(out, max_len, "%.4s-%s", in, in + 4);
+        return true;
+    }
+    if (len == 10 && in[4] == '-') {
+        snprintf(out, max_len, "%.4s%s", in, in + 5);
+        return true;
+    }
+    return false;
+}
+static bool psp_id_claimed_elsewhere(int app_type, const char *tid, const char *self_path) {
+    if (app_type < 0 || app_type >= 48 || !tid || !tid[0]) return false;
+    const GameList *list = &g_app.by_apptype[app_type];
+    for (int i = 0; i < list->count; i++) {
+        if (strcasecmp(list->items[i].name, tid) == 0 &&
+            (!self_path || !self_path[0] || strcmp(list->items[i].game_path, self_path) != 0)) {
+            return true;
+        }
+    }
+    return false;
+}
 void scanner_resolve_artwork_paths(GameEntry *g) {
     if (!g) return;
     if (g->app_type_default == 0 && g->app_type != 0 && config_get_override_apptype(g->name) < 0) {
@@ -117,22 +163,36 @@ void scanner_resolve_artwork_paths(GameEntry *g) {
     snprintf(g->snap_path_local,  sizeof(g->snap_path_local),  "%s/%s/", MF_BACKGROUNDS_DIR, sd->cover_folder);
     snprintf(g->cover_path_online,sizeof(g->cover_path_online),"%s", sd->online_cover_url ? sd->online_cover_url : "");
     snprintf(g->snap_path_online, sizeof(g->snap_path_online), "%s", sd->online_snap_url ? sd->online_snap_url : "");
-    char san_title[256];
+    char san_title[256], alt_id[32];
     sanitize_art_name(g->apptitle, san_title, sizeof(san_title));
-    const char *cands[4] = {
+    alt_id[0] = '\0';
+    if (g->app_type == 2 || g->app_type == 3) {
+        psp_id_variant(g->name, alt_id, sizeof(alt_id));
+    }
+    const char *cands[5] = {
         g->apptitle,
         san_title,
         g->name_title_search,
-        g->name
+        g->name,
+        alt_id
     };
     static const char *exts[2] = { ".png", ".jpg" };
     g->has_cover = false;
     g->icon2_path[0] = '\0';
-    for (int ci = 0; ci < 4 && !g->has_cover; ci++) {
+    const char *ucands[5];
+    int n_ucands = 0;
+    for (int ci = 0; ci < 5; ci++) {
         if (!cands[ci] || !cands[ci][0]) continue;
+        bool dup = false;
+        for (int cj = 0; cj < n_ucands; cj++) {
+            if (strcasecmp(ucands[cj], cands[ci]) == 0) { dup = true; break; }
+        }
+        if (!dup) ucands[n_ucands++] = cands[ci];
+    }
+    for (int ci = 0; ci < n_ucands && !g->has_cover; ci++) {
         for (int ei = 0; ei < 2 && !g->has_cover; ei++) {
             char probe[512];
-            snprintf(probe, sizeof(probe), "%s%s%s", g->cover_path_local, cands[ci], exts[ei]);
+            snprintf(probe, sizeof(probe), "%s%s%s", g->cover_path_local, ucands[ci], exts[ei]);
             if (sys_does_file_exist(probe)) {
                 snprintf(g->icon_path, sizeof(g->icon_path), "%s", probe);
                 g->has_cover = true;
@@ -142,11 +202,10 @@ void scanner_resolve_artwork_paths(GameEntry *g) {
     if (!g->has_cover) {
         static const char *fb_sufs[3] = { "_libretro", "_hexflow", "_lb" };
         for (int si = 0; si < 3 && !g->has_cover; si++) {
-            for (int ci = 0; ci < 4 && !g->has_cover; ci++) {
-                if (!cands[ci] || !cands[ci][0]) continue;
+            for (int ci = 0; ci < n_ucands && !g->has_cover; ci++) {
                 for (int ei = 0; ei < 2 && !g->has_cover; ei++) {
                     char probe[512];
-                    snprintf(probe, sizeof(probe), "%s%s%s%s", g->cover_path_local, cands[ci], fb_sufs[si], exts[ei]);
+                    snprintf(probe, sizeof(probe), "%s%s%s%s", g->cover_path_local, ucands[ci], fb_sufs[si], exts[ei]);
                     if (sys_does_file_exist(probe)) {
                         snprintf(g->icon_path, sizeof(g->icon_path), "%s", probe);
                         g->has_cover = true;
@@ -155,11 +214,10 @@ void scanner_resolve_artwork_paths(GameEntry *g) {
             }
         }
     }
-    for (int ci = 0; ci < 4 && !g->icon2_path[0]; ci++) {
-        if (!cands[ci] || !cands[ci][0]) continue;
+    for (int ci = 0; ci < n_ucands && !g->icon2_path[0]; ci++) {
         for (int ei = 0; ei < 2 && !g->icon2_path[0]; ei++) {
             char probe[512];
-            snprintf(probe, sizeof(probe), "%s%s_sq%s", g->cover_path_local, cands[ci], exts[ei]);
+            snprintf(probe, sizeof(probe), "%s%s_sq%s", g->cover_path_local, ucands[ci], exts[ei]);
             if (sys_does_file_exist(probe)) {
                 snprintf(g->icon2_path, sizeof(g->icon2_path), "%s", probe);
             }
@@ -517,7 +575,12 @@ static void scan_psp_dir(const char *dir_path, bool is_iso_dir, ScanProgressCb p
                 got_sfo = read_psp_iso_sfo(full, &sfo);
             }
             if (got_sfo) {
-                snprintf(g.name, sizeof(g.name), "%s", sfo.title_id[0] ? sfo.title_id : stem);
+                if (sfo.title_id[0] && !psp_id_claimed_elsewhere(2, sfo.title_id, full)) {
+                    snprintf(g.name, sizeof(g.name), "%s", sfo.title_id);
+                    if (strcasecmp(stem, sfo.title_id) != 0) cache_migrate_game_key(2, stem, sfo.title_id);
+                } else {
+                    snprintf(g.name, sizeof(g.name), "%s", stem);
+                }
                 if (sfo.title[0]) {
                     char clean[256];
                     snprintf(clean, sizeof(clean), "%s", sfo.title);
@@ -566,7 +629,12 @@ static void scan_psp_dir(const char *dir_path, bool is_iso_dir, ScanProgressCb p
             int target_t = is_ps1 ? 3 : 2;
             GameEntry g;
             memset(&g, 0, sizeof(g));
-            snprintf(g.name, sizeof(g.name), "%s", sfo.title_id[0] ? sfo.title_id : ents[i].name);
+            if (sfo.title_id[0] && !psp_id_claimed_elsewhere(target_t, sfo.title_id, full)) {
+                snprintf(g.name, sizeof(g.name), "%s", sfo.title_id);
+                if (strcasecmp(ents[i].name, sfo.title_id) != 0) cache_migrate_game_key(target_t, ents[i].name, sfo.title_id);
+            } else {
+                snprintf(g.name, sizeof(g.name), "%s", ents[i].name);
+            }
             snprintf(g.apptitle, sizeof(g.apptitle), "%s", sfo.title[0] ? sfo.title : ents[i].name);
             clean_vita_title(g.apptitle);
             snprintf(g.name_title_search, sizeof(g.name_title_search), "%s", g.apptitle);
@@ -589,15 +657,32 @@ static void scan_psp_dir(const char *dir_path, bool is_iso_dir, ScanProgressCb p
     sys_free_dir_list(ents);
 }
 static bool ext_allowed_by_sysdef(const SystemDef *sd, const char *fn) {
-    if (is_excluded_rom_ext(fn)) return false;
     if (str_contains_ci_local(fn, "bios")) return false;
-    if (!sd->scan_exts[0]) return true;
-    const char *ext = strrchr(fn, '.');
-    if (!ext) return false;
-    for (int i = 0; sd->scan_exts[i]; i++) {
-        if (strcasecmp(ext, sd->scan_exts[i]) == 0) return true;
+    if (sd->scan_exts[0]) {
+        if (is_doc_md_file(fn)) return false;
+        const char *ext = strrchr(fn, '.');
+        if (!ext) return false;
+        for (int i = 0; sd->scan_exts[i]; i++) {
+            if (strcasecmp(ext, sd->scan_exts[i]) == 0) return true;
+        }
+        return false;
     }
-    return false;
+    if (is_excluded_rom_ext(fn)) return false;
+    return true;
+}
+static void path_basename_trim(const char *path, char *out, size_t max_len) {
+    if (!out || max_len == 0) return;
+    out[0] = '\0';
+    if (!path || !path[0]) return;
+    size_t len = strlen(path);
+    while (len > 0 && path[len - 1] == '/') len--;
+    if (len == 0) return;
+    size_t start = len;
+    while (start > 0 && path[start - 1] != '/') start--;
+    size_t blen = len - start;
+    if (blen >= max_len) blen = max_len - 1;
+    memcpy(out, path + start, blen);
+    out[blen] = '\0';
 }
 static bool auto_skip_dir_name(const char *name);
 static void scan_rom_dir_recursive(const SystemDef *sd, const char *dir_path, int depth, DbHandle *sql_db,
@@ -629,53 +714,79 @@ static void scan_rom_dir_recursive(const SystemDef *sd, const char *dir_path, in
         }
         if (!ext_allowed_by_sysdef(sd, ents[i].name)) continue;
         if (path_already_scanned(full)) continue;
-        uint64_t t_item0 = sys_get_time_ms();
-        GameEntry g;
-        memset(&g, 0, sizeof(g));
-        strip_ext(ents[i].name, g.name, sizeof(g.name));
-        snprintf(g.game_path, sizeof(g.game_path), "%s", full);
-        g.app_type_default = sd->app_type;
-        {
-            int ov = config_get_override_apptype(g.name);
-            g.app_type = (ov >= 0 && ov < 48) ? ov : sd->app_type;
+        bool is_eboot_pbp = (strcasecmp(ents[i].name, "EBOOT.PBP") == 0);
+        SfoInfo pbp_sfo;
+        char parent_name[256] = "";
+        if (is_eboot_pbp) {
+            if (path_already_scanned(dir_path)) continue;
+            memset(&pbp_sfo, 0, sizeof(pbp_sfo));
+            sys_extract_pbp_sfo_and_icon(full, &pbp_sfo, NULL, NULL);
+            if (sd->app_type == 3 && pbp_sfo.category[0] && strcmp(pbp_sfo.category, "ME") != 0) continue;
+            path_basename_trim(dir_path, parent_name, sizeof(parent_name));
         }
+        uint64_t t_item0 = sys_get_time_ms();
+        GameEntry *g = (GameEntry *)calloc(1, sizeof(GameEntry));
+        if (!g) continue;
         char full_title[256] = "";
         bool is_amiga_lha = false;
         char norm_name[256] = "";
-        if (sd->app_type == 34 || (sd->rom_dir_key && strcmp(sd->rom_dir_key, "Amiga") == 0)) {
-            const char *ext = strrchr(ents[i].name, '.');
-            if (ext && strcasecmp(ext, ".lha") == 0) {
-                is_amiga_lha = normalize_amiga_version(g.name, norm_name, sizeof(norm_name));
+        if (is_eboot_pbp) {
+            const char *fb = parent_name[0] ? parent_name : "EBOOT";
+            if (pbp_sfo.title_id[0] && !psp_id_claimed_elsewhere(sd->app_type, pbp_sfo.title_id, full)) {
+                snprintf(g->name, sizeof(g->name), "%s", pbp_sfo.title_id);
+            } else {
+                snprintf(g->name, sizeof(g->name), "%s", fb);
             }
-        }
-        if (sql_db) {
-            if (strcmp(g.name, "neogeo") == 0) continue;
-            bool found = db_query_single_string(sql_db, "SELECT title FROM games WHERE filename = ?", g.name, full_title, sizeof(full_title));
-            if (!found && is_amiga_lha) {
-                found = db_query_single_string(sql_db, "SELECT title FROM games WHERE filename = ?", norm_name, full_title, sizeof(full_title));
+            if (pbp_sfo.title[0]) {
+                snprintf(full_title, sizeof(full_title), "%s", pbp_sfo.title);
+                clean_vita_title(full_title);
             }
-            if (!found) {
-                snprintf(full_title, sizeof(full_title), "%s", is_amiga_lha ? norm_name : g.name);
-            }
-            if (str_contains_ci_local(full_title, "bios")) continue;
+            if (!full_title[0]) snprintf(full_title, sizeof(full_title), "%s", fb);
         } else {
-            if (g_app.cfg.setCRCScan && sd->crc_db_name) {
-                uint32_t crc = 0;
-                if (crc_lookup_rom(sd->app_type, full, full_title, sizeof(full_title), &crc)) {
-                    snprintf(g.crc_hex, sizeof(g.crc_hex), "%08x", crc);
+            strip_ext(ents[i].name, g->name, sizeof(g->name));
+            if (sd->app_type == 34 || (sd->rom_dir_key && strcmp(sd->rom_dir_key, "Amiga") == 0)) {
+                const char *ext = strrchr(ents[i].name, '.');
+                if (ext && strcasecmp(ext, ".lha") == 0) {
+                    is_amiga_lha = normalize_amiga_version(g->name, norm_name, sizeof(norm_name));
                 }
             }
-            if (!full_title[0]) snprintf(full_title, sizeof(full_title), "%s", is_amiga_lha ? norm_name : g.name);
+            if (sql_db) {
+                if (strcmp(g->name, "neogeo") == 0) { free(g); continue; }
+                bool found = db_query_single_string(sql_db, "SELECT title FROM games WHERE filename = ?", g->name, full_title, sizeof(full_title));
+                if (!found && is_amiga_lha) {
+                    found = db_query_single_string(sql_db, "SELECT title FROM games WHERE filename = ?", norm_name, full_title, sizeof(full_title));
+                }
+                if (!found) {
+                    snprintf(full_title, sizeof(full_title), "%s", is_amiga_lha ? norm_name : g->name);
+                }
+                if (str_contains_ci_local(full_title, "bios")) { free(g); continue; }
+            } else {
+                if (g_app.cfg.setCRCScan && sd->crc_db_name) {
+                    uint32_t crc = 0;
+                    if (crc_lookup_rom(sd->app_type, full, full_title, sizeof(full_title), &crc)) {
+                        snprintf(g->crc_hex, sizeof(g->crc_hex), "%08x", crc);
+                    }
+                }
+                if (!full_title[0]) snprintf(full_title, sizeof(full_title), "%s", is_amiga_lha ? norm_name : g->name);
+            }
+        }
+        snprintf(g->game_path, sizeof(g->game_path), "%s", full);
+        g->app_type_default = sd->app_type;
+        {
+            int ov = config_get_override_apptype(g->name);
+            g->app_type = (ov >= 0 && ov < 48) ? ov : sd->app_type;
         }
         if (sd->app_type == 41) {
             char *p8 = strstr(full_title, ".p8");
             if (p8) *p8 = '\0';
         }
-        snprintf(g.name_title_search, sizeof(g.name_title_search), "%s", full_title);
-        strip_region_tags(full_title, g.apptitle, sizeof(g.apptitle));
-        scanner_resolve_artwork_paths(&g);
-        gamelist_add(&g_app.by_apptype[g.app_type], &g);
+        snprintf(g->name_title_search, sizeof(g->name_title_search), "%s", full_title);
+        strip_region_tags(full_title, g->apptitle, sizeof(g->apptitle));
+        scanner_resolve_artwork_paths(g);
+        gamelist_add(&g_app.by_apptype[g->app_type], g);
+        free(g);
         scan_pset_add(full);
+        if (is_eboot_pbp) scan_pset_add(dir_path);
         {
             uint64_t dt = sys_get_time_ms() - t_item0;
             if (dt >= 500) debug_log_flush("scan_rom_slow: %s (%lums)", full, (unsigned long)dt);
@@ -895,7 +1006,9 @@ static bool auto_skip_dir_name(const char *name) {
     static const char *skip[] = {
         "covers", "backgrounds", "bios", "save", "saves", "states",
         "cheats", "thumbnails", "system", "cache", "config", "ModernFlow",
-        "gamelist", "screenshots", "logs", "temp", NULL
+        "gamelist", "screenshots", "logs", "temp",
+        "previews", "titles", "flyers", "icons", "samples",
+        "skins", "marquees", "bezels", "overlays", "videos", "media", NULL
     };
     for (int i = 0; skip[i]; i++) if (strcasecmp(name, skip[i]) == 0) return true;
     return false;
@@ -1169,29 +1282,86 @@ static void auto_scan_dir_rec(const char *dir_path, int depth, ScanProgressCb pr
             }
             continue;
         }
-        int at = auto_detect_apptype(full, ents[i].name);
-        if (at < 0 || at >= 48) continue;
-        if (path_already_scanned(full)) continue;
+        bool is_eboot_pbp = (strcasecmp(ents[i].name, "EBOOT.PBP") == 0);
+        int at = -1;
+        SfoInfo pbp_sfo;
+        char parent_name[256] = "";
+        if (is_eboot_pbp) {
+            if (path_already_scanned(dir_path) || path_already_scanned(full)) continue;
+            memset(&pbp_sfo, 0, sizeof(pbp_sfo));
+            sys_extract_pbp_sfo_and_icon(full, &pbp_sfo, NULL, NULL);
+            if (pbp_sfo.category[0]) {
+                at = (strcmp(pbp_sfo.category, "ME") == 0) ? 3 : 2;
+            } else {
+                at = auto_detect_apptype(full, ents[i].name);
+                if (at < 0 || at >= 48) at = 2;
+            }
+            path_basename_trim(dir_path, parent_name, sizeof(parent_name));
+        } else {
+            at = auto_detect_apptype(full, ents[i].name);
+            if (at < 0 || at >= 48) continue;
+            if (path_already_scanned(full)) continue;
+        }
         if (progress_cb && (i & 3) == 0) {
             char msg[128];
             snprintf(msg, sizeof(msg), "Auto-scan: %s", ents[i].name);
             progress_cb(step * 1000, total_steps * 1000, msg);
         }
-        GameEntry g;
-        memset(&g, 0, sizeof(g));
+        GameEntry *g = (GameEntry *)calloc(1, sizeof(GameEntry));
+        if (!g) continue;
         char stem[256];
-        strip_ext(ents[i].name, stem, sizeof(stem));
-        snprintf(g.name, sizeof(g.name), "%s", stem);
-        strip_region_tags(stem, g.apptitle, sizeof(g.apptitle));
-        if (!g.apptitle[0]) snprintf(g.apptitle, sizeof(g.apptitle), "%s", stem);
-        snprintf(g.name_title_search, sizeof(g.name_title_search), "%s", g.apptitle);
-        snprintf(g.game_path, sizeof(g.game_path), "%s", full);
-        g.app_type_default = at;
-        int ov = config_get_override_apptype(g.name);
-        g.app_type = (ov >= 0 && ov < 48) ? ov : at;
-        scanner_resolve_artwork_paths(&g);
-        gamelist_add(&g_app.by_apptype[g.app_type], &g);
-        scan_pset_add(g.game_path);
+        if (is_eboot_pbp) {
+            const char *fb = parent_name[0] ? parent_name : "EBOOT";
+            snprintf(stem, sizeof(stem), "%s", fb);
+            if (pbp_sfo.title_id[0] && !psp_id_claimed_elsewhere(at, pbp_sfo.title_id, full)) {
+                snprintf(g->name, sizeof(g->name), "%s", pbp_sfo.title_id);
+            } else {
+                snprintf(g->name, sizeof(g->name), "%s", fb);
+            }
+            if (pbp_sfo.title[0]) {
+                char clean[256];
+                snprintf(clean, sizeof(clean), "%s", pbp_sfo.title);
+                clean_vita_title(clean);
+                strip_region_tags(clean, g->apptitle, sizeof(g->apptitle));
+            }
+            if (!g->apptitle[0]) strip_region_tags(fb, g->apptitle, sizeof(g->apptitle));
+        } else {
+            strip_ext(ents[i].name, stem, sizeof(stem));
+            bool got_psp_sfo = false;
+            SfoInfo psp_sfo;
+            memset(&psp_sfo, 0, sizeof(psp_sfo));
+            if (at == 2) {
+                const char *ext = strrchr(ents[i].name, '.');
+                if (ext && (strcasecmp(ext, ".iso") == 0 || strcasecmp(ext, ".cso") == 0)) {
+                    got_psp_sfo = read_psp_iso_sfo(full, &psp_sfo);
+                }
+            }
+            if (got_psp_sfo && psp_sfo.title_id[0] && !psp_id_claimed_elsewhere(2, psp_sfo.title_id, full)) {
+                snprintf(g->name, sizeof(g->name), "%s", psp_sfo.title_id);
+                if (strcasecmp(stem, psp_sfo.title_id) != 0) cache_migrate_game_key(2, stem, psp_sfo.title_id);
+            } else {
+                snprintf(g->name, sizeof(g->name), "%s", stem);
+            }
+            if (got_psp_sfo && psp_sfo.title[0]) {
+                char clean[256];
+                snprintf(clean, sizeof(clean), "%s", psp_sfo.title);
+                clean_vita_title(clean);
+                strip_region_tags(clean, g->apptitle, sizeof(g->apptitle));
+            } else {
+                strip_region_tags(stem, g->apptitle, sizeof(g->apptitle));
+            }
+        }
+        if (!g->apptitle[0]) snprintf(g->apptitle, sizeof(g->apptitle), "%s", stem);
+        snprintf(g->name_title_search, sizeof(g->name_title_search), "%s", g->apptitle);
+        snprintf(g->game_path, sizeof(g->game_path), "%s", full);
+        g->app_type_default = at;
+        int ov = config_get_override_apptype(g->name);
+        g->app_type = (ov >= 0 && ov < 48) ? ov : at;
+        scanner_resolve_artwork_paths(g);
+        gamelist_add(&g_app.by_apptype[g->app_type], g);
+        scan_pset_add(g->game_path);
+        if (is_eboot_pbp) scan_pset_add(dir_path);
+        free(g);
     }
     sys_free_dir_list(ents);
 }
@@ -1405,6 +1575,7 @@ void scanner_remove_folder_entries(int app_type, const char *removed_dir) {
     finish_partial_scan();
 }
 void scanner_run_full_scan(ScanProgressCb progress_cb) {
+    scan_pset_free();
     for (int i = 0; i < 48; i++) gamelist_clear(&g_app.by_apptype[i]);
     int total_steps = sys_def_count() + 3;
     int step = 0;
@@ -1434,6 +1605,7 @@ void scanner_run_full_scan(ScanProgressCb progress_cb) {
     }
     if (progress_cb) progress_cb(step * 1000, total_steps * 1000, "Auto-Detect...");
     scan_auto_rom_roots(progress_cb, step, total_steps);
+    scan_pset_free();
     step++;
     scan_scummvm();
     scan_psm_and_sysapps();
@@ -1482,7 +1654,7 @@ bool scanner_quick_detect_new_vita_apps(void) {
         }
     }
     size_t vcap = 32;
-    while (vcap < (size_t)existing_vita * 2u + 32u) vcap <<= 1;
+    while (vcap < (size_t)(existing_vita + (n > 0 ? n : 0)) * 2u + 32u) vcap <<= 1;
     uint32_t vmask = (uint32_t)(vcap - 1u);
     VitaIdSlot *vita_set = (VitaIdSlot *)calloc(vcap, sizeof(VitaIdSlot));
     if (vita_set) {
@@ -1615,4 +1787,52 @@ void scanner_poll_cartridge(void) {
         cache_rebuild_all_and_favorites();
         cache_rebuild_active_list();
     }
+}
+int scanner_backfill_psp_disc_ids(void) {
+    static const int types[2] = { 2, 3 };
+    int updated = 0;
+    for (int ti = 0; ti < 2; ti++) {
+        int t = types[ti];
+        GameList *list = &g_app.by_apptype[t];
+        for (int i = 0; i < list->count; i++) {
+            GameEntry *g = &list->items[i];
+            if (!g->game_path[0] || is_psp_title_id(g->name)) continue;
+            SfoInfo sfo;
+            memset(&sfo, 0, sizeof(sfo));
+            bool ok = false;
+            if (g->is_directory) {
+                char pbp[544];
+                snprintf(pbp, sizeof(pbp), "%s/EBOOT.PBP", g->game_path);
+                if (!sys_does_file_exist(pbp)) {
+                    snprintf(pbp, sizeof(pbp), "%s/eboot.pbp", g->game_path);
+                    if (!sys_does_file_exist(pbp)) continue;
+                }
+                ok = sys_extract_pbp_sfo_and_icon(pbp, &sfo, NULL, NULL);
+            } else {
+                const char *ext = strrchr(g->game_path, '.');
+                if (ext && strcasecmp(ext, ".pbp") == 0) {
+                    ok = sys_extract_pbp_sfo_and_icon(g->game_path, &sfo, NULL, NULL);
+                } else if (t == 2 && ext && (strcasecmp(ext, ".iso") == 0 || strcasecmp(ext, ".cso") == 0)) {
+                    ok = read_psp_iso_sfo(g->game_path, &sfo);
+                }
+            }
+            if (ok && sfo.title_id[0] && !psp_id_claimed_elsewhere(t, sfo.title_id, g->game_path)) {
+                char old_name[256];
+                snprintf(old_name, sizeof(old_name), "%s", g->name);
+                snprintf(g->name, sizeof(g->name), "%s", sfo.title_id);
+                cache_migrate_game_key(t, old_name, g->name);
+                scanner_resolve_artwork_paths(g);
+                updated++;
+            }
+        }
+    }
+    if (updated > 0) {
+        cache_save_all();
+        cache_rebuild_all_and_favorites();
+        cache_rebuild_recently_played();
+        cache_rebuild_active_list();
+        art_index_mark_stale();
+        ui_invalidate_art_caches();
+    }
+    return updated;
 }

@@ -888,6 +888,15 @@ GameDescState gamedesc_get(const GameEntry *g, char *out_buf, size_t max_len) {
         return GDESC_UNAVAILABLE;
     }
     pthread_mutex_lock(&s_mtx);
+    if (s_has_job && s_job_key[0] && strcmp(s_job_key, key) != 0) {
+        for (int i = 0; i < DESC_RAM_SLOTS; i++) {
+            if (s_ram[i].key[0] && strcmp(s_ram[i].key, s_job_key) == 0 &&
+                s_ram[i].state == GDESC_LOADING) {
+                s_ram[i].state = GDESC_NONE;
+                break;
+            }
+        }
+    }
     store_ram_slot(key, GDESC_LOADING, "");
     snprintf(s_job_key, sizeof(s_job_key), "%s", key);
     snprintf(s_job_name, sizeof(s_job_name), "%s", g->name);

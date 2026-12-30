@@ -67,7 +67,7 @@ static void boot_prebuild_masks(void) {
         case VIEW_FLIXISH: view_flixish_boot_prebuild(); break;
         case VIEW_XISH:    view_xish_boot_prebuild();    break;
         case VIEW_NSWISH:    break;
-        case VIEW_CARTRIDGE: cart_3d_init();
+        case VIEW_CARTRIDGE: cart_3d_init(); break;
         case VIEW_PSISH:
         default:           view_psish_boot_prebuild();   break;
     }

@@ -21,12 +21,6 @@ typedef struct {
 } SfxClip;
 static SfxClip s_sfx_click = { NULL, 0 };
 static SfxClip s_sfx_ps    = { NULL, 0 };
-static SfxClip s_sfx_dk_nav    = { NULL, 0 };
-static SfxClip s_sfx_dk_act    = { NULL, 0 };
-static SfxClip s_sfx_dk_tab    = { NULL, 0 };
-static SfxClip s_sfx_dk_mopen  = { NULL, 0 };
-static SfxClip s_sfx_dk_mclose = { NULL, 0 };
-static SfxClip s_sfx_dk_launch = { NULL, 0 };
 static SfxClip s_sfx_cart_insert = { NULL, 0 };
 static volatile bool s_sfx_enabled = true;
 static volatile bool s_deck_mode = false;
@@ -425,12 +419,6 @@ void audio_init(void) {
     mpg123_init();
     load_ogg_clip("app0:/DATA/click1.ogg", &s_sfx_click);
     load_ogg_clip("app0:/DATA/click_ps.ogg", &s_sfx_ps);
-    load_wav_clip("app0:/DATA/deck_ui_navigation.wav", &s_sfx_dk_nav);
-    load_wav_clip("app0:/DATA/deck_ui_default_activation.wav", &s_sfx_dk_act);
-    load_wav_clip("app0:/DATA/deck_ui_tab_transition_01.wav", &s_sfx_dk_tab);
-    load_wav_clip("app0:/DATA/deck_ui_show_modal.wav", &s_sfx_dk_mopen);
-    load_wav_clip("app0:/DATA/deck_ui_hide_modal.wav", &s_sfx_dk_mclose);
-    load_wav_clip("app0:/DATA/deck_ui_launch_game.wav", &s_sfx_dk_launch);
     load_wav_clip("app0:/DATA/cart_insert.wav", &s_sfx_cart_insert);
     /* MAIN port avoids blocking standby or Music app. */
     s_sfx_port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, AUDIO_SAMPLES, AUDIO_RATE, SCE_AUDIO_OUT_MODE_STEREO);
@@ -484,12 +472,7 @@ void audio_shutdown(void) {
     }
     free(s_sfx_click.pcm); s_sfx_click.pcm = NULL;
     free(s_sfx_ps.pcm);    s_sfx_ps.pcm = NULL;
-    free(s_sfx_dk_nav.pcm);    s_sfx_dk_nav.pcm = NULL;
-    free(s_sfx_dk_act.pcm);    s_sfx_dk_act.pcm = NULL;
-    free(s_sfx_dk_tab.pcm);    s_sfx_dk_tab.pcm = NULL;
-    free(s_sfx_dk_mopen.pcm);  s_sfx_dk_mopen.pcm = NULL;
-    free(s_sfx_dk_mclose.pcm); s_sfx_dk_mclose.pcm = NULL;
-    free(s_sfx_dk_launch.pcm); s_sfx_dk_launch.pcm = NULL;
+    free(s_sfx_cart_insert.pcm); s_sfx_cart_insert.pcm = NULL;
     mpg123_exit();
 }
 void audio_set_sfx_enabled(bool enabled) {

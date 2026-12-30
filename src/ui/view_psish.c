@@ -32,8 +32,11 @@
 #define PS5_FUT_WIDE_H 166.0f
 #define PS5_FUT_LIB_SZ 166.0f
 #define PS5_FUT_GAP    12.0f
-static const GameEntry *s_size_game = NULL;
+static char s_size_path[512] = "";
 static char s_size_str[32] = "-";
+static char s_ps_pt_name[256] = "";
+static bool s_ps_pt_ok = false;
+static char s_ps_pt_str[48] = "";
 static const GameEntry *s_fut_bg_game = NULL;
 static char s_fut_bg_path[512] = "";
 static float s_scroll_vel = 0.0f;
@@ -57,7 +60,8 @@ void view_psish_reset(void) {
     g_ui.focus = 0;
     g_ui.top = 0;
     s_yoff_smooth = 0.0f;
-    s_size_game = NULL;
+    s_size_path[0] = '\0';
+    s_ps_pt_name[0] = '\0';
     s_fut_bg_game = NULL;
     s_fut_bg_path[0] = '\0';
     s_scroll_vel = 0.0f;
@@ -137,9 +141,9 @@ static void format_bytes_human(int64_t bytes, char *out, size_t max_len) {
 }
 static const char *get_cached_size(const GameEntry *g) {
     if (!g) return "-";
-    if (s_size_game == g) return s_size_str;
+    if (s_size_path[0] && strcmp(s_size_path, g->game_path) == 0) return s_size_str;
     if (g_ui.settle < 20) return "...";
-    s_size_game = g;
+    snprintf(s_size_path, sizeof(s_size_path), "%s", g->game_path);
     if (!g->game_path[0]) {
         snprintf(s_size_str, sizeof(s_size_str), "-");
         return s_size_str;
@@ -565,6 +569,10 @@ void view_psish_draw(void) {
     }
     ui_draw_background(focused, 0.0f);
     if (total < 1) {
+        g_ui.tile_hit_count = 0;
+        g_ui.recent_hit_count = 0;
+        memset(g_ui.pill_hits, 0, sizeof(g_ui.pill_hits));
+        memset(&g_ui.layout_btn_hit, 0, sizeof(g_ui.layout_btn_hit));
         g_ui.grid_mode = false;
         g_ui.gt = 0.0f; g_ui.gt_dir = 0; g_ui.lib = false;
         draw_ps5_top_overlay();
@@ -826,7 +834,12 @@ void view_psish_draw(void) {
     }
     if ((g_ui.lib || g_ui.grid_mode) && g_ui.focus == 0) {
         if (g_ui.grid_mode) ui_grid_draw(def);
-        else draw_ps5_top_overlay();
+        else {
+            g_ui.recent_hit_count = 0;
+            memset(g_ui.pill_hits, 0, sizeof(g_ui.pill_hits));
+            memset(&g_ui.layout_btn_hit, 0, sizeof(g_ui.layout_btn_hit));
+            draw_ps5_top_overlay();
+        }
         return;
     }
     const GameEntry *sel_game = (g_ui.focus == 1 && g_ui.rsel >= 1 && g_ui.rsel <= g_app.recently_played.count)
@@ -915,12 +928,19 @@ void view_psish_draw(void) {
             }
         }
         if (show_info) {
-            char pt[48] = "";
             char sub_raw[384];
             const char *szv = get_cached_size(sel_game);
-            if (plugin_get_playtime(sel_game->name, pt, sizeof(pt)) && pt[0]) {
+            bool has_pt = false;
+            if (s_ps_pt_name[0] && strcmp(s_ps_pt_name, sel_game->name) == 0) {
+                has_pt = s_ps_pt_ok;
+            } else if (g_ui.settle >= 10) {
+                snprintf(s_ps_pt_name, sizeof(s_ps_pt_name), "%s", sel_game->name);
+                s_ps_pt_ok = plugin_get_playtime(sel_game->name, s_ps_pt_str, sizeof(s_ps_pt_str)) && s_ps_pt_str[0];
+                has_pt = s_ps_pt_ok;
+            }
+            if (has_pt && s_ps_pt_str[0]) {
                 snprintf(sub_raw, sizeof(sub_raw), "%s  •  %s  •  %s",
-                         sel_game->name, pt, szv);
+                         sel_game->name, s_ps_pt_str, szv);
             } else {
                 snprintf(sub_raw, sizeof(sub_raw), "%s  •  %s",
                          sel_game->name, szv);

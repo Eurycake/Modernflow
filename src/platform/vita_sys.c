@@ -416,6 +416,7 @@ bool sys_extract_sfo_mem(const void *buf, size_t len, SfoInfo *out) {
             else if (strcmp(key, "TITLE_01") == 0) snprintf(title_en, sizeof(title_en), "%s", tmp);
             else if (strcmp(key, "STITLE") == 0) snprintf(out->stitle, sizeof(out->stitle), "%s", tmp);
             else if (strcmp(key, "TITLE_ID") == 0) snprintf(out->title_id, sizeof(out->title_id), "%s", tmp);
+            else if (strcmp(key, "DISC_ID") == 0 && !out->title_id[0]) snprintf(out->title_id, sizeof(out->title_id), "%s", tmp);
             else if (strcmp(key, "CONTENT_ID") == 0) snprintf(out->content_id, sizeof(out->content_id), "%s", tmp);
             else if (strcmp(key, "APP_VER") == 0) snprintf(out->app_ver, sizeof(out->app_ver), "%s", tmp);
             else if (strcmp(key, "VERSION") == 0) snprintf(out->version, sizeof(out->version), "%s", tmp);
@@ -455,11 +456,12 @@ bool sys_extract_pbp_sfo_and_icon(const char *pbp_path, SfoInfo *out_sfo,
         sceIoClose(fd);
         return false;
     }
-    uint32_t off_sfo  = rd32(hdr + 8);
-    uint32_t off_icon = rd32(hdr + 12);
-    uint32_t off_pic0 = rd32(hdr + 16);
-    uint32_t off_pic1 = rd32(hdr + 20);
-    uint32_t off_snd0 = rd32(hdr + 24);
+    uint32_t off_sfo   = rd32(hdr + 8);
+    uint32_t off_icon  = rd32(hdr + 12);
+    uint32_t off_icon1 = rd32(hdr + 16);
+    uint32_t off_pic0  = rd32(hdr + 20);
+    uint32_t off_pic1  = rd32(hdr + 24);
+    uint32_t off_snd0  = rd32(hdr + 28);
     (void)off_pic0;
     bool ok = false;
     if (out_sfo && off_sfo >= 40 && off_icon > off_sfo && (off_icon - off_sfo) < 65536) {
@@ -472,8 +474,8 @@ bool sys_extract_pbp_sfo_and_icon(const char *pbp_path, SfoInfo *out_sfo,
             free(buf);
         }
     }
-    if (out_icon_path && off_icon >= 40 && off_pic0 > off_icon && (off_pic0 - off_icon) < 2 * 1024 * 1024) {
-        uint32_t sz = off_pic0 - off_icon;
+    if (out_icon_path && off_icon >= 40 && off_icon1 > off_icon && (off_icon1 - off_icon) < 2 * 1024 * 1024) {
+        uint32_t sz = off_icon1 - off_icon;
         void *buf = malloc(sz);
         if (buf) {
             if (sceIoLseek(fd, off_icon, SCE_SEEK_SET) >= 0 && sceIoRead(fd, buf, sz) == (int)sz) {
