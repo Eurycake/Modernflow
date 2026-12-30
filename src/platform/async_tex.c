@@ -72,7 +72,7 @@ static void defer_free_texture(vita2d_texture *t) {
         drain_deferred_frees(true);
     }
     s_defer_free[s_defer_count].tex = t;
-    s_defer_free[s_defer_count].retire_tick = s_frame_tick + 2;
+    s_defer_free[s_defer_count].retire_tick = s_frame_tick + 4;
     s_defer_count++;
 }
 static TexJob s_queue[MAX_REQ_QUEUE];

@@ -7,6 +7,8 @@
 - Fixed game renaming freezing/stuttering and losing assigned artwork. Renames now update only the display title and sort order in place, while keeping the original title/identifier for artwork lookups, downloads, and RetroFlow import.
 - Fixed category overrides not keeping original title and rename entries in sync across category moves, and added a cross-system guard in `cache_original_title()`.
 - Updated Sega Game Gear cartridge cutout and plastic mask to follow the shell's molded top corners.
+- Fixed alphabetical sorting in per-system categories ignoring custom renamed titles on startup and after RetroFlow import.
+- Fixed GPU crashes when browsing large libraries in Cartridge view by syncing deferred texture frees and increasing CDRAM headroom.
 
 ## v0.6.7 - 2026-12-30
 

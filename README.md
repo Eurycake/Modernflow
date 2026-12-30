@@ -45,6 +45,8 @@ You can change the view, the theme, the cover shape, the background, and the plu
 - Fixed game renaming freezing/stuttering and losing assigned artwork. Renames only change display title and sort order in place; original identifiers stay linked to artwork, downloads, and RetroFlow import.
 - Kept original title and rename entries in sync on category overrides, with a cross-system guard in `cache_original_title()`.
 - Updated Sega Game Gear cartridge cutout and plastic mask to follow the molded top corners.
+- Fixed alphabetical sorting ignoring custom renamed titles on startup and after RetroFlow import.
+- Fixed GPU crashes in Cartridge view by syncing deferred texture frees and lowering the texture VRAM cap for extra CDRAM headroom.
 
 See `CHANGELOG.md` for full details and previous releases.
 

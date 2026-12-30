@@ -373,6 +373,7 @@ void cache_prefetch_start(void) {
         s_pre_thread = -1;
     }
 }
+static void sort_renamed_apptypes(void);
 bool cache_load_all(void) {
     uint64_t bt_meta = 0, bt_art = 0;
     int bt_art_n = 0;
@@ -469,6 +470,7 @@ bool cache_load_all(void) {
     }
     cache_load_recently_played();
     cache_load_collections();
+    sort_renamed_apptypes();
     cache_rebuild_all_and_favorites();
     cache_rebuild_active_list();
     return loaded;
@@ -617,6 +619,19 @@ void cache_load_renamed_games(void) {
     gamelist_free(&tmp);
 }
 static int cmp_by_title(const void *a, const void *b);
+static void sort_renamed_apptypes(void) {
+    if (s_rename_n <= 0) return;
+    bool dirty[48] = { false };
+    for (int i = 0; i < s_rename_n; i++) {
+        int t = s_renames[i].app_type;
+        if (t >= 0 && t < 48) dirty[t] = true;
+    }
+    for (int t = 0; t < 48; t++) {
+        if (dirty[t] && g_app.by_apptype[t].count > 1) {
+            qsort(g_app.by_apptype[t].items, (size_t)g_app.by_apptype[t].count, sizeof(GameEntry), cmp_by_title);
+        }
+    }
+}
 static void rename_and_sort_list(GameList *gl, int app_type, const char *name, const char *new_title, bool keep_sorted) {
     if (!gl || !name || !name[0] || !new_title || !new_title[0]) return;
     int hit = -1;
@@ -702,6 +717,7 @@ void cache_flush_renamed_games(void) {
     }
     save_lua_entry_list(MF_DATA_DIR "/renamed_games.lua", &out);
     gamelist_free(&out);
+    sort_renamed_apptypes();
 }
 void cache_set_renamed_game(const GameEntry *g, const char *new_title) {
     if (!g || !new_title || !new_title[0]) return;
