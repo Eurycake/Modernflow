@@ -1,3 +1,13 @@
+## v0.6.8 - 2026-12-30
+
+### What's New
+- Added an on-demand **Check Size** button in Game Details > Info for Vita apps and folder-based games, running asynchronously on a low-priority thread and saving results to `game_sizes.dat`.
+
+### Fixes
+- Fixed game renaming freezing/stuttering and losing assigned artwork. Renames now update only the display title and sort order in place, while keeping the original title/identifier for artwork lookups, downloads, and RetroFlow import.
+- Fixed category overrides not keeping original title and rename entries in sync across category moves, and added a cross-system guard in `cache_original_title()`.
+- Updated Sega Game Gear cartridge cutout and plastic mask to follow the shell's molded top corners.
+
 ## v0.6.7 - 2026-12-30
 
 ### What's New

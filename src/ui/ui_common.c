@@ -545,10 +545,10 @@ static bool cand_is_dup(const char *const cands[], int ci) {
     }
     return false;
 }
-static bool probe_custom_art_t(const char *sub, const GameEntry *g, const char *suffix, char *out, size_t max_len) {
+static bool probe_custom_art_t(const char *sub, const GameEntry *g, const char *title, const char *suffix, char *out, size_t max_len) {
     char san[256];
-    sanitize_bg_name(g->apptitle, san, sizeof(san));
-    const char *cands[4] = { san, g->apptitle, g->name, g->name_title_search };
+    sanitize_bg_name(title, san, sizeof(san));
+    const char *cands[4] = { san, title, g->name, g->name_title_search };
     static const char *exts[2] = { ".png", ".jpg" };
     for (int ci = 0; ci < 4; ci++) {
         if (cand_is_dup(cands, ci)) continue;
@@ -560,15 +560,15 @@ static bool probe_custom_art_t(const char *sub, const GameEntry *g, const char *
     return false;
 }
 static bool probe_custom_art(const char *sub, const GameEntry *g, const char *suffix, char *out, size_t max_len) {
-    if (probe_custom_art_t(sub, g, suffix, out, max_len)) return true;
-    const char *orig = g ? cache_original_title(g) : NULL;
-    if (!orig) return false;
-    static GameEntry alt;
-    alt = *g;
-    snprintf(alt.apptitle, sizeof(alt.apptitle), "%s", orig);
-    return probe_custom_art_t(sub, &alt, suffix, out, max_len);
+    if (!g) return false;
+    const char *at = cache_art_title(g);
+    if (probe_custom_art_t(sub, g, at, suffix, out, max_len)) return true;
+    if (g->apptitle[0] && strcmp(g->apptitle, at) != 0) {
+        return probe_custom_art_t(sub, g, g->apptitle, suffix, out, max_len);
+    }
+    return false;
 }
-static bool probe_sgdb_cover_file_t(const GameEntry *g, const char *suffix, char *out, size_t max_len) {
+static bool probe_sgdb_cover_file_t(const GameEntry *g, const char *title, const char *suffix, char *out, size_t max_len) {
     char fallback_dir[256] = "";
     const char *cdir = g->cover_path_local;
     if (!cdir[0]) {
@@ -580,7 +580,7 @@ static bool probe_sgdb_cover_file_t(const GameEntry *g, const char *suffix, char
     }
     if (!cdir[0]) return false;
     char san[256], alt_id[32];
-    sanitize_bg_name(g->apptitle, san, sizeof(san));
+    sanitize_bg_name(title, san, sizeof(san));
     alt_id[0] = '\0';
     if (g->app_type == 2 || g->app_type == 3) {
         size_t nlen = strlen(g->name);
@@ -596,7 +596,7 @@ static bool probe_sgdb_cover_file_t(const GameEntry *g, const char *suffix, char
             if (ok) snprintf(alt_id, sizeof(alt_id), "%.4s%s", g->name, g->name + 5);
         }
     }
-    const char *cands[5] = { san, g->apptitle, g->name_title_search, g->name, alt_id };
+    const char *cands[5] = { san, title, g->name_title_search, g->name, alt_id };
     static const char *exts[2] = { ".jpg", ".png" };
     for (int ci = 0; ci < 5; ci++) {
         if (cand_is_dup(cands, ci)) continue;
@@ -608,13 +608,13 @@ static bool probe_sgdb_cover_file_t(const GameEntry *g, const char *suffix, char
     return false;
 }
 static bool probe_sgdb_cover_file(const GameEntry *g, const char *suffix, char *out, size_t max_len) {
-    if (probe_sgdb_cover_file_t(g, suffix, out, max_len)) return true;
-    const char *orig = g ? cache_original_title(g) : NULL;
-    if (!orig) return false;
-    static GameEntry alt;
-    alt = *g;
-    snprintf(alt.apptitle, sizeof(alt.apptitle), "%s", orig);
-    return probe_sgdb_cover_file_t(&alt, suffix, out, max_len);
+    if (!g) return false;
+    const char *at = cache_art_title(g);
+    if (probe_sgdb_cover_file_t(g, at, suffix, out, max_len)) return true;
+    if (g->apptitle[0] && strcmp(g->apptitle, at) != 0) {
+        return probe_sgdb_cover_file_t(g, g->apptitle, suffix, out, max_len);
+    }
+    return false;
 }
 static bool probe_original_app_cover(const GameEntry *g, char *out, size_t max_len) {
     if (g->name[0]) {
@@ -631,11 +631,11 @@ static bool probe_original_app_cover(const GameEntry *g, char *out, size_t max_l
     }
     return false;
 }
-static bool probe_sgdb_hero_variant_t(const GameEntry *g, int variant, char *out, size_t max_len) {
+static bool probe_sgdb_hero_variant_t(const GameEntry *g, const char *title, int variant, char *out, size_t max_len) {
     if (!g || !g->snap_path_local[0] || !out || max_len == 0) return false;
     char san[256];
-    sanitize_bg_name(g->apptitle, san, sizeof(san));
-    const char *cands[4] = { g->apptitle, san, g->name_title_search, g->name };
+    sanitize_bg_name(title, san, sizeof(san));
+    const char *cands[4] = { title, san, g->name_title_search, g->name };
     const char *suf = (variant == 1) ? "_2"
                     : ((variant == 2) ? "_3"
                     : ((variant == 3) ? "_4"
@@ -651,13 +651,13 @@ static bool probe_sgdb_hero_variant_t(const GameEntry *g, int variant, char *out
     return false;
 }
 static bool probe_sgdb_hero_variant(const GameEntry *g, int variant, char *out, size_t max_len) {
-    if (probe_sgdb_hero_variant_t(g, variant, out, max_len)) return true;
-    const char *orig = g ? cache_original_title(g) : NULL;
-    if (!orig) return false;
-    static GameEntry alt;
-    alt = *g;
-    snprintf(alt.apptitle, sizeof(alt.apptitle), "%s", orig);
-    return probe_sgdb_hero_variant_t(&alt, variant, out, max_len);
+    if (!g) return false;
+    const char *at = cache_art_title(g);
+    if (probe_sgdb_hero_variant_t(g, at, variant, out, max_len)) return true;
+    if (g->apptitle[0] && strcmp(g->apptitle, at) != 0) {
+        return probe_sgdb_hero_variant_t(g, g->apptitle, variant, out, max_len);
+    }
+    return false;
 }
 static bool probe_sgdb_hero_file(const GameEntry *g, char *out, size_t max_len) {
     return probe_sgdb_hero_variant(g, 0, out, max_len);
@@ -676,13 +676,13 @@ static bool probe_original_app_bg(const GameEntry *g, char *out, size_t max_len)
     }
     return false;
 }
-static bool probe_sgdb_logo_file_t(const GameEntry *g, char *out, size_t max_len) {
+static bool probe_sgdb_logo_file_t(const GameEntry *g, const char *title, char *out, size_t max_len) {
     if (!g || !out || max_len == 0) return false;
     const SystemDef *sd = sys_def_by_apptype(g->app_type);
     if (!sd || !sd->cover_folder) return false;
     char san[256];
-    sanitize_bg_name(g->apptitle, san, sizeof(san));
-    const char *cands[4] = { san, g->apptitle, g->name_title_search, g->name };
+    sanitize_bg_name(title, san, sizeof(san));
+    const char *cands[4] = { san, title, g->name_title_search, g->name };
     for (int ci = 0; ci < 4; ci++) {
         if (cand_is_dup(cands, ci)) continue;
         snprintf(out, max_len, "%s/%s/%s.png", MF_LOGOS_DIR, sd->cover_folder, cands[ci]);
@@ -691,13 +691,13 @@ static bool probe_sgdb_logo_file_t(const GameEntry *g, char *out, size_t max_len
     return false;
 }
 static bool probe_sgdb_logo_file(const GameEntry *g, char *out, size_t max_len) {
-    if (probe_sgdb_logo_file_t(g, out, max_len)) return true;
-    const char *orig = g ? cache_original_title(g) : NULL;
-    if (!orig) return false;
-    static GameEntry alt;
-    alt = *g;
-    snprintf(alt.apptitle, sizeof(alt.apptitle), "%s", orig);
-    return probe_sgdb_logo_file_t(&alt, out, max_len);
+    if (!g) return false;
+    const char *at = cache_art_title(g);
+    if (probe_sgdb_logo_file_t(g, at, out, max_len)) return true;
+    if (g->apptitle[0] && strcmp(g->apptitle, at) != 0) {
+        return probe_sgdb_logo_file_t(g, g->apptitle, out, max_len);
+    }
+    return false;
 }
 static bool s_no_resolve = false;
 static int s_resolve_budget = -1;
@@ -3358,11 +3358,11 @@ static bool game_has_downloaded_cover(const GameEntry *g) {
     size_t pfx_len = strlen(MF_COVERS_DIR);
     return (strncmp(g->icon_path, MF_COVERS_DIR, pfx_len) == 0 && sys_does_file_exist(g->icon_path));
 }
-static bool game_has_downloaded_bg_t(const GameEntry *g) {
+static bool game_has_downloaded_bg_t(const GameEntry *g, const char *title) {
     if (!g || !g->snap_path_local[0]) return false;
     char san[256];
-    sanitize_bg_name(g->apptitle, san, sizeof(san));
-    const char *cands[4] = { g->apptitle, san, g->name_title_search, g->name };
+    sanitize_bg_name(title, san, sizeof(san));
+    const char *cands[4] = { title, san, g->name_title_search, g->name };
     static const char *exts[2] = { ".png", ".jpg" };
     for (int ci = 0; ci < 4; ci++) {
         if (!cands[ci] || !cands[ci][0]) continue;
@@ -3374,10 +3374,10 @@ static bool game_has_downloaded_bg_t(const GameEntry *g) {
     }
     return false;
 }
-static bool game_has_extra_wallpapers(const GameEntry *g) {
+static bool game_has_extra_wallpapers_t(const GameEntry *g, const char *title) {
     if (!g || !g->snap_path_local[0]) return false;
     char san[256];
-    sanitize_bg_name(g->apptitle[0] ? g->apptitle : g->name, san, sizeof(san));
+    sanitize_bg_name((title && title[0]) ? title : g->name, san, sizeof(san));
     if (!san[0]) return false;
     static const char *exts[2] = { ".png", ".jpg" };
     for (int ei = 0; ei < 2; ei++) {
@@ -3387,14 +3387,23 @@ static bool game_has_extra_wallpapers(const GameEntry *g) {
     }
     return false;
 }
+static bool game_has_extra_wallpapers(const GameEntry *g) {
+    if (!g) return false;
+    const char *at = cache_art_title(g);
+    if (game_has_extra_wallpapers_t(g, at)) return true;
+    if (g->apptitle[0] && strcmp(g->apptitle, at) != 0) {
+        return game_has_extra_wallpapers_t(g, g->apptitle);
+    }
+    return false;
+}
 static bool game_has_downloaded_bg(const GameEntry *g) {
-    if (game_has_downloaded_bg_t(g)) return true;
-    const char *orig = g ? cache_original_title(g) : NULL;
-    if (!orig) return false;
-    static GameEntry alt;
-    alt = *g;
-    snprintf(alt.apptitle, sizeof(alt.apptitle), "%s", orig);
-    return game_has_downloaded_bg_t(&alt);
+    if (!g) return false;
+    const char *at = cache_art_title(g);
+    if (game_has_downloaded_bg_t(g, at)) return true;
+    if (g->apptitle[0] && strcmp(g->apptitle, at) != 0) {
+        return game_has_downloaded_bg_t(g, g->apptitle);
+    }
+    return false;
 }
 static void sync_entry_in_list(GameList *gl, const GameEntry *src) {
     if (!gl || !src) return;

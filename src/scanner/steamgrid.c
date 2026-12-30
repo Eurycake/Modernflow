@@ -1041,7 +1041,7 @@ static bool sgdb_download_logo_by_id(const GameEntry *g, int game_id, const char
     snprintf(dir, sizeof(dir), "%s/%s", MF_LOGOS_DIR, sd->cover_folder);
     sys_create_dir_recursive(dir);
     char san[256];
-    sanitize_filename(g->apptitle[0] ? g->apptitle : g->name, san, sizeof(san));
+    sanitize_filename(cache_art_title(g), san, sizeof(san));
     if (!san[0]) snprintf(san, sizeof(san), "%s", g->name);
     char dst[512];
     snprintf(dst, sizeof(dst), "%s/%s.png", dir, san);
@@ -1053,7 +1053,7 @@ static bool sgdb_download_cover_by_id(GameEntry *g, int game_id, const char *api
     if (!g || !g->cover_path_local[0] || game_id <= 0) return false;
     sys_create_dir_recursive(g->cover_path_local);
     char san[256];
-    sanitize_filename(g->apptitle[0] ? g->apptitle : g->name, san, sizeof(san));
+    sanitize_filename(cache_art_title(g), san, sizeof(san));
     if (!san[0]) snprintf(san, sizeof(san), "%s", g->name);
     char base_port[512], base_sq[512], base_wide[512];
     snprintf(base_port, sizeof(base_port), "%s%s", g->cover_path_local, san);
@@ -1101,7 +1101,7 @@ static bool sgdb_download_hero_by_id(const GameEntry *g, int game_id, const char
     if (max_variants > 5) max_variants = 5;
     sys_create_dir_recursive(g->snap_path_local);
     char san[256];
-    sanitize_filename(g->apptitle[0] ? g->apptitle : g->name, san, sizeof(san));
+    sanitize_filename(cache_art_title(g), san, sizeof(san));
     if (!san[0]) snprintf(san, sizeof(san), "%s", g->name);
     char base_bg[512];
     snprintf(base_bg, sizeof(base_bg), "%s%s", g->snap_path_local, san);
@@ -1198,7 +1198,7 @@ bool sgdb_download_fallback_cover(GameEntry *g) {
     if (!has_u1 && !has_u2) return false;
     sys_create_dir_recursive(g->cover_path_local);
     char san[256], folded_san[256];
-    sanitize_filename(g->apptitle[0] ? g->apptitle : g->name, san, sizeof(san));
+    sanitize_filename(cache_art_title(g), san, sizeof(san));
     if (!san[0]) snprintf(san, sizeof(san), "%s", g->name);
     mf_fold_accents_utf8(san, folded_san, sizeof(folded_san));
     char dst[512];
@@ -1273,7 +1273,7 @@ bool sgdb_download_fallback_bg(GameEntry *g) {
     if (!sd || !sd->online_snap_url || !sd->online_snap_url[0]) return false;
     sys_create_dir_recursive(g->snap_path_local);
     char san[256];
-    sanitize_filename(g->apptitle[0] ? g->apptitle : g->name, san, sizeof(san));
+    sanitize_filename(cache_art_title(g), san, sizeof(san));
     if (!san[0]) snprintf(san, sizeof(san), "%s", g->name);
     char dst[512];
     snprintf(dst, sizeof(dst), "%s%s.png", g->snap_path_local, san);
@@ -1701,7 +1701,7 @@ bool sgdb_download_cart_art(GameEntry *g) {
     if (!img_file[0]) return false;
     sys_create_dir_recursive(g->cover_path_local);
     char san[256];
-    sanitize_filename(g->apptitle[0] ? g->apptitle : g->name, san, sizeof(san));
+    sanitize_filename(cache_art_title(g), san, sizeof(san));
     if (!san[0]) snprintf(san, sizeof(san), "%s", g->name);
     const char *ext = ".png";
     size_t ilen = strlen(img_file);
@@ -2058,7 +2058,7 @@ bool sgdb_download_libretro_cover(GameEntry *g) {
              sys_name, enc_file);
     sys_create_dir_recursive(g->cover_path_local);
     char san[256];
-    sanitize_filename(g->apptitle[0] ? g->apptitle : g->name, san, sizeof(san));
+    sanitize_filename(cache_art_title(g), san, sizeof(san));
     if (!san[0]) snprintf(san, sizeof(san), "%s", g->name);
     char dst[512];
     snprintf(dst, sizeof(dst), "%s%s_libretro.png", g->cover_path_local, san);
@@ -2166,7 +2166,7 @@ static bool lb_download_media_variant(GameEntry *g, const char *m1, const char *
     if (!img_file[0]) return false;
     sys_create_dir_recursive(g->cover_path_local);
     char san[256];
-    sanitize_filename(g->apptitle[0] ? g->apptitle : g->name, san, sizeof(san));
+    sanitize_filename(cache_art_title(g), san, sizeof(san));
     if (!san[0]) snprintf(san, sizeof(san), "%s", g->name);
     const char *ext = ".png";
     size_t ilen = strlen(img_file);
@@ -3015,7 +3015,7 @@ bool sgdb_apply_picked_candidates(GameEntry *g, const ArtCandidate *items, int c
         snprintf(g->snap_path_local, sizeof(g->snap_path_local), "%s/%s/", MF_BACKGROUNDS_DIR, sd->cover_folder);
     }
     char san[256];
-    sanitize_filename(g->apptitle[0] ? g->apptitle : g->name, san, sizeof(san));
+    sanitize_filename(cache_art_title(g), san, sizeof(san));
     if (!san[0]) snprintf(san, sizeof(san), "%s", g->name);
     int hit = 0;
     int bg_idx = 0;

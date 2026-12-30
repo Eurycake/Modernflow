@@ -21,10 +21,17 @@
 #include "platform/vita_sys.h"
 #include "platform/vita_net.h"
 #include "platform/async_tex.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <zlib.h>
+#include <psp2/io/dirent.h>
+#include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
+#include <psp2/kernel/threadmgr.h>
 static int s_gsel = 0;
 static int s_gscroll = 0;
 static int s_prev_gmenu = 0;
@@ -76,6 +83,339 @@ static char s_cached_ver[32] = "";
 static char s_cached_size[32] = "";
 static char s_cached_pt[64] = "";
 static char s_cached_lp[64] = "";
+static volatile int s_sz_running = 0;
+static volatile int s_sz_done = 0;
+static volatile int s_sz_cancel = 0;
+static char s_sz_key[256] = "";
+static char s_sz_path[512] = "";
+static int s_sz_apptype = 0;
+static int64_t s_sz_result = 0;
+static SceUID s_sz_thread = -1;
+static bool det_has_size_btn(const GameEntry *g) {
+    return g && g->is_directory && g->app_type != 42 && g->game_path[0] != '\0';
+}
+static const char *det_size_btn_label(const GameEntry *g) {
+    if (g && s_sz_running && strcmp(s_sz_key, g->name) == 0) return "Checking...";
+    if (s_cached_size[0]) return s_cached_size;
+    return "Check Size";
+}
+static int64_t sum_dir_bytes(const char *root, volatile int *cancel) {
+    if (!root || !root[0]) return 0;
+    const int MAX_STACK = 512;
+    char (*stack)[512] = (char (*)[512])malloc((size_t)MAX_STACK * sizeof(*stack));
+    if (!stack) return 0;
+    int top = 0;
+    snprintf(stack[top++], 512, "%s", root);
+    int64_t total = 0;
+    int entries = 0;
+    while (top > 0 && !(cancel && *cancel)) {
+        char cur[512];
+        snprintf(cur, sizeof(cur), "%s", stack[--top]);
+        SceUID dfd = sceIoDopen(cur);
+        if (dfd < 0) continue;
+        SceIoDirent ent;
+        while (!(cancel && *cancel)) {
+            memset(&ent, 0, sizeof(ent));
+            int r = sceIoDread(dfd, &ent);
+            if (r <= 0) break;
+            if (strcmp(ent.d_name, ".") == 0 || strcmp(ent.d_name, "..") == 0) continue;
+            if (SCE_S_ISDIR(ent.d_stat.st_mode) || SCE_SO_ISDIR(ent.d_stat.st_attr)) {
+                if (top < MAX_STACK) {
+                    size_t cl = strlen(cur);
+                    if (cl > 0 && (cur[cl - 1] == '/' || cur[cl - 1] == ':')) {
+                        snprintf(stack[top], 512, "%s%s", cur, ent.d_name);
+                    } else {
+                        snprintf(stack[top], 512, "%s/%s", cur, ent.d_name);
+                    }
+                    top++;
+                }
+            } else if (ent.d_stat.st_size > 0) {
+                total += (int64_t)ent.d_stat.st_size;
+            }
+            if ((++entries & 63) == 0) sceKernelDelayThread(1000);
+        }
+        sceIoDclose(dfd);
+    }
+    free(stack);
+    return total;
+}
+static bool is_retail_pcs_tid(const char *tid) {
+    return tid && strncmp(tid, "PCS", 3) == 0;
+}
+static bool is_shared_data_dir(const char *name) {
+    static const char *deny[] = {
+        "external", "tai", "pspemu", "VitaShell", "VitaDB", "ModernFlow", "RetroFlow",
+        "downloads", "kubridge", "libshacccg", "tmp", "temp", "pkgj", "pkgi",
+        "AutoPlugin", "AutoPlugin2", "Adrenaline"
+    };
+    for (size_t i = 0; i < sizeof(deny) / sizeof(deny[0]); i++) {
+        if (strcasecmp(name, deny[i]) == 0) return true;
+    }
+    return false;
+}
+static void scan_data_dirs_buf(const uint8_t *buf, size_t total, char out[][128], int *count, int max_out) {
+    if (!buf || !out || !count || *count >= max_out) return;
+    static const char *drvs[4] = { "ux0", "uma0", "imc0", "ur0" };
+    size_t limit = (total > 12) ? (total - 10) : 0;
+    for (size_t i = 0; i < limit && *count < max_out; i++) {
+        unsigned char c0 = buf[i];
+        if (c0 != 'u' && c0 != 'U' && c0 != 'i' && c0 != 'I') continue;
+        const char *drv = NULL;
+        size_t dlen = 0;
+        for (int d = 0; d < 4; d++) {
+            size_t l = strlen(drvs[d]);
+            if (i + l + 6 < total && strncasecmp((const char *)&buf[i], drvs[d], l) == 0 && buf[i + l] == ':') {
+                drv = drvs[d];
+                dlen = l;
+                break;
+            }
+        }
+        if (!drv) continue;
+        size_t j = i + dlen + 1;
+        if (buf[j] == '/') j++;
+        if (j + 5 >= total || strncasecmp((const char *)&buf[j], "data/", 5) != 0) continue;
+        j += 5;
+        char seg[64];
+        size_t sl = 0;
+        while (j + sl < total && sl < 63) {
+            unsigned char c = buf[j + sl];
+            if (c == '/' || c == '\\' || c == '\0') break;
+            if (!(isalnum(c) || c == '_' || c == '-' || c == '.' || c == ' ')) { sl = 0; break; }
+            seg[sl++] = (char)c;
+        }
+        if (j + sl >= total) continue;
+        while (sl > 0 && seg[sl - 1] == ' ') sl--;
+        if (sl < 2 || seg[0] == '.' || seg[0] == ' ') continue;
+        seg[sl] = '\0';
+        if (is_shared_data_dir(seg)) continue;
+        char full[128];
+        snprintf(full, sizeof(full), "%s:/data/%s", drv, seg);
+        bool dup = false;
+        for (int k = 0; k < *count; k++) {
+            if (strcasecmp(out[k], full) == 0) { dup = true; break; }
+        }
+        if (dup) continue;
+        SceIoStat st;
+        if (sceIoGetstat(full, &st) >= 0 && (SCE_S_ISDIR(st.st_mode) || SCE_SO_ISDIR(st.st_attr))) {
+            snprintf(out[*count], 128, "%s", full);
+            (*count)++;
+        }
+        i = j + sl;
+    }
+}
+static uint16_t rd_le16(const uint8_t *p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+static uint32_t rd_le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static uint64_t rd_le64(const uint8_t *p) {
+    return (uint64_t)rd_le32(p) | ((uint64_t)rd_le32(p + 4) << 32);
+}
+static int find_eboot_data_dirs(const char *eboot_path, char out[][128], int max_out, volatile int *cancel) {
+    if (!eboot_path || !eboot_path[0] || !out || max_out <= 0) return 0;
+    SceUID fd = sceIoOpen(eboot_path, SCE_O_RDONLY, 0);
+    if (fd < 0) return 0;
+    uint8_t *hdr = (uint8_t *)malloc(4096);
+    if (!hdr) { sceIoClose(fd); return 0; }
+    int hdr_rd = sceIoRead(fd, hdr, 4096);
+    int count = 0;
+    const size_t IN_SZ = 16384;
+    const size_t OUT_SZ = 32768;
+    const size_t TAIL = 128;
+    uint8_t *inbuf = NULL;
+    uint8_t *outbuf = NULL;
+    if (hdr_rd >= 0x60 && rd_le32(hdr) == 0x00454353U) {
+        uint64_t ehdr_off = rd_le64(hdr + 0x40);
+        uint64_t sec_off = rd_le64(hdr + 0x58);
+        if (ehdr_off + 0x2E <= (uint64_t)hdr_rd && sec_off < (uint64_t)hdr_rd) {
+            uint16_t e_phnum = rd_le16(hdr + (size_t)ehdr_off + 0x2C);
+            if (e_phnum > 16) e_phnum = 16;
+            inbuf = (uint8_t *)malloc(IN_SZ);
+            outbuf = (uint8_t *)malloc(OUT_SZ + TAIL + 1);
+            if (inbuf && outbuf) {
+                for (uint16_t i = 0; i < e_phnum && !(cancel && *cancel) && count < max_out; i++) {
+                    uint64_t ent_off = sec_off + (uint64_t)i * 32ULL;
+                    if (ent_off + 32ULL > (uint64_t)hdr_rd) break;
+                    const uint8_t *se = hdr + (size_t)ent_off;
+                    uint64_t seg_off  = rd_le64(se + 0);
+                    uint64_t seg_len  = rd_le64(se + 8);
+                    uint64_t seg_comp = rd_le64(se + 16);
+                    uint64_t seg_enc  = rd_le64(se + 24);
+                    if (seg_enc != 2 || seg_len == 0 || seg_len > 64ULL * 1024ULL * 1024ULL) continue;
+                    if (sceIoLseek(fd, (SceOff)seg_off, SCE_SEEK_SET) < 0) continue;
+                    uint64_t rem = seg_len;
+                    size_t carry = 0;
+                    int chunks = 0;
+                    if (seg_comp == 2) {
+                        z_stream zs;
+                        memset(&zs, 0, sizeof(zs));
+                        if (inflateInit(&zs) != Z_OK) continue;
+                        int zrc = Z_OK;
+                        while (rem > 0 && !(cancel && *cancel) && count < max_out && zrc == Z_OK) {
+                            size_t want = (rem > IN_SZ) ? IN_SZ : (size_t)rem;
+                            int rd = sceIoRead(fd, inbuf, (SceSize)want);
+                            if (rd <= 0) break;
+                            rem -= (uint64_t)rd;
+                            zs.next_in = inbuf;
+                            zs.avail_in = (uInt)rd;
+                            while (zs.avail_in > 0 && !(cancel && *cancel) && count < max_out) {
+                                zs.next_out = outbuf + carry;
+                                zs.avail_out = (uInt)OUT_SZ;
+                                zrc = inflate(&zs, Z_NO_FLUSH);
+                                size_t got = OUT_SZ - (size_t)zs.avail_out;
+                                if (got > 0) {
+                                    size_t total = carry + got;
+                                    outbuf[total] = '\0';
+                                    scan_data_dirs_buf(outbuf, total, out, &count, max_out);
+                                    carry = (total > TAIL) ? TAIL : total;
+                                    if (carry > 0) memmove(outbuf, outbuf + total - carry, carry);
+                                    if ((++chunks & 7) == 0) sceKernelDelayThread(1000);
+                                }
+                                if (zrc == Z_STREAM_END) break;
+                                if (zrc != Z_OK && zrc != Z_BUF_ERROR) break;
+                                if (got == 0) break;
+                            }
+                        }
+                        inflateEnd(&zs);
+                    } else if (seg_comp == 1) {
+                        while (rem > 0 && !(cancel && *cancel) && count < max_out) {
+                            size_t want = (rem > OUT_SZ) ? OUT_SZ : (size_t)rem;
+                            int rd = sceIoRead(fd, outbuf + carry, (SceSize)want);
+                            if (rd <= 0) break;
+                            rem -= (uint64_t)rd;
+                            size_t total = carry + (size_t)rd;
+                            outbuf[total] = '\0';
+                            scan_data_dirs_buf(outbuf, total, out, &count, max_out);
+                            carry = (total > TAIL) ? TAIL : total;
+                            if (carry > 0) memmove(outbuf, outbuf + total - carry, carry);
+                            if ((++chunks & 7) == 0) sceKernelDelayThread(1000);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    free(outbuf);
+    free(inbuf);
+    free(hdr);
+    sceIoClose(fd);
+    return count;
+}
+static int size_worker_thread(SceSize args, void *argp) {
+    (void)args; (void)argp;
+    int64_t total = sum_dir_bytes(s_sz_path, &s_sz_cancel);
+    if (!s_sz_cancel && (s_sz_apptype == 0 || s_sz_apptype == 1 || s_sz_apptype == 39) && s_sz_key[0]) {
+        const char *extra[6] = {
+            "ux0:/patch", "ux0:/addcont", "ux0:/rePatch", "ux0:/reAddcont",
+            "ux0:/user/00/savedata", "ux0:/data"
+        };
+        char p[512];
+        for (int i = 0; i < 6 && !s_sz_cancel; i++) {
+            snprintf(p, sizeof(p), "%s/%s", extra[i], s_sz_key);
+            if (strcmp(p, s_sz_path) != 0) total += sum_dir_bytes(p, &s_sz_cancel);
+        }
+        const char *alt_drv[4] = { "uma0:", "imc0:", "ur0:", "xmc0:" };
+        for (int d = 0; d < 4 && !s_sz_cancel; d++) {
+            size_t dl = strlen(alt_drv[d]);
+            if (strncmp(s_sz_path, alt_drv[d], dl) == 0) {
+                snprintf(p, sizeof(p), "%spatch/%s", alt_drv[d], s_sz_key);
+                if (strcmp(p, s_sz_path) != 0) total += sum_dir_bytes(p, &s_sz_cancel);
+                if (!s_sz_cancel) {
+                    snprintf(p, sizeof(p), "%saddcont/%s", alt_drv[d], s_sz_key);
+                    if (strcmp(p, s_sz_path) != 0) total += sum_dir_bytes(p, &s_sz_cancel);
+                }
+                break;
+            }
+        }
+        if (!s_sz_cancel && !is_retail_pcs_tid(s_sz_key) && strcmp(s_sz_key, "MODFLWC01") != 0) {
+            char eboot_p[544];
+            size_t pl = strlen(s_sz_path);
+            if (pl > 0 && (s_sz_path[pl - 1] == '/' || s_sz_path[pl - 1] == ':')) {
+                snprintf(eboot_p, sizeof(eboot_p), "%seboot.bin", s_sz_path);
+            } else {
+                snprintf(eboot_p, sizeof(eboot_p), "%s/eboot.bin", s_sz_path);
+            }
+            char ddirs[4][128];
+            int nd = find_eboot_data_dirs(eboot_p, ddirs, 4, &s_sz_cancel);
+            char ux0_tid_data[128];
+            snprintf(ux0_tid_data, sizeof(ux0_tid_data), "ux0:/data/%s", s_sz_key);
+            for (int i = 0; i < nd && !s_sz_cancel; i++) {
+                if (strcasecmp(ddirs[i], ux0_tid_data) == 0 || strcmp(ddirs[i], s_sz_path) == 0) continue;
+                total += sum_dir_bytes(ddirs[i], &s_sz_cancel);
+            }
+        }
+    }
+    s_sz_result = total;
+    s_sz_done = 1;
+    s_sz_running = 0;
+    return 0;
+}
+static void cancel_game_size_check(void) {
+    if (s_sz_running) {
+        s_sz_cancel = 1;
+        if (s_sz_thread >= 0) {
+            SceUInt timeout = 2000000;
+            sceKernelWaitThreadEnd(s_sz_thread, NULL, &timeout);
+        }
+    }
+    if (s_sz_thread >= 0) {
+        sceKernelDeleteThread(s_sz_thread);
+        s_sz_thread = -1;
+    }
+    s_sz_running = 0;
+    s_sz_done = 0;
+}
+static void start_game_size_check(const GameEntry *g) {
+    if (!det_has_size_btn(g)) return;
+    if (s_sz_running) {
+        if (strcmp(s_sz_key, g->name) == 0) return;
+        s_sz_cancel = 1;
+        if (s_sz_thread >= 0) {
+            SceUInt timeout = 2000000;
+            sceKernelWaitThreadEnd(s_sz_thread, NULL, &timeout);
+        }
+    }
+    if (s_sz_thread >= 0) {
+        sceKernelDeleteThread(s_sz_thread);
+        s_sz_thread = -1;
+    }
+    snprintf(s_sz_key, sizeof(s_sz_key), "%s", g->name);
+    snprintf(s_sz_path, sizeof(s_sz_path), "%s", g->game_path);
+    s_sz_apptype = g->app_type;
+    s_sz_cancel = 0;
+    s_sz_done = 0;
+    s_sz_result = 0;
+    s_sz_running = 1;
+    s_sz_thread = sceKernelCreateThread("mf_size_chk", size_worker_thread, 0x10000100 + 8, 0x10000, 0, 0, NULL);
+    if (s_sz_thread < 0) {
+        s_sz_running = 0;
+        return;
+    }
+    if (sceKernelStartThread(s_sz_thread, 0, NULL) < 0) {
+        sceKernelDeleteThread(s_sz_thread);
+        s_sz_thread = -1;
+        s_sz_running = 0;
+    }
+}
+static void poll_game_size_worker(const GameEntry *g) {
+    if (!s_sz_done) return;
+    s_sz_done = 0;
+    if (!s_sz_cancel && s_sz_result > 0) {
+        GameEntry tmp;
+        memset(&tmp, 0, sizeof(tmp));
+        snprintf(tmp.name, sizeof(tmp.name), "%s", s_sz_key);
+        cache_set_game_size(&tmp, s_sz_result);
+        if (g && strcmp(g->name, s_sz_key) == 0) {
+            cache_format_size(s_sz_result, s_cached_size, sizeof(s_cached_size));
+        }
+    }
+    if (s_sz_thread >= 0 && !s_sz_running) {
+        sceKernelWaitThreadEnd(s_sz_thread, NULL, NULL);
+        sceKernelDeleteThread(s_sz_thread);
+        s_sz_thread = -1;
+    }
+}
 typedef enum {
     M20_FAV = 0,
     M20_COMPAT,
@@ -136,17 +476,32 @@ static bool perform_uninstall_game(const GameEntry *g) {
     bool is_pkg = (strncmp(copy.game_path, "ux0:/app/", 9) == 0 ||
                    strncmp(copy.game_path, "ux0:/psm/", 9) == 0 ||
                    def_t == 0 || def_t == 1 || def_t == 39);
-    char prompt[384];
+    char prompt[512];
     if (is_pkg) {
+        char tid_chk[32] = "";
+        if (strncmp(copy.game_path, "ux0:/app/", 9) == 0 || strncmp(copy.game_path, "ux0:/psm/", 9) == 0) {
+            const char *s = copy.game_path + 9;
+            size_t j = 0;
+            while (s[j] && s[j] != '/' && j + 1 < sizeof(tid_chk)) { tid_chk[j] = s[j]; j++; }
+            tid_chk[j] = '\0';
+        }
+        if (strlen(tid_chk) != 9) snprintf(tid_chk, sizeof(tid_chk), "%s", copy.name);
+        char ep1[128], ep2[128];
+        SceIoStat st;
+        snprintf(ep1, sizeof(ep1), "ux0:/rePatch/%s", tid_chk);
+        snprintf(ep2, sizeof(ep2), "ux0:/data/%s", tid_chk);
+        bool has_extra = (def_t == 0 || sceIoGetstat(ep1, &st) >= 0 || sceIoGetstat(ep2, &st) >= 0);
         snprintf(prompt, sizeof(prompt),
-                 "Uninstall \"%s\"?\n\nThis will permanently remove the game from your PS Vita.",
-                 title);
+                 "Uninstall \"%s\"?\n\nThis will permanently remove the game from your PS Vita.%s",
+                 title,
+                 has_extra ? "\n\nNote: Extra files in ux0:/data/ or ux0:/rePatch/ must be removed in VitaShell." : "");
     } else {
         snprintf(prompt, sizeof(prompt),
                  "Remove \"%s\" from ModernFlow?\n\nYour ROM files will NOT be deleted.",
                  title);
     }
     if (!input_msg_confirm(prompt)) return false;
+    cancel_game_size_check();
     bool ok = false;
     int rc = 0;
     sys_lock_home_button();
@@ -176,6 +531,7 @@ static bool perform_uninstall_game(const GameEntry *g) {
         return false;
     }
     cache_remove_game_everywhere(&copy);
+    cache_remove_game_size(&copy);
     gback(0);
     char done[256];
     if (is_pkg) {
@@ -210,6 +566,7 @@ static const char *ovr_name(int ov_apptype) {
     return (lbl && lbl[0]) ? lbl : lang_get(LK_Default);
 }
 static void refresh_game_meta_cache(const GameEntry *g) {
+    poll_game_size_worker(g);
     if (!g) return;
     if (strcmp(s_cached_key, g->name) == 0) return;
     snprintf(s_cached_key, sizeof(s_cached_key), "%s", g->name);
@@ -226,17 +583,12 @@ static void refresh_game_meta_cache(const GameEntry *g) {
             if (v && v[0]) snprintf(s_cached_ver, sizeof(s_cached_ver), "%s", v);
         }
     }
-    if (!g->is_directory && g->game_path[0]) {
+    int64_t saved_sz = cache_get_game_size(g);
+    if (saved_sz > 0) {
+        cache_format_size(saved_sz, s_cached_size, sizeof(s_cached_size));
+    } else if (!g->is_directory && g->game_path[0]) {
         int64_t sz = sys_file_size(g->game_path);
-        if (sz > 0) {
-            if (sz >= 1024LL * 1024LL * 1024LL) {
-                snprintf(s_cached_size, sizeof(s_cached_size), "%.2f GB", (double)sz / (1024.0 * 1024.0 * 1024.0));
-            } else if (sz >= 1024LL * 1024LL) {
-                snprintf(s_cached_size, sizeof(s_cached_size), "%.1f MB", (double)sz / (1024.0 * 1024.0));
-            } else {
-                snprintf(s_cached_size, sizeof(s_cached_size), "%lld KB", (long long)(sz / 1024));
-            }
-        }
+        if (sz > 0) cache_format_size(sz, s_cached_size, sizeof(s_cached_size));
     }
     plugin_get_playtime(g->name, s_cached_pt, sizeof(s_cached_pt));
     for (int i = 0; i < g_app.recently_played.count; i++) {
@@ -352,6 +704,7 @@ static void gnav(int count, int vis) {
     if (s_gscroll < 0) s_gscroll = 0;
 }
 static void gback(int parent) {
+    if (parent == 0) cancel_game_size_check();
     audio_play_click();
     g_app.show_menu = parent;
     menus_game_reset(parent);
@@ -1307,8 +1660,6 @@ static void exec_m20_action(GameEntry *g, M20Action act, bool from_details_tab) 
             char out[256]; snprintf(out, sizeof(out), "%s", g->apptitle);
             if (input_ime_run(lang_get(LK_Rename), out, out, 128) && out[0]) {
                 cache_set_renamed_game(g, out);
-                cache_rebuild_all_and_favorites();
-                cache_rebuild_active_list();
             }
             break;
         }
@@ -2088,6 +2439,11 @@ static void dk_det_update(GameEntry *g) {
     int nt = det_build_tabs(g, tabs);
     if (s_dk_tab >= nt) s_dk_tab = 0;
     const char *tabname = tabs[s_dk_tab];
+    bool has_sz = det_has_size_btn(g);
+    if (strcmp(tabname, "INFO") == 0) {
+        if (!has_sz) s_dk_art_row = 0;
+        else if (s_dk_art_row > 1) s_dk_art_row = 1;
+    }
     bool has_content = true;
     M20Row opt_rows[12];
     int opt_cnt = 0;
@@ -2155,7 +2511,8 @@ static void dk_det_update(GameEntry *g) {
         } else {
             if (strcmp(tabname, "INFO") == 0) {
                 if (dy < 0) s_dk_zone = 1;
-                else if (dx < 0) { s_dk_zone = 0; s_dk_act_col = 0; }
+                else if (dx > 0 && has_sz && s_dk_art_row == 0) s_dk_art_row = 1;
+                else if (dx < 0 && s_dk_art_row == 1) s_dk_art_row = 0;
             } else {
                 int max_cr = cores_get_system_id_for_apptype(g->app_type) ? 2 : 1;
                 if (dy < 0) { if (s_dk_art_row > 0) s_dk_art_row--; else s_dk_zone = 1; }
@@ -2233,7 +2590,8 @@ static void dk_det_update(GameEntry *g) {
                 }
             } else if (s_dk_zone == 2) {
                 if (strcmp(tabname, "INFO") == 0) {
-                    if (lr < 0) { s_dk_zone = 0; s_dk_act_col = 0; audio_play_click(); }
+                    if (lr > 0 && has_sz && s_dk_art_row == 0) { s_dk_art_row = 1; audio_play_click(); }
+                    else if (lr < 0 && s_dk_art_row == 1) { s_dk_art_row = 0; audio_play_click(); }
                 } else if (strcmp(tabname, "ARTWORK") == 0) {
                     if (lr < 0 && (s_dk_art_row & 1) == 0) { s_dk_zone = 0; s_dk_act_col = 0; audio_play_click(); }
                     else { int alt = s_dk_art_row ^ 1; if (alt < 7) { s_dk_art_row = alt; audio_play_click(); } }
@@ -2255,6 +2613,9 @@ static void dk_det_update(GameEntry *g) {
                 if (s_dk_zone == 2 && strcmp(tabs[s_dk_tab], "INFO") == 0) s_dk_zone = 1;
                 s_dk_art_row = 0; s_dk_opt_row = 0;
                 audio_play_deck_tab();
+            } else if (s_dk_zone == 2 && strcmp(tabname, "INFO") == 0 && has_sz) {
+                int nxt = (lr > 0) ? 1 : 0;
+                if (nxt != s_dk_art_row) { s_dk_art_row = nxt; audio_play_click(); }
             } else if (s_dk_zone == 2 && strcmp(tabname, "ARTWORK") == 0) {
                 int alt = s_dk_art_row ^ 1;
                 if (alt < 7) { s_dk_art_row = alt; audio_play_click(); }
@@ -2286,7 +2647,8 @@ static void dk_det_update(GameEntry *g) {
         } else if (s_dk_zone == 2) {
             audio_play_click();
             if (strcmp(tabname, "INFO") == 0) {
-                config_show_info_toggle(focused_game_mut());
+                if (has_sz && s_dk_art_row == 1) start_game_size_check(g);
+                else config_show_info_toggle(focused_game_mut());
                 return;
             } else if (strcmp(tabname, "ARTWORK") == 0) {
                 if (is_cart) {
@@ -2377,9 +2739,16 @@ static void dk_det_update(GameEntry *g) {
             float iy = is_cart ? 446.0f : (is_flix ? (pan_y + 368.0f) : 444.0f);
             float iw = is_cart ? 478.0f : (is_flix ? k_flix_pw : 528.0f);
             float ih = is_cart ? 28.0f : 34.0f;
-            if (tx >= ix && tx <= ix + iw && ty >= iy && ty <= iy + ih) {
-                s_dk_zone = 2; s_dk_art_row = 0; audio_play_click();
-                config_show_info_toggle(focused_game_mut());
+            const float sz_gap = 8.0f, sz_w = 122.0f;
+            float info_w = has_sz ? (iw - sz_w - sz_gap) : iw;
+            if (ty >= iy && ty <= iy + ih) {
+                if (tx >= ix && tx <= ix + info_w) {
+                    s_dk_zone = 2; s_dk_art_row = 0; audio_play_click();
+                    config_show_info_toggle(focused_game_mut());
+                } else if (has_sz && tx >= ix + iw - sz_w && tx <= ix + iw) {
+                    s_dk_zone = 2; s_dk_art_row = 1; audio_play_click();
+                    start_game_size_check(g);
+                }
             }
         } else if (strcmp(tabname, "ARTWORK") == 0) {
             static const int dk_kinds[6] = { -1, 0, 4, 3, 1, 2 };
@@ -2737,13 +3106,26 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
             }
             {
                 float ty = 446.0f, th = 28.0f;
-                bool sel = (zone == 2);
-                ct_btn(dx, ty, dw_desc, th, false, 0);
-                if (sel) ct_glide(dx, ty, dw_desc, th, ct_pal.pill_bg);
-                unsigned int fg = sel ? ct_pal.pill_text : ct_pal.ink_primary;
-                gfx_draw_text(dx + 14.0f, GFX_TEXT_MID(ty + th * 0.5f, 15), 15, fg, "Show Info in Main Screen");
+                bool has_sz = det_has_size_btn(g);
+                const float sz_gap = 8.0f, sz_w = 122.0f;
+                float info_w = has_sz ? (dw_desc - sz_w - sz_gap) : dw_desc;
+                bool sel0 = (zone == 2 && (!has_sz || s_dk_art_row == 0));
+                bool sel1 = (zone == 2 && has_sz && s_dk_art_row == 1);
+                ct_btn(dx, ty, info_w, th, false, 0);
+                if (has_sz) ct_btn(dx + dw_desc - sz_w, ty, sz_w, th, false, 0);
+                if (sel0) ct_glide(dx, ty, info_w, th, ct_pal.pill_bg);
+                else if (sel1) ct_glide(dx + dw_desc - sz_w, ty, sz_w, th, ct_pal.pill_bg);
+                unsigned int fg0 = sel0 ? ct_pal.pill_text : ct_pal.ink_primary;
                 const char *val = config_show_info_get(focused_game_mut()) ? "On" : "Off";
-                det_value(dx + 14.0f + (float)gfx_text_width("Show Info in Main Screen", 15) + 16.0f, dx + dw_desc - 14.0f, GFX_TEXT_MID(ty + th * 0.5f, 15), 15, fg, val);
+                float val_w = (float)gfx_text_width(val, 15);
+                char ilbl[64];
+                gfx_fit_text(ilbl, sizeof(ilbl), "Show Info in Main Screen", 15, info_w - val_w - 40.0f);
+                gfx_draw_text(dx + 14.0f, GFX_TEXT_MID(ty + th * 0.5f, 15), 15, fg0, ilbl);
+                det_value(dx + 14.0f + (float)gfx_text_width(ilbl, 15) + 12.0f, dx + info_w - 14.0f, GFX_TEXT_MID(ty + th * 0.5f, 15), 15, fg0, val);
+                if (has_sz) {
+                    unsigned int fg1 = sel1 ? ct_pal.pill_text : ct_pal.ink_primary;
+                    gfx_draw_text_center(dx + dw_desc - sz_w * 0.5f, GFX_TEXT_MID(ty + th * 0.5f, 15), 15, fg1, det_size_btn_label(g));
+                }
             }
         } else if (is_flix) {
             float dx = pan_x, dy = pan_y + 134.0f, dw_desc = k_flix_pw;
@@ -2763,12 +3145,25 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
             }
             {
                 float ty = pan_y + 368.0f, th = 34.0f;
-                bool sel = (zone == 2);
-                if (sel) ui_ps5_round_rect(pan_x - 2.0f, ty - 2.0f, pan_x + k_flix_pw + 2.0f, ty + th + 2.0f, 8, ui_steam_accent(255));
-                ui_ps5_round_rect(pan_x, ty, pan_x + k_flix_pw, ty + th, 6, sel ? gfx_rgba(40, 44, 56, 255) : gfx_rgba(26, 28, 36, 255));
-                gfx_draw_text(pan_x + 14.0f, ty + 7.0f, 16, gfx_rgba(244, 246, 250, 255), "Show Info in Main Screen");
+                bool has_sz = det_has_size_btn(g);
+                const float sz_gap = 8.0f, sz_w = 122.0f;
+                float info_w = has_sz ? (k_flix_pw - sz_w - sz_gap) : k_flix_pw;
+                bool sel0 = (zone == 2 && (!has_sz || s_dk_art_row == 0));
+                bool sel1 = (zone == 2 && has_sz && s_dk_art_row == 1);
+                if (sel0) ui_ps5_round_rect(pan_x - 2.0f, ty - 2.0f, pan_x + info_w + 2.0f, ty + th + 2.0f, 8, ui_steam_accent(255));
+                ui_ps5_round_rect(pan_x, ty, pan_x + info_w, ty + th, 6, sel0 ? gfx_rgba(40, 44, 56, 255) : gfx_rgba(26, 28, 36, 255));
                 const char *val = config_show_info_get(focused_game_mut()) ? "On" : "Off";
-                det_value(pan_x + 14.0f + (float)gfx_text_width("Show Info in Main Screen", 16) + 16.0f, pan_x + k_flix_pw - 14.0f, ty + 7.0f, 16, gfx_rgba(244, 246, 250, 255), val);
+                float val_w = (float)gfx_text_width(val, 16);
+                char ilbl[64];
+                gfx_fit_text(ilbl, sizeof(ilbl), "Show Info in Main Screen", 16, info_w - val_w - 40.0f);
+                gfx_draw_text(pan_x + 14.0f, ty + 7.0f, 16, gfx_rgba(244, 246, 250, 255), ilbl);
+                det_value(pan_x + 14.0f + (float)gfx_text_width(ilbl, 16) + 12.0f, pan_x + info_w - 14.0f, ty + 7.0f, 16, gfx_rgba(244, 246, 250, 255), val);
+                if (has_sz) {
+                    float sx = pan_x + k_flix_pw - sz_w;
+                    if (sel1) ui_ps5_round_rect(sx - 2.0f, ty - 2.0f, sx + sz_w + 2.0f, ty + th + 2.0f, 8, ui_steam_accent(255));
+                    ui_ps5_round_rect(sx, ty, sx + sz_w, ty + th, 6, sel1 ? gfx_rgba(40, 44, 56, 255) : gfx_rgba(26, 28, 36, 255));
+                    gfx_draw_text_center(sx + sz_w * 0.5f, ty + 7.0f, 16, gfx_rgba(244, 246, 250, 255), det_size_btn_label(g));
+                }
             }
         } else {
             float dx = 80.0f, dy = 306.0f, dw_desc = 528.0f;
@@ -2781,13 +3176,27 @@ static void dk_det_draw(GameEntry *g, bool inactive) {
             }
             {
                 float ty = 444.0f, th = 34.0f;
-                bool sel = (zone == 2);
-                if (sel) ui_ps5_round_rect(dx - 2.0f, ty - 2.0f, dx + dw_desc + 2.0f, ty + th + 2.0f, 8, gfx_rgba(255, 255, 255, 255));
-                ui_ps5_round_rect(dx, ty, dx + dw_desc, ty + th, 6, sel ? gfx_rgba(228, 232, 240, 255) : gfx_rgba(61, 68, 80, 255));
-                unsigned int fg = sel ? gfx_rgba(16, 22, 30, 255) : gfx_rgba(244, 246, 250, 255);
-                gfx_draw_text(dx + 14.0f, ty + 8.0f, 16, fg, "Show Info in Main Screen");
+                bool has_sz = det_has_size_btn(g);
+                const float sz_gap = 8.0f, sz_w = 122.0f;
+                float info_w = has_sz ? (dw_desc - sz_w - sz_gap) : dw_desc;
+                bool sel0 = (zone == 2 && (!has_sz || s_dk_art_row == 0));
+                bool sel1 = (zone == 2 && has_sz && s_dk_art_row == 1);
+                if (sel0) ui_ps5_round_rect(dx - 2.0f, ty - 2.0f, dx + info_w + 2.0f, ty + th + 2.0f, 8, gfx_rgba(255, 255, 255, 255));
+                ui_ps5_round_rect(dx, ty, dx + info_w, ty + th, 6, sel0 ? gfx_rgba(228, 232, 240, 255) : gfx_rgba(61, 68, 80, 255));
+                unsigned int fg0 = sel0 ? gfx_rgba(16, 22, 30, 255) : gfx_rgba(244, 246, 250, 255);
                 const char *val = config_show_info_get(focused_game_mut()) ? "On" : "Off";
-                det_value(dx + 14.0f + (float)gfx_text_width("Show Info in Main Screen", 16) + 16.0f, dx + dw_desc - 14.0f, ty + 8.0f, 16, fg, val);
+                float val_w = (float)gfx_text_width(val, 16);
+                char ilbl[64];
+                gfx_fit_text(ilbl, sizeof(ilbl), "Show Info in Main Screen", 16, info_w - val_w - 40.0f);
+                gfx_draw_text(dx + 14.0f, ty + 8.0f, 16, fg0, ilbl);
+                det_value(dx + 14.0f + (float)gfx_text_width(ilbl, 16) + 12.0f, dx + info_w - 14.0f, ty + 8.0f, 16, fg0, val);
+                if (has_sz) {
+                    float sx = dx + dw_desc - sz_w;
+                    if (sel1) ui_ps5_round_rect(sx - 2.0f, ty - 2.0f, sx + sz_w + 2.0f, ty + th + 2.0f, 8, gfx_rgba(255, 255, 255, 255));
+                    ui_ps5_round_rect(sx, ty, sx + sz_w, ty + th, 6, sel1 ? gfx_rgba(228, 232, 240, 255) : gfx_rgba(61, 68, 80, 255));
+                    unsigned int fg1 = sel1 ? gfx_rgba(16, 22, 30, 255) : gfx_rgba(244, 246, 250, 255);
+                    gfx_draw_text_center(sx + sz_w * 0.5f, ty + 8.0f, 16, fg1, det_size_btn_label(g));
+                }
             }
             gfx_fill_rect(622.0f, 308.0f, 1.0f, 166.0f, gfx_rgba(255, 255, 255, 26));
             for (int i = 0; i < nr; i++) {
@@ -3139,12 +3548,18 @@ static void ps5_det_update(GameEntry *g) {
     int opt_cnt = 0;
     build_m20_rows(g, opt_rows, &opt_cnt);
     const int opt_vis = 6;
+    bool has_sz = det_has_size_btn(g);
     int tab_row_cnt = (strcmp(tabname, "INFO") == 0) ? 1
                     : ((strcmp(tabname, "ARTWORK") == 0) ? 7
                     : ((strcmp(tabname, "CATEGORY") == 0) ? (cores_get_system_id_for_apptype(g->app_type) ? 3 : 2)
                     : ((strcmp(tabname, "OPTIONS") == 0) ? opt_cnt : 0)));
     if (tab_row_cnt == 0 && s_ps_zone == 2) s_ps_zone = 1;
-    if (tab_row_cnt > 0 && s_ps_tab_row >= tab_row_cnt) s_ps_tab_row = tab_row_cnt - 1;
+    if (strcmp(tabname, "INFO") == 0) {
+        if (!has_sz) s_ps_tab_row = 0;
+        else if (s_ps_tab_row > 1) s_ps_tab_row = 1;
+    } else if (tab_row_cnt > 0 && s_ps_tab_row >= tab_row_cnt) {
+        s_ps_tab_row = tab_row_cnt - 1;
+    }
     if (s_ps_tab_row < 0) s_ps_tab_row = 0;
     if (strcmp(tabname, "OPTIONS") == 0) {
         if (s_ps_tab_row < s_ps_opt_scroll) s_ps_opt_scroll = s_ps_tab_row;
@@ -3202,7 +3617,8 @@ static void ps5_det_update(GameEntry *g) {
             s_ps_zone = 3;
             audio_play_click();
         } else if (s_ps_zone == 2) {
-            if (s_ps_tab_row > 0) s_ps_tab_row--;
+            if (strcmp(tabname, "INFO") == 0) s_ps_zone = 1;
+            else if (s_ps_tab_row > 0) s_ps_tab_row--;
             else s_ps_zone = 1;
             audio_play_click();
         }
@@ -3232,6 +3648,9 @@ static void ps5_det_update(GameEntry *g) {
             s_ps_tab++;
             s_ps_tab_row = 0; s_ps_opt_scroll = 0;
             audio_play_click();
+        } else if (s_ps_zone == 2 && strcmp(tabname, "INFO") == 0 && has_sz && s_ps_tab_row == 0) {
+            s_ps_tab_row = 1;
+            audio_play_click();
         }
     } else if (input_repeated(SCE_CTRL_LEFT)) {
         if (s_ps_zone == 1) {
@@ -3242,6 +3661,11 @@ static void ps5_det_update(GameEntry *g) {
                 s_ps_zone = 0;
             }
             audio_play_click();
+        } else if (s_ps_zone == 2 && strcmp(tabname, "INFO") == 0) {
+            if (s_ps_tab_row == 1) {
+                s_ps_tab_row = 0;
+                audio_play_click();
+            }
         } else if (s_ps_zone == 2 || s_ps_zone == 3) {
             s_ps_zone = 0;
             audio_play_click();
@@ -3266,7 +3690,8 @@ static void ps5_det_update(GameEntry *g) {
         } else if (s_ps_zone == 2) {
             audio_play_click();
             if (strcmp(tabname, "INFO") == 0) {
-                config_show_info_toggle(focused_game_mut());
+                if (has_sz && s_ps_tab_row == 1) start_game_size_check(g);
+                else config_show_info_toggle(focused_game_mut());
                 return;
             } else if (strcmp(tabname, "ARTWORK") == 0) {
                 static const int ps_kinds[6] = { -1, 0, 4, 3, 1, 2 };
@@ -3317,9 +3742,18 @@ static void ps5_det_update(GameEntry *g) {
         } else if (strcmp(tabname, "INFO") == 0) {
             float iy = xs ? 424.0f : (nsw ? 432.0f : 436.0f);
             float ih = xs ? 36.0f : 34.0f;
-            if (tx >= main_x + 14.0f && tx <= main_x + main_w - 14.0f && ty >= iy && ty <= iy + ih) {
-                s_ps_zone = 2; s_ps_tab_row = 0; audio_play_click();
-                config_show_info_toggle(focused_game_mut());
+            float pad = xs ? 12.0f : (nsw ? 14.0f : 16.0f);
+            float bx0 = main_x + pad, total_w = main_w - pad * 2.0f;
+            const float sz_gap = 8.0f, sz_w = 122.0f;
+            float info_w = has_sz ? (total_w - sz_w - sz_gap) : total_w;
+            if (ty >= iy && ty <= iy + ih) {
+                if (tx >= bx0 && tx <= bx0 + info_w) {
+                    s_ps_zone = 2; s_ps_tab_row = 0; audio_play_click();
+                    config_show_info_toggle(focused_game_mut());
+                } else if (has_sz && tx >= bx0 + total_w - sz_w && tx <= bx0 + total_w) {
+                    s_ps_zone = 2; s_ps_tab_row = 1; audio_play_click();
+                    start_game_size_check(g);
+                }
             }
         } else if (strcmp(tabname, "ARTWORK") == 0 && tx >= main_x && tx <= main_x + main_w &&
                    ty >= tab_row_y0 && ty <= tab_row_y0 + 7.0f * art_rh) {
@@ -3543,12 +3977,26 @@ static void nsw_det_draw(GameEntry *g, bool inactive) {
         }
         {
             float iy = 432.0f, ih = 34.0f;
-            bool sel = (zone == 2);
-            if (sel) nsw_row_sel(main_x + 14.0f, iy, main_x + main_w - 14.0f, iy + ih, hl);
-            else gfx_fill_rect(main_x + 14.0f, iy, main_w - 28.0f, ih, gfx_rgba(255, 255, 255, 14));
-            gfx_draw_text(main_x + 26.0f, iy + 7.0f, 16, sel ? white : muted, "Show Info in Main Screen");
+            bool has_sz = det_has_size_btn(g);
+            float bx0 = main_x + 14.0f, total_w = main_w - 28.0f;
+            const float sz_gap = 8.0f, sz_w = 122.0f;
+            float info_w = has_sz ? (total_w - sz_w - sz_gap) : total_w;
+            bool sel0 = (zone == 2 && (!has_sz || s_ps_tab_row == 0));
+            bool sel1 = (zone == 2 && has_sz && s_ps_tab_row == 1);
+            if (sel0) nsw_row_sel(bx0, iy, bx0 + info_w, iy + ih, hl);
+            else gfx_fill_rect(bx0, iy, info_w, ih, gfx_rgba(255, 255, 255, 14));
             const char *val = config_show_info_get(focused_game_mut()) ? "On" : "Off";
-            det_value(main_x + 26.0f + (float)gfx_text_width("Show Info in Main Screen", 16) + 16.0f, main_x + main_w - 28.0f, iy + 7.0f, 16, white, val);
+            float val_w = (float)gfx_text_width(val, 16);
+            char ilbl[64];
+            gfx_fit_text(ilbl, sizeof(ilbl), "Show Info in Main Screen", 16, info_w - val_w - 40.0f);
+            gfx_draw_text(main_x + 26.0f, iy + 7.0f, 16, sel0 ? white : muted, ilbl);
+            det_value(main_x + 26.0f + (float)gfx_text_width(ilbl, 16) + 12.0f, bx0 + info_w - 14.0f, iy + 7.0f, 16, white, val);
+            if (has_sz) {
+                float sx = bx0 + total_w - sz_w;
+                if (sel1) nsw_row_sel(sx, iy, sx + sz_w, iy + ih, hl);
+                else gfx_fill_rect(sx, iy, sz_w, ih, gfx_rgba(255, 255, 255, 14));
+                gfx_draw_text_center(sx + sz_w * 0.5f, iy + 7.0f, 16, sel1 ? white : muted, det_size_btn_label(g));
+            }
         }
     } else if (strcmp(tabname, "ARTWORK") == 0) {
         const char *base_a = (s_det_imgcat == 0) ? "All"
@@ -3850,12 +4298,27 @@ static void xish_det_draw(GameEntry *g, bool inactive) {
             gfx_draw_text(vx0, dy, 16, dim, dst == GDESC_LOADING ? lang_get(LK_Loading_description) : lang_get(LK_No_description));
         {
             float iy = 424.0f, ih = 36.0f;
-            bool sel = (zone == 2);
-            if (sel) nsw_row_sel(main_x + 12.0f, iy + 1.0f, main_x + main_w - 12.0f, iy + ih - 2.0f, hl);
-            else gfx_fill_rect(main_x + 18.0f, iy, main_w - 36.0f, 1.0f, line);
-            gfx_draw_text(main_x + 28.0f, iy + 9.0f, 16, sel ? white : muted, "Show Info in Main Screen");
+            bool has_sz = det_has_size_btn(g);
+            float bx0 = main_x + 12.0f, total_w = main_w - 24.0f;
+            const float sz_gap = 8.0f, sz_w = 122.0f;
+            float info_w = has_sz ? (total_w - sz_w - sz_gap) : total_w;
+            bool sel0 = (zone == 2 && (!has_sz || s_ps_tab_row == 0));
+            bool sel1 = (zone == 2 && has_sz && s_ps_tab_row == 1);
+            if (!sel0 && !sel1) gfx_fill_rect(main_x + 18.0f, iy, main_w - 36.0f, 1.0f, line);
+            if (sel0) nsw_row_sel(bx0, iy + 1.0f, bx0 + info_w, iy + ih - 2.0f, hl);
+            else if (has_sz) gfx_fill_rect(bx0, iy + 1.0f, info_w, ih - 3.0f, gfx_rgba(255, 255, 255, 12));
             const char *val = config_show_info_get(focused_game_mut()) ? "On" : "Off";
-            det_value(main_x + 28.0f + (float)gfx_text_width("Show Info in Main Screen", 16) + 16.0f, main_x + main_w - 28.0f, iy + 9.0f, 16, white, val);
+            float val_w = (float)gfx_text_width(val, 16);
+            char ilbl[64];
+            gfx_fit_text(ilbl, sizeof(ilbl), "Show Info in Main Screen", 16, info_w - val_w - 42.0f);
+            gfx_draw_text(main_x + 28.0f, iy + 9.0f, 16, sel0 ? white : muted, ilbl);
+            det_value(main_x + 28.0f + (float)gfx_text_width(ilbl, 16) + 12.0f, bx0 + info_w - 14.0f, iy + 9.0f, 16, white, val);
+            if (has_sz) {
+                float sx = bx0 + total_w - sz_w;
+                if (sel1) nsw_row_sel(sx, iy + 1.0f, sx + sz_w, iy + ih - 2.0f, hl);
+                else gfx_fill_rect(sx, iy + 1.0f, sz_w, ih - 3.0f, gfx_rgba(255, 255, 255, 12));
+                gfx_draw_text_center(sx + sz_w * 0.5f, iy + 9.0f, 16, sel1 ? white : muted, det_size_btn_label(g));
+            }
         }
     } else if (strcmp(tabname, "ARTWORK") == 0) {
         const char *base_a = (s_det_imgcat == 0) ? "All"
@@ -4212,15 +4675,35 @@ static void ps5_det_draw(GameEntry *g, bool inactive) {
         }
         {
             float iy = panel_y1 - 44.0f, ih = 34.0f;
-            bool sel = (zone == 2);
-            if (sel) {
-                draw_ps5_row_pill(main_x + 16.0f, iy, main_x + main_w - 16.0f, iy + ih);
-            } else {
+            bool has_sz = det_has_size_btn(g);
+            float bx0 = main_x + 16.0f, total_w = main_w - 32.0f;
+            const float sz_gap = 8.0f, sz_w = 122.0f;
+            float info_w = has_sz ? (total_w - sz_w - sz_gap) : total_w;
+            bool sel0 = (zone == 2 && (!has_sz || s_ps_tab_row == 0));
+            bool sel1 = (zone == 2 && has_sz && s_ps_tab_row == 1);
+            if (!sel0 && !sel1) {
                 gfx_fill_rect(main_x + 22.0f, iy - 4.0f, main_w - 44.0f, 1.0f, gfx_rgba(255, 255, 255, 24));
             }
-            gfx_draw_text(main_x + 30.0f, iy + 7.0f, 16, sel ? white : muted, "Show Info in Main Screen");
+            if (sel0) {
+                draw_ps5_row_pill(bx0, iy, bx0 + info_w, iy + ih);
+            } else if (has_sz) {
+                ui_ps5_round_rect(bx0, iy, bx0 + info_w, iy + ih, det_r(8), gfx_rgba(255, 255, 255, 14));
+            }
             const char *val = config_show_info_get(focused_game_mut()) ? "On" : "Off";
-            det_value(main_x + 30.0f + (float)gfx_text_width("Show Info in Main Screen", 16) + 16.0f, main_x + main_w - 30.0f, iy + 7.0f, 16, white, val);
+            float val_w = (float)gfx_text_width(val, 16);
+            char ilbl[64];
+            gfx_fit_text(ilbl, sizeof(ilbl), "Show Info in Main Screen", 16, info_w - val_w - 40.0f);
+            gfx_draw_text(main_x + 30.0f, iy + 7.0f, 16, sel0 ? white : muted, ilbl);
+            det_value(main_x + 30.0f + (float)gfx_text_width(ilbl, 16) + 12.0f, bx0 + info_w - 14.0f, iy + 7.0f, 16, white, val);
+            if (has_sz) {
+                float sx = bx0 + total_w - sz_w;
+                if (sel1) {
+                    draw_ps5_row_pill(sx, iy, sx + sz_w, iy + ih);
+                } else {
+                    ui_ps5_round_rect(sx, iy, sx + sz_w, iy + ih, det_r(8), gfx_rgba(255, 255, 255, 14));
+                }
+                gfx_draw_text_center(sx + sz_w * 0.5f, iy + 7.0f, 16, sel1 ? white : muted, det_size_btn_label(g));
+            }
         }
     } else if (strcmp(tabname, "ARTWORK") == 0) {
         const char *base_a = (s_det_imgcat == 0) ? "All"

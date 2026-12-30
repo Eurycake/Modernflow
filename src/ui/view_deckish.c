@@ -211,6 +211,12 @@ static void steam_step_tab(int dir) {
 }
 static const char *dk_cached_size(const GameEntry *g) {
     if (!g) return "-";
+    int64_t saved = cache_get_game_size(g);
+    if (saved > 0) {
+        cache_format_size(saved, s_dk_size_str, sizeof(s_dk_size_str));
+        snprintf(s_dk_size_path, sizeof(s_dk_size_path), "%s", g->game_path);
+        return s_dk_size_str;
+    }
     if (s_dk_size_path[0] && strcmp(s_dk_size_path, g->game_path) == 0) return s_dk_size_str;
     if (g_ui.settle < 25) return "...";
     snprintf(s_dk_size_path, sizeof(s_dk_size_path), "%s", g->game_path);

@@ -4,9 +4,9 @@
 
 Written in native C (not a Lua fork) and inspired by **RetroFlow Launcher** and **HexFlow Launcher**. If you like RetroFlow's functionality but want a modern look and feel, ModernFlow is for you. Built to stay fast and responsive even with large 3,000+ game libraries thanks to sharded DXT1 caching, saved artwork path indexing, and background asset loading.
 
-- Version: v0.6.7
+- Version: v0.6.8
 - Title ID: `MODFLWC01`
-- App version in the VPK: `00.67`
+- App version in the VPK: `00.68`
 - Language: C, built with VitaSDK
 
 ## Highlights
@@ -39,13 +39,12 @@ Written in native C (not a Lua fork) and inspired by **RetroFlow Launcher** and 
 
 You can change the view, the theme, the cover shape, the background, and the plugins in the settings menu.
 
-## Changes in v0.6.7
+## Changes in v0.6.8
 
-- **Theme-native menus:** Popups, pickers, keyboard, phone QR, and PIN keypad now match each theme with consistent spacing, smoother open/glide animations, and proper PSish checkboxes.
-- **PSP / PS1 & `ur0:` (Issue #15):** `EBOOT.PBP` title/disc ID scanning, automatic disc ID migration, fixed PBP icon offsets, duplicate/non-game PBP filtering, `ur0:` in Drive Select, and non-ROM/arcade media folder filtering.
-- **HexFlow & bulk downloads:** Matched ROM stems against the cached HexFlow index for arcade systems (FBA 2012, MAME 2003 Plus, MAME 2000, Neo Geo, with Neo Geo fallback for FBA), and added a 3-second auto-continue timer on bulk download errors.
-- **Performance:** Vertical grid fast-scroll gating, skipped hidden Flixish background behind grid, playtime/size settle caching, cached dropdown widths/tabs/plugin/PIN state, and dirty-only crop saves.
-- **Fixes:** RetroFlow import (collections, renames, `rom_directories.lua`, batched writes), favorites heart tap & 11 FPS drop, unselected "Start Download" highlight, plugin conflicts, ReBOX error reporting, touch hitboxes, X/O swap hint states, and Cartridge crop "Square" target.
+- Added an on-demand **Check Size** button in Game Details > Info for Vita apps and folder-based games (async, saved to `game_sizes.dat`).
+- Fixed game renaming freezing/stuttering and losing assigned artwork. Renames only change display title and sort order in place; original identifiers stay linked to artwork, downloads, and RetroFlow import.
+- Kept original title and rename entries in sync on category overrides, with a cross-system guard in `cache_original_title()`.
+- Updated Sega Game Gear cartridge cutout and plastic mask to follow the molded top corners.
 
 See `CHANGELOG.md` for full details and previous releases.
 

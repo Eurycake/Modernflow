@@ -234,8 +234,10 @@ static bool rf_find_in_root(const char *root, const GameEntry *g, char *out, siz
     if (g->app_type >= 0 && g->app_type <= 3) subs[nsub++] = "";
     if (nsub == 0) return false;
 
-    char san_title[256], stem[256], alt_id[32];
-    rf_sanitize(g->apptitle[0] ? g->apptitle : g->name, san_title, sizeof(san_title));
+    char san_title[256], san_cur[256], stem[256], alt_id[32];
+    rf_sanitize(cache_art_title(g), san_title, sizeof(san_title));
+    san_cur[0] = '\0';
+    if (g->apptitle[0]) rf_sanitize(g->apptitle, san_cur, sizeof(san_cur));
     stem[0] = '\0';
     if (g->game_path[0]) {
         const char *slash = strrchr(g->game_path, '/');
@@ -260,11 +262,11 @@ static bool rf_find_in_root(const char *root, const GameEntry *g, char *out, siz
         }
     }
 
-    const char *cands[5] = { g->name, san_title, g->name_title_search, stem, alt_id };
+    const char *cands[6] = { g->name, san_title, g->name_title_search, stem, alt_id, san_cur };
     static const char *const exts[2] = { ".png", ".jpg" };
     char probe[512];
     for (int s = 0; s < nsub; s++) {
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 6; i++) {
             if (rf_cand_dup(cands, i)) continue;
             for (int e = 0; e < 2; e++) {
                 if (subs[s][0]) snprintf(probe, sizeof(probe), "%s/%s/%s%s", root, subs[s], cands[i], exts[e]);
@@ -291,7 +293,7 @@ bool ra_find_local_thumb(const GameEntry *g, bool is_snap, char *out, size_t max
     if (!sd || !sd->cover_folder || !sd->cover_folder[0]) return false;
 
     char san_title[256], san_search[256], san_stem[256];
-    rf_sanitize(g->apptitle[0] ? g->apptitle : g->name, san_title, sizeof(san_title));
+    rf_sanitize(cache_art_title(g), san_title, sizeof(san_title));
     rf_sanitize(g->name_title_search, san_search, sizeof(san_search));
     san_stem[0] = '\0';
     if (g->game_path[0]) {
@@ -774,7 +776,7 @@ int rf_copy_art_to_modernflow(void) {
         snprintf(msg, sizeof(msg), "Copying RetroFlow art (%d/%d): %s", i + 1, total, g->apptitle);
         ui_render_scan_progress(i + 1, total, msg);
         char src[512], dst[512], san[256];
-        rf_sanitize(g->apptitle[0] ? g->apptitle : g->name, san, sizeof(san));
+        rf_sanitize(cache_art_title(g), san, sizeof(san));
         if (!san[0]) snprintf(san, sizeof(san), "%s", g->name);
         if (g->cover_path_local[0] && rf_find_cover(g, src, sizeof(src))) {
             const char *ext = strrchr(src, '.');

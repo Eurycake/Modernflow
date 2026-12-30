@@ -164,13 +164,14 @@ void scanner_resolve_artwork_paths(GameEntry *g) {
     snprintf(g->cover_path_online,sizeof(g->cover_path_online),"%s", sd->online_cover_url ? sd->online_cover_url : "");
     snprintf(g->snap_path_online, sizeof(g->snap_path_online), "%s", sd->online_snap_url ? sd->online_snap_url : "");
     char san_title[256], alt_id[32];
-    sanitize_art_name(g->apptitle, san_title, sizeof(san_title));
+    const char *art_t = cache_art_title(g);
+    sanitize_art_name(art_t, san_title, sizeof(san_title));
     alt_id[0] = '\0';
     if (g->app_type == 2 || g->app_type == 3) {
         psp_id_variant(g->name, alt_id, sizeof(alt_id));
     }
     const char *cands[5] = {
-        g->apptitle,
+        art_t,
         san_title,
         g->name_title_search,
         g->name,

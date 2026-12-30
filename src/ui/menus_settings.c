@@ -664,7 +664,7 @@ static const char *k_bak_files[] = {
     "favorites.dat", "overrides.dat", "art_sources.dat", "cart_colors.dat",
     "cart_crops.dat", "collections.lua", "hidden_categories.lua",
     "hidden_collections.lua", "hidden_games.lua", "info_hidden.dat",
-    "nsw_pins.txt", "original_titles.dat", "renamed_games.lua",
+    "nsw_pins.txt", "original_titles.dat", "renamed_games.lua", "game_sizes.dat",
     "adrenaline_overrides.dat", "recently_played.lua", "steamgriddb_key.txt",
     "rom_directories.lua", "Emulator cores global.lua", "Emulator cores override.lua"
 };

@@ -188,10 +188,114 @@ static OrigTitle *s_orig = NULL;
 static int s_orig_n = 0, s_orig_cap = 0;
 #define ORIG_FILE MF_DATA_DIR "/original_titles.dat"
 const char *cache_original_title(const GameEntry *g) {
+    if (!g) return NULL;
     for (int i = 0; i < s_orig_n; i++) {
         if (s_orig[i].app_type == g->app_type && strcmp(s_orig[i].name, g->name) == 0) return s_orig[i].title;
     }
+    if (g->app_type_default != g->app_type) {
+        for (int i = 0; i < s_orig_n; i++) {
+            if (s_orig[i].app_type == g->app_type_default && strcmp(s_orig[i].name, g->name) == 0) return s_orig[i].title;
+        }
+    }
     return NULL;
+}
+const char *cache_art_title(const GameEntry *g) {
+    if (!g) return "";
+    const char *orig = cache_original_title(g);
+    if (orig && orig[0]) return orig;
+    return g->apptitle[0] ? g->apptitle : g->name;
+}
+typedef struct { char name[256]; int64_t bytes; } SizeRec;
+static SizeRec *s_sizes = NULL;
+static int s_size_n = 0, s_size_cap = 0;
+static bool s_sizes_loaded = false;
+#define GAME_SIZES_FILE MF_DATA_DIR "/game_sizes.dat"
+static void sizes_add_mem(const char *name, int64_t bytes) {
+    if (!name || !name[0] || bytes <= 0) return;
+    for (int i = 0; i < s_size_n; i++) {
+        if (strcmp(s_sizes[i].name, name) == 0) {
+            s_sizes[i].bytes = bytes;
+            return;
+        }
+    }
+    if (s_size_n >= s_size_cap) {
+        int cap = s_size_cap ? s_size_cap * 2 : 32;
+        SizeRec *p = realloc(s_sizes, (size_t)cap * sizeof(SizeRec));
+        if (!p) return;
+        s_sizes = p;
+        s_size_cap = cap;
+    }
+    snprintf(s_sizes[s_size_n].name, 256, "%s", name);
+    s_sizes[s_size_n].bytes = bytes;
+    s_size_n++;
+}
+static void sizes_load(void) {
+    if (s_sizes_loaded) return;
+    s_sizes_loaded = true;
+    s_size_n = 0;
+    FILE *fp = fopen(GAME_SIZES_FILE, "r");
+    if (!fp) return;
+    char line[320];
+    while (fgets(line, sizeof(line), fp)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        char *t = strchr(line, '\t');
+        if (!t) continue;
+        *t = '\0';
+        int64_t b = strtoll(t + 1, NULL, 10);
+        if (b > 0) sizes_add_mem(line, b);
+    }
+    fclose(fp);
+}
+static void sizes_save(void) {
+    FILE *fp = fopen(GAME_SIZES_FILE, "w");
+    if (!fp) return;
+    for (int i = 0; i < s_size_n; i++) {
+        fprintf(fp, "%s\t%lld\n", s_sizes[i].name, (long long)s_sizes[i].bytes);
+    }
+    fclose(fp);
+}
+int64_t cache_get_game_size(const GameEntry *g) {
+    if (!g || !g->name[0]) return -1;
+    sizes_load();
+    for (int i = 0; i < s_size_n; i++) {
+        if (strcmp(s_sizes[i].name, g->name) == 0 && s_sizes[i].bytes > 0) return s_sizes[i].bytes;
+    }
+    return -1;
+}
+void cache_set_game_size(const GameEntry *g, int64_t bytes) {
+    if (!g || !g->name[0] || bytes <= 0) return;
+    sizes_load();
+    sizes_add_mem(g->name, bytes);
+    sizes_save();
+}
+void cache_remove_game_size(const GameEntry *g) {
+    if (!g || !g->name[0]) return;
+    sizes_load();
+    bool changed = false;
+    for (int i = 0; i < s_size_n; ) {
+        if (strcmp(s_sizes[i].name, g->name) == 0) {
+            if (i + 1 < s_size_n) {
+                memmove(&s_sizes[i], &s_sizes[i + 1], (size_t)(s_size_n - i - 1) * sizeof(SizeRec));
+            }
+            s_size_n--;
+            changed = true;
+        } else {
+            i++;
+        }
+    }
+    if (changed) sizes_save();
+}
+void cache_format_size(int64_t bytes, char *out, size_t max_len) {
+    if (!out || max_len == 0) return;
+    out[0] = '\0';
+    if (bytes <= 0) return;
+    if (bytes >= 1024LL * 1024LL * 1024LL) {
+        snprintf(out, max_len, "%.2f GB", (double)bytes / (1024.0 * 1024.0 * 1024.0));
+    } else if (bytes >= 1024LL * 1024LL) {
+        snprintf(out, max_len, "%.1f MB", (double)bytes / (1024.0 * 1024.0));
+    } else {
+        snprintf(out, max_len, "%lld KB", (long long)(bytes / 1024));
+    }
 }
 static bool orig_add(int app_type, const char *name, const char *title) {
     if (s_orig_n >= s_orig_cap) {
@@ -231,17 +335,6 @@ static void orig_load(void) {
     }
     fclose(fp);
 }
-static void resolve_renamed_art(GameEntry *g) {
-    static GameEntry t;
-    t = *g;
-    t.icon_path[0] = '\0';
-    scanner_resolve_artwork_paths(&t);
-    if (t.has_cover && t.icon_path[0] && sys_does_file_exist(t.icon_path)) {
-        snprintf(g->icon_path, sizeof(g->icon_path), "%s", t.icon_path);
-        g->has_cover = true;
-    }
-    if (t.icon2_path[0]) snprintf(g->icon2_path, sizeof(g->icon2_path), "%s", t.icon2_path);
-}
 static void apply_user_metadata_to_entry(GameEntry *g) {
     g->is_favourite = config_is_favorite(g->name);
     g->compat_status = config_compat_get(g);
@@ -256,7 +349,6 @@ static void apply_user_metadata_to_entry(GameEntry *g) {
         if (s_renames[r].app_type == g->app_type && strcmp(s_renames[r].name, g->name) == 0) {
             if (strcmp(g->apptitle, s_renames[r].new_title) != 0) orig_remember(g);
             snprintf(g->apptitle, sizeof(g->apptitle), "%s", s_renames[r].new_title);
-            resolve_renamed_art(g);
             break;
         }
     }
@@ -524,8 +616,32 @@ void cache_load_renamed_games(void) {
     }
     gamelist_free(&tmp);
 }
+static int cmp_by_title(const void *a, const void *b);
+static void rename_and_sort_list(GameList *gl, int app_type, const char *name, const char *new_title, bool keep_sorted) {
+    if (!gl || !name || !name[0] || !new_title || !new_title[0]) return;
+    int hit = -1;
+    for (int i = 0; i < gl->count; i++) {
+        if (gl->items[i].app_type == app_type && strcmp(gl->items[i].name, name) == 0) {
+            snprintf(gl->items[i].apptitle, sizeof(gl->items[i].apptitle), "%s", new_title);
+            hit = i;
+        }
+    }
+    if (!keep_sorted || hit < 0 || gl->count < 2) return;
+    GameEntry item = gl->items[hit];
+    int dst = hit;
+    while (dst > 0 && cmp_by_title(&item, &gl->items[dst - 1]) < 0) dst--;
+    while (dst + 1 < gl->count && cmp_by_title(&item, &gl->items[dst + 1]) > 0) dst++;
+    if (dst < hit) {
+        memmove(&gl->items[dst + 1], &gl->items[dst], (size_t)(hit - dst) * sizeof(GameEntry));
+        gl->items[dst] = item;
+    } else if (dst > hit) {
+        memmove(&gl->items[hit], &gl->items[hit + 1], (size_t)(dst - hit) * sizeof(GameEntry));
+        gl->items[dst] = item;
+    }
+}
 void cache_set_renamed_game_deferred(const GameEntry *g, const char *new_title) {
     if (!g || !new_title || !new_title[0]) return;
+    orig_remember(g);
     bool found = false;
     for (int i = 0; i < s_rename_n; i++) {
         if (s_renames[i].app_type == g->app_type && strcmp(s_renames[i].name, g->name) == 0) {
@@ -535,19 +651,43 @@ void cache_set_renamed_game_deferred(const GameEntry *g, const char *new_title) 
         }
     }
     if (!found) {
-        orig_remember(g);
         if (s_rename_n >= s_rename_cap) {
-            s_rename_cap = s_rename_cap == 0 ? 32 : s_rename_cap * 2;
-            s_renames = realloc(s_renames, (size_t)s_rename_cap * sizeof(RenameRec));
+            int ncap = s_rename_cap == 0 ? 32 : s_rename_cap * 2;
+            RenameRec *nr = realloc(s_renames, (size_t)ncap * sizeof(RenameRec));
+            if (!nr) return;
+            s_renames = nr;
+            s_rename_cap = ncap;
         }
         snprintf(s_renames[s_rename_n].name, 256, "%s", g->name);
         s_renames[s_rename_n].app_type = g->app_type;
         snprintf(s_renames[s_rename_n].new_title, 256, "%s", new_title);
         s_rename_n++;
     }
-    for (int i = 0; i < g_app.by_apptype[g->app_type].count; i++) {
-        if (strcmp(g_app.by_apptype[g->app_type].items[i].name, g->name) == 0) {
-            snprintf(g_app.by_apptype[g->app_type].items[i].apptitle, 256, "%s", new_title);
+    if (g->app_type >= 0 && g->app_type < 48) {
+        for (int i = 0; i < g_app.by_apptype[g->app_type].count; i++) {
+            if (strcmp(g_app.by_apptype[g->app_type].items[i].name, g->name) == 0) {
+                snprintf(g_app.by_apptype[g->app_type].items[i].apptitle, 256, "%s", new_title);
+            }
+        }
+    }
+    for (int i = 0; i < g_app.recents_all.count; i++) {
+        if (g_app.recents_all.items[i].app_type == g->app_type &&
+            strcmp(g_app.recents_all.items[i].name, g->name) == 0) {
+            snprintf(g_app.recents_all.items[i].apptitle, 256, "%s", new_title);
+        }
+    }
+    for (int c = 0; c < g_app.collection_count; c++) {
+        GameList *gl = &g_app.collections[c].games;
+        for (int i = 0; i < gl->count; i++) {
+            if (gl->items[i].app_type == g->app_type && strcmp(gl->items[i].name, g->name) == 0) {
+                snprintf(gl->items[i].apptitle, 256, "%s", new_title);
+            }
+        }
+    }
+    for (int i = 0; i < g_app.search_results.count; i++) {
+        if (g_app.search_results.items[i].app_type == g->app_type &&
+            strcmp(g_app.search_results.items[i].name, g->name) == 0) {
+            snprintf(g_app.search_results.items[i].apptitle, 256, "%s", new_title);
         }
     }
 }
@@ -562,14 +702,30 @@ void cache_flush_renamed_games(void) {
     }
     save_lua_entry_list(MF_DATA_DIR "/renamed_games.lua", &out);
     gamelist_free(&out);
-    cache_save_all();
 }
 void cache_set_renamed_game(const GameEntry *g, const char *new_title) {
     if (!g || !new_title || !new_title[0]) return;
+    int at = g->app_type;
+    char key[256];
+    snprintf(key, sizeof(key), "%s", g->name);
     cache_set_renamed_game_deferred(g, new_title);
     cache_flush_renamed_games();
-    cache_rebuild_all_and_favorites();
+    if (at >= 0 && at < 48) rename_and_sort_list(&g_app.by_apptype[at], at, key, new_title, true);
+    rename_and_sort_list(&g_app.all_games, at, key, new_title, true);
+    rename_and_sort_list(&g_app.favorites, at, key, new_title, true);
+    rename_and_sort_list(&g_app.recents_all, at, key, new_title, false);
+    for (int c = 0; c < g_app.collection_count; c++) {
+        rename_and_sort_list(&g_app.collections[c].games, at, key, new_title, false);
+    }
+    rename_and_sort_list(&g_app.search_results, at, key, new_title, false);
     cache_rebuild_active_list();
+    for (int i = 0; i < g_app.active_view_list.count; i++) {
+        if (g_app.active_view_list.items[i].app_type == at &&
+            strcmp(g_app.active_view_list.items[i].name, key) == 0) {
+            g_app.selected_index = i;
+            break;
+        }
+    }
 }
 void cache_load_hidden_games(void) {
     s_hidden_n = 0;
@@ -885,6 +1041,30 @@ void cache_apply_category_override(const GameEntry *g, int target_apptype) {
                 cache_save_recently_played();
                 cache_rebuild_recently_played();
             }
+            bool orig_upd = false;
+            for (int i = 0; i < s_orig_n; i++) {
+                if (s_orig[i].app_type == old_t && strcmp(s_orig[i].name, name_copy) == 0) {
+                    s_orig[i].app_type = new_t;
+                    orig_upd = true;
+                }
+            }
+            if (orig_upd) {
+                FILE *fp = fopen(ORIG_FILE, "w");
+                if (fp) {
+                    for (int i = 0; i < s_orig_n; i++) {
+                        fprintf(fp, "%d\t%s\t%s\n", s_orig[i].app_type, s_orig[i].name, s_orig[i].title);
+                    }
+                    fclose(fp);
+                }
+            }
+            bool ren_upd = false;
+            for (int i = 0; i < s_rename_n; i++) {
+                if (s_renames[i].app_type == old_t && strcmp(s_renames[i].name, name_copy) == 0) {
+                    s_renames[i].app_type = new_t;
+                    ren_upd = true;
+                }
+            }
+            if (ren_upd) cache_flush_renamed_games();
         }
         cache_save_all();
     }
