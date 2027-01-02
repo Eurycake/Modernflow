@@ -918,6 +918,8 @@ void view_cartridge_draw(void) {
             g_ui.target += (float)dd;
             g_ui.prev_p = nav_p;
             g_ui.settle = 0;
+        } else {
+            g_ui.settle++;
         }
         if ((int)g_ui.nsw_hoff > hmax) {
             g_ui.target += g_ui.nsw_hoff - (float)hmax;
@@ -1186,6 +1188,7 @@ void view_cartridge_draw(void) {
         has_pt = s_ct_pt_ok;
     } else if (g_ui.settle >= 10) {
         snprintf(s_ct_pt_name, sizeof(s_ct_pt_name), "%s", sel_game->name);
+        s_ct_pt_str[0] = '\0';
         s_ct_pt_ok = plugin_get_playtime(sel_game->name, s_ct_pt_str, sizeof(s_ct_pt_str)) && s_ct_pt_str[0];
         has_pt = s_ct_pt_ok;
     }

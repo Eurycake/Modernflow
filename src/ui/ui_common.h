@@ -74,6 +74,7 @@ typedef struct {
     vita2d_texture *nsw_logo;
     vita2d_texture *xish_logo;
     vita2d_texture *nsw_eshop;
+    vita2d_texture *nsw_album;
     vita2d_texture *nsw_grid_icon;
     vita2d_texture *nsw_grid_controller;
     vita2d_texture *nsw_grid_l_badge;

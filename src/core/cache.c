@@ -866,7 +866,45 @@ void cache_load_collections(void) {
                         if (cur.games.count > 1 && cur.games.items[0].custom_sort_order > 0) {
                             qsort(cur.games.items, (size_t)cur.games.count, sizeof(GameEntry), cmp_custom_order);
                         }
-                        for (int k = 0; k < cur.games.count; k++) apply_user_metadata_to_entry(&cur.games.items[k]);
+                        for (int k = 0; k < cur.games.count; k++) {
+                            GameEntry *e = &cur.games.items[k];
+                            const GameEntry *src = NULL;
+                            if (e->app_type >= 0 && e->app_type < 48) {
+                                GameList *gl = &g_app.by_apptype[e->app_type];
+                                for (int j = 0; j < gl->count; j++) {
+                                    if (e->name[0] && strcmp(gl->items[j].name, e->name) == 0) {
+                                        src = &gl->items[j];
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!src) {
+                                for (int t = 0; t < 48 && !src; t++) {
+                                    GameList *gl = &g_app.by_apptype[t];
+                                    for (int j = 0; j < gl->count; j++) {
+                                        if ((e->name[0] && strcmp(gl->items[j].name, e->name) == 0) ||
+                                            (e->game_path[0] && gl->items[j].game_path[0] && strcmp(gl->items[j].game_path, e->game_path) == 0)) {
+                                            src = &gl->items[j];
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            if (src) {
+                                e->app_type = src->app_type;
+                                e->app_type_default = src->app_type_default;
+                                if (src->game_path[0]) snprintf(e->game_path, sizeof(e->game_path), "%s", src->game_path);
+                                snprintf(e->icon_path, sizeof(e->icon_path), "%s", src->icon_path);
+                                snprintf(e->icon2_path, sizeof(e->icon2_path), "%s", src->icon2_path);
+                                snprintf(e->cover_path_local, sizeof(e->cover_path_local), "%s", src->cover_path_local);
+                                snprintf(e->snap_path_local, sizeof(e->snap_path_local), "%s", src->snap_path_local);
+                                e->has_cover = src->has_cover;
+                            }
+                            if (!e->icon_path[0] || !sys_does_file_exist(e->icon_path) || !e->cover_path_local[0]) {
+                                scanner_resolve_artwork_paths(e);
+                            }
+                            apply_user_metadata_to_entry(e);
+                        }
                         g_app.collections[g_app.collection_count++] = cur;
                     }
                     in_item = false;

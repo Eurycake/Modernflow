@@ -21,6 +21,7 @@ bool launcher_launch_game(const GameEntry *g);
 bool launcher_launch_default_app(const char *title_id);
 bool launcher_install_adrenaline_vpk(void);
 int  launcher_install_adrenaline_vpk_poll(void);
+bool launcher_ensure_adrenaline_modules(bool silent_if_ok);
 bool launcher_restore_last_launched(void);
 #ifdef __cplusplus
 }

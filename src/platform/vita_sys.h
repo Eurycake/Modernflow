@@ -26,6 +26,8 @@ void sys_shutdown(void);
 void sys_set_overclock(void);
 void sys_poll_power_events(void);
 bool sys_is_suspended(void);
+bool sys_is_app_suspended(void);
+void sys_clear_app_suspended(void);
 uint64_t sys_get_time_ms(void);
 void sys_sleep_ms(uint32_t ms);
 void sys_get_boot_params(char *out, size_t max_len);

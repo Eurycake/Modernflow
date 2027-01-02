@@ -434,6 +434,7 @@ void view_xish_draw(void) {
     const GameList *def = &g_app.active_view_list;
     int total = def->count;
     int p = (total > 0) ? (g_app.selected_index + 1) : 1;
+    if (!g_app.cfg.xishShowRecent) g_ui.xbox_focus = 0;
     const GameEntry *focused = NULL;
     if (g_ui.xbox_focus == 1 && g_ui.xbox_rsel >= 1 && g_ui.xbox_rsel <= g_app.recently_played.count) {
         focused = &g_app.recently_played.items[g_ui.xbox_rsel - 1];
@@ -451,9 +452,16 @@ void view_xish_draw(void) {
                         gfx_rgba(0, 0, 0, 0), gfx_rgba(0, 0, 0, 225));
     if (total < 1) {
         draw_xg_row_header_and_clock();
-        draw_xbox_recent();
+        if (g_app.cfg.xishShowRecent) draw_xbox_recent();
+        else g_ui.recent_hit_count = 0;
         draw_xbox_cats();
-        draw_xbox_hints(false);
+        if (g_app.cfg.xishShowFooterHints) draw_xbox_hints(false);
+        else {
+            memset(&g_ui.pill_hits[1], 0, sizeof(g_ui.pill_hits[1]));
+            memset(&g_ui.pill_hits[2], 0, sizeof(g_ui.pill_hits[2]));
+            memset(&g_ui.pill_hits[4], 0, sizeof(g_ui.pill_hits[4]));
+            s_hint_left = 908.0f;
+        }
         return;
     }
     bool xb_finite = (total <= 5);
@@ -554,7 +562,8 @@ void view_xish_draw(void) {
             it->x = tiles[j - 1].x + tiles[j - 1].w + gap_p;
         }
         it->x = floorf(it->x + 0.5f);
-        it->y = XB_BOTY - it->h;
+        float boty = g_app.cfg.xishShowRecent ? XB_BOTY : 478.0f;
+        it->y = boty - it->h;
         if (it->x < SCREEN_W && it->x + it->w > 0.0f) vis[nvis++] = *it;
     }
     for (int i = 0; i < nvis - 1; i++) {
@@ -625,7 +634,14 @@ void view_xish_draw(void) {
         if (row_active) ui_draw_cover_shine(sel_ox, sel_oy, sel_ow, sel_oh, sel_cr, 1.0f);
         ui_mf_cover_outline(sel_ox, sel_oy, sel_ow, sel_oh, sel_cr, ui_xbox_hl(row_active ? 255 : 120), sel_bw, sel_bw);
     }
-    draw_xbox_hints(row_active);
+    if (g_app.cfg.xishShowFooterHints) {
+        draw_xbox_hints(row_active);
+    } else {
+        memset(&g_ui.pill_hits[1], 0, sizeof(g_ui.pill_hits[1]));
+        memset(&g_ui.pill_hits[2], 0, sizeof(g_ui.pill_hits[2]));
+        memset(&g_ui.pill_hits[4], 0, sizeof(g_ui.pill_hits[4]));
+        s_hint_left = 908.0f;
+    }
     const GameEntry *shown = focused ? focused : &def->items[p - 1];
     bool has_pt = false;
     if (s_xb_pt_name[0] && strcmp(s_xb_pt_name, shown->name) == 0) {
@@ -642,17 +658,25 @@ void view_xish_draw(void) {
                  has_pt ? " | Playtime " : "", has_pt ? s_xb_pt_str : "",
                  lang_get(LK_Recently_Played));
     } else {
-        snprintf(info, sizeof(info), "%s | %s%s%s | %s | %d / %d",
+        char cnt_part[32] = "";
+        if (g_app.cfg.xishShowGameCount) {
+            snprintf(cnt_part, sizeof(cnt_part), " | %d / %d", p, total);
+        }
+        snprintf(info, sizeof(info), "%s | %s%s%s | %s%s",
                  shown->apptitle, shown->name,
                  has_pt ? " | Playtime " : "", has_pt ? s_xb_pt_str : "",
-                 xb_cached_size(shown), p, total);
+                 xb_cached_size(shown), cnt_part);
     }
     if (config_show_info_get(shown)) {
         float info_x = xish_cat_block_right();
         float info_w = fmaxf(160.0f, s_hint_left - info_x - 18.0f);
         gfx_draw_text_clipped(info_x, XB_INFO_Y2, info_w, 14, gfx_rgba(190, 190, 200, 255), info);
     }
-    draw_xbox_recent();
+    if (g_app.cfg.xishShowRecent) {
+        draw_xbox_recent();
+    } else {
+        g_ui.recent_hit_count = 0;
+    }
     draw_xbox_cats();
     draw_xg_row_header_and_clock();
     draw_xish_veil();
@@ -697,7 +721,7 @@ static void activate_strip(int i) {
         ui_open_search();
     } else if (i == 6) {
         g_app.show_menu = 2;
-        audio_play_click();
+        audio_play_deck_modal(true);
     }
 }
 void view_xish_update(void) {
@@ -705,15 +729,16 @@ void view_xish_update(void) {
         ui_grid_update_input();
         return;
     }
-    if (input_pressed(SCE_CTRL_START))  { audio_play_click(); g_app.show_menu = 2; return; }
+    if (input_pressed(SCE_CTRL_START))  { audio_play_deck_modal(true); g_app.show_menu = 2; return; }
     if (input_pressed(SCE_CTRL_SELECT)) { ui_open_search(); return; }
     if (input_pressed(SCE_CTRL_SQUARE)) { ui_step_category(input_held(SCE_CTRL_DOWN) ? -1 : 1); return; }
     if (input_cancel_pressed() && ui_clear_search()) return;
     if (input_cancel_pressed()) { ui_grid_toggle_layout(false); return; }
     const GameList *def = &g_app.active_view_list;
     int total = def->count;
-    int rec_n = g_app.recently_played.count;
+    int rec_n = g_app.cfg.xishShowRecent ? g_app.recently_played.count : 0;
     if (rec_n > XB_RECENT_N) rec_n = XB_RECENT_N;
+    if (!g_app.cfg.xishShowRecent) g_ui.xbox_focus = 0;
     if (g_ui.xg_strip_focus) {
         if (input_pressed(SCE_CTRL_LEFT)) {
             g_ui.xg_strip_sel--;
@@ -781,7 +806,7 @@ void view_xish_update(void) {
             }
             if (hit_rect(&g_ui.pill_hits[2], tx, ty)) {
                 if (g_ui.xbox_focus == 1) launch_or_details_rec(g_ui.xbox_rsel, true);
-                else if (total > 0) { audio_play_click(); g_app.show_menu = 1; }
+                else if (total > 0) { audio_play_deck_modal(true); g_app.show_menu = 1; }
                 return;
             }
             if (hit_rect(&g_ui.pill_hits[4], tx, ty)) { ui_grid_toggle_layout(false); return; }
@@ -885,7 +910,7 @@ void view_xish_update(void) {
         audio_play_ps_click();
         launcher_launch_game(&def->items[g_app.selected_index]);
     } else if (input_pressed(SCE_CTRL_TRIANGLE) && total > 0) {
-        audio_play_click();
+        audio_play_deck_modal(true);
         g_app.show_menu = 1;
     }
 }

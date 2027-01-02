@@ -1,5 +1,6 @@
 #include "platform/vita_gfx.h"
 #include "platform/vita_sys.h"
+#include "core/debug_log.h"
 #include <psp2/io/fcntl.h>
 #include <png.h>
 #include <math.h>
@@ -148,6 +149,9 @@ void gfx_shutdown(void) {
     vita2d_fini();
 }
 static volatile bool s_gxm_need_recovery = false;
+static volatile uint32_t s_gxm_reserve_fails = 0;
+static volatile uint32_t s_gxm_draws_skipped = 0;
+static volatile int s_gxm_last_rc = 0;
 void gfx_mark_gpu_recovery(void) {
     s_gxm_need_recovery = true;
 }
@@ -157,6 +161,8 @@ int __wrap_sceGxmReserveFragmentDefaultUniformBuffer(SceGxmContext *context, voi
     int rc = __real_sceGxmReserveFragmentDefaultUniformBuffer(context, uniformBuffer);
     if (rc != SCE_OK) {
         if (uniformBuffer) *uniformBuffer = NULL;
+        s_gxm_last_rc = rc;
+        s_gxm_reserve_fails++;
         s_gxm_need_recovery = true;
     }
     return rc;
@@ -167,9 +173,19 @@ int __wrap_sceGxmReserveVertexDefaultUniformBuffer(SceGxmContext *context, void 
     int rc = __real_sceGxmReserveVertexDefaultUniformBuffer(context, uniformBuffer);
     if (rc != SCE_OK) {
         if (uniformBuffer) *uniformBuffer = NULL;
+        s_gxm_last_rc = rc;
+        s_gxm_reserve_fails++;
         s_gxm_need_recovery = true;
     }
     return rc;
+}
+int __real_sceGxmDraw(SceGxmContext *context, SceGxmPrimitiveType primType, SceGxmIndexFormat indexType, const void *indexData, unsigned int indexCount);
+int __wrap_sceGxmDraw(SceGxmContext *context, SceGxmPrimitiveType primType, SceGxmIndexFormat indexType, const void *indexData, unsigned int indexCount) {
+    if (s_gxm_need_recovery) {
+        s_gxm_draws_skipped++;
+        return SCE_OK;
+    }
+    return __real_sceGxmDraw(context, primType, indexType, indexData, indexCount);
 }
 int __real_sceGxmSetUniformDataF(void *uniformBuffer, const SceGxmProgramParameter *parameter,
                                  unsigned int componentOffset, unsigned int componentCount,
@@ -210,6 +226,16 @@ void gfx_end_frame(void) {
     s_in_frame = false;
     vita2d_end_drawing();
     vita2d_swap_buffers();
+    if (s_gxm_reserve_fails > 0) {
+        uint32_t fails = s_gxm_reserve_fails;
+        uint32_t skipped = s_gxm_draws_skipped;
+        int rc = s_gxm_last_rc;
+        s_gxm_reserve_fails = 0;
+        s_gxm_draws_skipped = 0;
+        debug_log_flush("gxm_reserve_fail: fails=%lu skipped=%lu rc=0x%08x pool_free=%u",
+                        (unsigned long)fails, (unsigned long)skipped,
+                        (unsigned int)rc, (unsigned int)vita2d_pool_free_space());
+    }
 }
 void gfx_end_frame_dialog(void) {
     s_in_frame = false;

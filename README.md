@@ -4,9 +4,9 @@
 
 Written in native C (not a Lua fork) and inspired by **RetroFlow Launcher** and **HexFlow Launcher**. If you like RetroFlow's functionality but want a modern look and feel, ModernFlow is for you. Built to stay fast and responsive even with large 3,000+ game libraries thanks to sharded DXT1 caching, saved artwork path indexing, and background asset loading.
 
-- Version: v0.6.8
+- Version: v0.6.9
 - Title ID: `MODFLWC01`
-- App version in the VPK: `00.68`
+- App version in the VPK: `00.69`
 - Language: C, built with VitaSDK
 
 ## Highlights
@@ -39,14 +39,12 @@ Written in native C (not a Lua fork) and inspired by **RetroFlow Launcher** and 
 
 You can change the view, the theme, the cover shape, the background, and the plugins in the settings menu.
 
-## Changes in v0.6.8
+## Changes in v0.6.9
 
-- Added an on-demand **Check Size** button in Game Details > Info for Vita apps and folder-based games (async, saved to `game_sizes.dat`).
-- Fixed game renaming freezing/stuttering and losing assigned artwork. Renames only change display title and sort order in place; original identifiers stay linked to artwork, downloads, and RetroFlow import.
-- Kept original title and rename entries in sync on category overrides, with a cross-system guard in `cache_original_title()`.
-- Updated Sega Game Gear cartridge cutout and plastic mask to follow the molded top corners.
-- Fixed alphabetical sorting ignoring custom renamed titles on startup and after RetroFlow import.
-- Fixed GPU crashes in Cartridge view by syncing deferred texture frees and lowering the texture VRAM cap for extra CDRAM headroom.
+- **Adrenaline 8.1.0 support (#23):** Auto-detects and updates modules for Adrenaline v7, 8.0.2, and 8.1.0 (credits: [RetroFlow Adrenaline Launcher](https://github.com/jimbob4000/RetroFlow-Launcher) by jimbob4000, [AdrenalineBubbleManager](https://github.com/ONElua/AdrenalineBubbleManager) by ONElua & [shoui520](https://github.com/shoui520), and Adrenaline by [TheOfficialFloW](https://github.com/TheOfficialFloW/Adrenaline) & [isage](https://github.com/isage/Adrenaline)).
+- **Theme UI sounds:** Custom navigation and select sounds for PSish, DECKish/Flixish, Xish, and NSWish, with a toggle and volume slider in **Settings > Audio**.
+- **Clean layout & NSWish (#24):** Hide Recently Played, button hints, or game counter in PSish/Xish with dynamic PSish logo scaling, plus Switch-style NSWish icons, solid highlight ring, and improved circle scrolling.
+- **Fixes (#15):** Custom collection covers, PSish Grid cover updates, Cartridge playtime & Game Gear cart size, Details D-pad nav, updated Guide, and sleep/GPU stability.
 
 See `CHANGELOG.md` for full details and previous releases.
 
@@ -61,7 +59,7 @@ The Vita must run HENkaku / h-encore. The app needs no other files.
 
 - **PS Vita games & apps:** launched directly by Title ID.
 - **Emulators:** launched directly via `psgm:play` URI arguments ([RetroArch](https://github.com/libretro/RetroArch), [Emu4Vita++](https://github.com/noword/Emu4VitaPlus), [DaedalusX64](https://github.com/Rinnegatamante/DaedalusX64-vitaGL), [Flycast](https://github.com/Rinnegatamante/flycast-vita), [DSVita](https://github.com/Grarak/DSVita), [Azahar](https://github.com/Grarak/azahar), [FAKE-08](https://github.com/jtothebell/fake-08), [ScummVM](https://github.com/scummvm/scummvm), and [EasyRPG](https://github.com/EasyRPG/Player)), or via `ux0:data/rebox/rbx_game` (full ROM path supported on v1.3.0+) for [ReBOX](https://github.com/Reyanon/ReBOX/releases).
-- **PSP & PS1 games (Adrenaline):** ModernFlow bundles `RetroFlow Adrenaline Launcher.vpk` (Title ID `RETROLNCR`, from [jimbob4000/RetroFlow-Launcher](https://github.com/jimbob4000/RetroFlow-Launcher), MIT) so you can launch PSP and PS1 games without creating separate LiveArea bubbles for every game. ModernFlow writes the game path and Adrenaline settings to `boot.bin` and hands off to `RETROLNCR` > **Adrenaline** (`PSPEMUCFW`). You can install it from **Settings > Scanning & Emulators**, or when prompted on first PSP/PS1 launch.
+- **PSP & PS1 games (Adrenaline):** ModernFlow bundles `RetroFlow Adrenaline Launcher.vpk` (Title ID `RETROLNCR`, from [jimbob4000/RetroFlow-Launcher](https://github.com/jimbob4000/RetroFlow-Launcher), MIT) and the Adrenaline Bubble Booter modules for **Adrenaline v7**, **8.0.2**, and **8.1.0** (from [ONElua/AdrenalineBubbleManager](https://github.com/ONElua/AdrenalineBubbleManager), [shoui520](https://github.com/shoui520), [TheOfficialFloW/Adrenaline](https://github.com/TheOfficialFloW/Adrenaline), and [isage/Adrenaline](https://github.com/isage/Adrenaline), GPL-3.0) so you can launch PSP and PS1 games without creating separate LiveArea bubbles for every game. ModernFlow writes the game path and Adrenaline settings to `boot.bin` and hands off to `RETROLNCR` > **Adrenaline** (`PSPEMUCFW`). You can install it from **Settings > Scanning & Emulators**, or when prompted on first PSP/PS1 launch.
 
 ## How the Plugins Work
 
@@ -113,6 +111,7 @@ ModernFlow is licensed under the **MIT License** ([LICENSE](LICENSE)).
 - **RetroFlow Launcher**: [jimbob4000](https://github.com/jimbob4000/RetroFlow-Launcher) | MIT License
 - **HexFlow Launcher**: [VitaHEX-Games](https://github.com/VitaHEX-Games/HexFlow-Launcher) | MIT License
 - **VitaShell** (PAF / promoter & file-handling reference): [TheOfficialFloW](https://github.com/TheOfficialFloW/VitaShell) | GPL-3.0
+- **UI Sounds**: AI-made
 
 ### Bundled Third-Party Code (`third_party/`)
 - **BearSSL 0.6** (`third_party/bearssl/`, `build/libbearssl.a`): [Thomas Pornin](https://github.com/BearSSL/BearSSL) | MIT License

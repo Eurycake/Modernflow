@@ -165,19 +165,17 @@ const char *lang_guide_content(int idx) {
     static const char *contents[7] = {
         "Game folders:\nPut your games in 'ux0:/data/ModernFlow/ROMS/', or set your own folders in 'Settings' > 'Scanning & Emulators' > 'Edit game directories'.\n\nThen use 'Rescan' on the same page. Vita games, cartridges, PSP, PS1 and homebrew apps are found automatically.\n\nFilenames:\nName ROMs with the no-intro convention, e.g. 'Sonic (USA)', so covers can be found and downloaded.",
         "",
-        "Covers:\nSave custom covers in the system folders of 'ux0:/data/ModernFlow/COVERS/'.\n\nBackgrounds:\nSave them in 'ux0:/data/ModernFlow/BACKGROUNDS/'.\n\nFilenames:\nThe name must match the App ID or the game name, and the image must be a .png.\n\nTo keep the app stable, PNGs that are over 1600 px, 16-bit or interlaced are skipped.",
+        "Covers:\nSave custom covers in 'ux0:/data/ModernFlow/COVERS/' and backgrounds in 'BACKGROUNDS/' (matching the App ID or game name as .png).\n\nYou can also pick, download, or crop custom artwork directly from Game Details > Artwork.",
         "Wallpaper:\nSave wallpapers in 'ux0:/data/ModernFlow/WALLPAPER/'. Use .jpg or .png at 960 x 544 px (the screen size).\n\nMusic:\nSave songs in 'ux0:/data/ModernFlow/MUSIC/'. They must be .ogg or .mp3.\n\nYou can turn music on or off in 'Settings' > 'Audio'.",
         "Left / Right: move through games. Hold to scroll faster.\n\nUp: recent games and the category bar.\n\nX: launch the game.  Triangle: game details.\n\nO: go back, and switch between the row and the grid.\n\nSquare: collections menu.  Select: search.\n\nStart: settings menu.\n\nL / R: change category.  Down + L / R: jump to the next letter.",
-        "ModernFlow is a native C launcher for the PS Vita. It has four themes: PSish, DECKish, XISH and NSWish.\n\n"
-        "Covers, backgrounds and logos can be downloaded from SteamGridDB, or from the community art servers.\n\n"
-        "Credits & Acknowledgements:\n"
-        "- HexFlow Launcher: VitaHex (patreon.com/vitahex)\n"
-        "- RetroFlow & Adrenaline Launcher: jimbob4000\n"
-        "- AutoBoot (AutoBoot.suprx) & vita2d: Rinnegatamante\n"
-        "- Adrenaline / AdrBubbleBooter / ABM: TheFloW, LMAN, ONElua\n"
-        "- Vita Auto Launcher & ValCover: Fanatiikon (github.com/Fanatiikon/vita-auto-launcher)\n"
-        "- BetterTrackPlug, VitaSDK, SteamGridDB & OCR.space",
-        "ModernFlow keeps its data in 'ux0:/data/ModernFlow/':\nROMS, COVERS, BACKGROUNDS, LOGOS, WALLPAPER, MUSIC, CACHE, DATABASES, TITLES, COLLECTIONS, CUSTOM, ICONS and the settings file.\n\nTo reuse RetroFlow art, copy the COVERS and BACKGROUNDS folders from 'ux0:/data/RetroFlow/' into 'ux0:/data/ModernFlow/'.\n\nBack up or restore your settings in 'Settings' > 'System & Preferences' > 'Data & Backup'. The same page can delete all data and start again."
+        "ModernFlow is a native C launcher for the PS Vita with six themes: PSish, DECKish, XISH, NSWish, Flixish and Cartridge.\n\n"
+        "Artwork can be downloaded from Libretro, HexFlow Covers, LaunchBox GamesDB and SteamGridDB, or reused from RetroArch and RetroFlow.\n\n"
+        "Credits:\n"
+        "- HexFlow: VitaHex | RetroFlow & RETROLNCR: jimbob4000\n"
+        "- AutoBoot & vita2d: Rinnegatamante\n"
+        "- Adrenaline / ABM: TheFloW, Isage, LMAN, ONElua, shoui520\n"
+        "- Vita Auto Launcher: Fanatiikon | BetterTrackPlug & VitaSDK | UI Sounds: AI-made",
+        "ModernFlow keeps its data in 'ux0:/data/ModernFlow/':\nROMS, COVERS, BACKGROUNDS, LOGOS, WALLPAPER, MUSIC, CACHE, DATABASES, TITLES, COLLECTIONS, CUSTOM, ICONS, logs and settings.\n\nTo reuse or import RetroFlow art and lists, open 'Settings' > 'Scanning & Emulators' > 'RetroFlow'.\n\nBack up, restore or reset your data in 'Settings' > 'System & Preferences' > 'Data & Backup'."
     };
     if (idx < 1 || idx > 7) return "";
     return lang_xo(contents[idx - 1]);

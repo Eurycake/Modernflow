@@ -210,6 +210,7 @@ void ui_ensure_view_assets(int view_style) {
         ensure_tex(&g_ui_assets.user_avatar,         "user_circle36.png");
         ensure_tex(&g_ui_assets.nsw_logo,            "nsw_logo_256.png");
         ensure_tex(&g_ui_assets.nsw_eshop,           "nsw-eshop.png");
+        ensure_tex(&g_ui_assets.nsw_album,           "nsw-album.png");
         ensure_tex(&g_ui_assets.nsw_grid_icon,       "nsw_grid_icon.png");
         ensure_tex(&g_ui_assets.nsw_grid_controller, "nsw_grid_controller.png");
         ensure_tex(&g_ui_assets.nsw_grid_l_badge,    "nsw_grid_l_badge.png");
@@ -415,6 +416,9 @@ static uint32_t s_art_cache_gen  = 1;
 void ui_sync_audio_mode(void) {
     bool dk = (g_app.cfg.ps5ViewStyle == VIEW_DECKISH && g_app.cfg.deckUiSounds != 0);
     audio_set_deck_mode(dk);
+    audio_set_view_style(g_app.cfg.ps5ViewStyle);
+    audio_set_theme_sfx_enabled(g_app.cfg.themeUiSounds != 0);
+    audio_set_sfx_volume(g_app.cfg.sfxVolume);
 }
 void ui_invalidate_logo_cache(void) {
     memset(s_logo_cache, 0, sizeof(s_logo_cache));
@@ -3099,7 +3103,7 @@ void ui_step_category(int dir) {
         if (sc == 50) continue;
         if (is_category_selectable_now(sc)) {
             ui_select_category(sc);
-            audio_play_click();
+            audio_play_deck_tab();
             return;
         }
     }
@@ -3409,7 +3413,8 @@ static void sync_entry_in_list(GameList *gl, const GameEntry *src) {
     if (!gl || !src) return;
     for (int i = 0; i < gl->count; i++) {
         GameEntry *it = &gl->items[i];
-        if (strcmp(it->game_path, src->game_path) == 0 && it->app_type == src->app_type) {
+        if ((it->app_type == src->app_type && strcmp(it->name, src->name) == 0) ||
+            (it->game_path[0] && src->game_path[0] && strcmp(it->game_path, src->game_path) == 0)) {
             if (it->icon_path[0] && strcmp(it->icon_path, src->icon_path) != 0) {
                 async_tex_evict_path(it->icon_path);
             }

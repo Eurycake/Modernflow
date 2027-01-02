@@ -516,7 +516,8 @@ static void nav_list(int count, int visible_rows) {
 }
 static void back_to(int parent_menu) {
     mskin_dd_close();
-    audio_play_click();
+    if (parent_menu == 0) audio_play_deck_modal(false);
+    else audio_play_click();
     g_app.show_menu = parent_menu;
     menus_settings_reset(parent_menu);
 }
@@ -1433,6 +1434,11 @@ static bool handle_sidebar_and_touch(int m) {
             if (m == 4 && g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE && (m4_item == 3 || m4_item == 4)) {
                 return false;
             }
+            if (m == 12 && g_app.cfg.setSounds != 0) {
+                int m12_item = s_sel - (page_has_back_row(12) ? 1 : 0);
+                int vol_item = (g_app.cfg.setMusic != 0) ? 5 : 4;
+                if (m12_item == vol_item) return false;
+            }
             int row = mskin_side_row_for_menu(m);
             s_menu2_last = row;
             audio_play_click();
@@ -1630,8 +1636,10 @@ void menus_settings_update(void) {
         int st = g_app.cfg.ps5ViewStyle;
         int o = page_has_back_row(4) ? 1 : 0;
         bool has_edges = (st != VIEW_PSISH);
-        int reset_item = has_edges ? 11 : 10;
-        int vis[14];
+        bool has_clean_opts = (st == VIEW_PSISH || st == VIEW_XISH);
+        int base_sz = has_edges ? 9 : 8;
+        int reset_item = base_sz + (has_clean_opts ? 5 : 2);
+        int vis[20];
         int nvis = theme_rows(st, reset_item, vis);
         int cnt = o + nvis;
         nav_list(cnt, 8);
@@ -1680,15 +1688,27 @@ void menus_settings_update(void) {
                     }
                     break;
             }
-            if ((item == reset_item - 2 || item == reset_item - 1) && st != VIEW_CARTRIDGE) {
+            if ((item == base_sz || item == base_sz + 1) && st != VIEW_CARTRIDGE) {
                 MskinDdOpt opts[5];
                 memset(opts, 0, sizeof(opts));
-                if (item == reset_item - 2) {
+                if (item == base_sz) {
                     for (int i = 0; i < 4; i++) snprintf(opts[i].label, 96, "%s", cover_size_name(i));
                     mskin_dd_open(4, s_sel, opts, 4, g_app.cfg.coverSize[st] + 1, false, false, dd_set_cover_size, NULL, NULL);
                 } else {
                     for (int i = 0; i < 5; i++) snprintf(opts[i].label, 96, "%s", focus_zoom_name(i));
                     mskin_dd_open(4, s_sel, opts, 5, g_app.cfg.focusZoom[st] + 1, false, false, dd_set_focus_zoom, NULL, NULL);
+                }
+            }
+            if (has_clean_opts) {
+                if (item == base_sz + 2) {
+                    if (st == VIEW_PSISH) g_app.cfg.ps5ShowRecent = 1 - g_app.cfg.ps5ShowRecent;
+                    else g_app.cfg.xishShowRecent = 1 - g_app.cfg.xishShowRecent;
+                } else if (item == base_sz + 3) {
+                    if (st == VIEW_PSISH) g_app.cfg.ps5ShowFooterHints = 1 - g_app.cfg.ps5ShowFooterHints;
+                    else g_app.cfg.xishShowFooterHints = 1 - g_app.cfg.xishShowFooterHints;
+                } else if (item == base_sz + 4) {
+                    if (st == VIEW_PSISH) g_app.cfg.ps5ShowGameCount = 1 - g_app.cfg.ps5ShowGameCount;
+                    else g_app.cfg.xishShowGameCount = 1 - g_app.cfg.xishShowGameCount;
                 }
             }
             if (item == reset_item) {
@@ -1804,8 +1824,10 @@ void menus_settings_update(void) {
             if (st == 1) return;
             s_vpk_install_busy = false;
             sys_unlock_home_button();
-            if (st == 2) input_msg_alert(lang_get(LK_RETROLNCR_Installed));
-            else input_msg_alert("Failed to install RetroFlow Adrenaline Launcher.");
+            if (st == 2) {
+                input_msg_alert(lang_get(LK_RETROLNCR_Installed));
+                if (sys_does_app_exist("PSPEMUCFW")) launcher_ensure_adrenaline_modules(false);
+            } else input_msg_alert("Failed to install RetroFlow Adrenaline Launcher.");
             return;
         }
         int o = page_has_back_row(6) ? 1 : 0;
@@ -1859,8 +1881,10 @@ void menus_settings_update(void) {
                         }
                         bool ok = launcher_install_adrenaline_vpk();
                         sys_unlock_home_button();
-                        if (ok) input_msg_alert(lang_get(LK_RETROLNCR_Installed));
-                        else input_msg_alert("Failed to install RetroFlow Adrenaline Launcher.");
+                        if (ok) {
+                            input_msg_alert(lang_get(LK_RETROLNCR_Installed));
+                            if (sys_does_app_exist("PSPEMUCFW")) launcher_ensure_adrenaline_modules(false);
+                        } else input_msg_alert("Failed to install RetroFlow Adrenaline Launcher.");
                     }
                     return;
                 case 7:
@@ -2063,13 +2087,64 @@ void menus_settings_update(void) {
     } else if (m == 12) {
         int o = page_has_back_row(12) ? 1 : 0;
         bool mus = (g_app.cfg.setMusic != 0);
-        int cnt = o + (mus ? 4 : 3);
+        bool snd = (g_app.cfg.setSounds != 0);
+        int theme_sfx_item = mus ? 4 : 3;
+        int vol_item = theme_sfx_item + 1;
+        int cnt = o + (mus ? 4 : 3) + (snd ? 2 : 0);
+        if (s_sel >= cnt) s_sel = cnt - 1;
         nav_list(cnt, 8);
         if (touched_row >= 0 && touched_row < cnt) s_sel = touched_row;
         if (input_cancel_pressed()) { config_save(); back_to(2); return; }
+        int item = s_sel - o;
+        if (snd && item == theme_sfx_item && (input_pressed(SCE_CTRL_LEFT) || input_pressed(SCE_CTRL_RIGHT))) {
+            g_app.cfg.themeUiSounds = 1 - g_app.cfg.themeUiSounds;
+            audio_set_theme_sfx_enabled(g_app.cfg.themeUiSounds != 0);
+            config_save();
+            audio_play_click();
+            return;
+        }
+        if (snd && item == vol_item) {
+            int cur_v = g_app.cfg.sfxVolume;
+            if (cur_v < 10) cur_v = 70;
+            if (cur_v > 100) cur_v = 100;
+            cur_v = (cur_v / 10) * 10;
+            bool changed = false;
+            if (input_repeated(SCE_CTRL_LEFT)) {
+                if (cur_v > 10) { cur_v -= 10; changed = true; }
+            } else if (input_repeated(SCE_CTRL_RIGHT)) {
+                if (cur_v < 100) { cur_v += 10; changed = true; }
+            } else if (touched_row >= 0 && touched_row == s_sel) {
+                const InputState *tin = input_get();
+                float hx0, hx1; mskin_content_x(&hx0, &hx1);
+                float sw = 140.0f;
+                float sx0 = hx1 - sw - 74.0f;
+                if (tin && (float)tin->touch_x >= sx0 - 16.0f && (float)tin->touch_x <= sx0 + sw + 16.0f) {
+                    float t = ((float)tin->touch_x - sx0) / sw;
+                    if (t < 0.0f) t = 0.0f;
+                    if (t > 1.0f) t = 1.0f;
+                    int nv = (int)(t * 9.0f + 0.5f) * 10 + 10;
+                    if (nv < 10) nv = 10;
+                    if (nv > 100) nv = 100;
+                    cur_v = nv;
+                    changed = true;
+                } else {
+                    cur_v = (cur_v >= 100) ? 10 : (cur_v + 10);
+                    changed = true;
+                }
+            } else if (input_accept_pressed()) {
+                cur_v = (cur_v >= 100) ? 10 : (cur_v + 10);
+                changed = true;
+            }
+            if (changed) {
+                g_app.cfg.sfxVolume = cur_v;
+                audio_set_sfx_volume(cur_v);
+                config_save();
+                audio_play_click();
+            }
+            return;
+        }
         if (input_accept_pressed() || touched_row >= 0) {
             if (o && s_sel == 0) { back_to(2); return; }
-            int item = s_sel - o;
             if (item == 0) {
                 g_app.cfg.setMusic = 1 - g_app.cfg.setMusic;
                 ui_music_scan_and_start();
@@ -2080,6 +2155,9 @@ void menus_settings_update(void) {
             } else if (item == (mus ? 3 : 2)) {
                 g_app.cfg.setSounds = 1 - g_app.cfg.setSounds;
                 audio_set_sfx_enabled(g_app.cfg.setSounds != 0);
+            } else if (snd && item == theme_sfx_item) {
+                g_app.cfg.themeUiSounds = 1 - g_app.cfg.themeUiSounds;
+                audio_set_theme_sfx_enabled(g_app.cfg.themeUiSounds != 0);
             }
             config_save();
             audio_play_click();
@@ -2604,14 +2682,16 @@ static void draw_menu4(bool is_preview, int sel, int scroll) {
     int st = g_app.cfg.ps5ViewStyle;
     int o = page_has_back_row(4) ? 1 : 0;
     bool has_edges = (st != VIEW_PSISH);
-    int reset_item = has_edges ? 11 : 10;
+    bool has_clean_opts = (st == VIEW_PSISH || st == VIEW_XISH);
+    int base_sz = has_edges ? 9 : 8;
+    int reset_item = base_sz + (has_clean_opts ? 5 : 2);
     int cnt = o + reset_item + 1;
-    int tv[14];
+    int tv[20];
     mskin_begin_page(4, lang_get(LK_Page_Theme_Appearance), sel, (st == VIEW_CARTRIDGE) ? (o + 8) : (o + theme_rows(st, reset_item, tv)), s_menu2_last, is_preview);
-    const char *lbls[14];
-    char vals[14][128];
-    bool is_dd[14];
-    for (int i = 0; i < 14; i++) { lbls[i] = ""; vals[i][0] = '\0'; is_dd[i] = false; }
+    const char *lbls[20];
+    char vals[20][128];
+    bool is_dd[20];
+    for (int i = 0; i < 20; i++) { lbls[i] = ""; vals[i][0] = '\0'; is_dd[i] = false; }
     int r = 0;
     if (o) {
         lbls[r] = lang_get(LK_Back_Chevron);
@@ -2692,10 +2772,21 @@ static void draw_menu4(bool is_preview, int sel, int scroll) {
     lbls[r] = "Highlight Zoom: ";
     snprintf(vals[r], 128, "%s", (st == VIEW_CARTRIDGE) ? "Cartridge (fixed)" : focus_zoom_name(g_app.cfg.focusZoom[st]));
     is_dd[r] = (st != VIEW_CARTRIDGE); r++;
+    if (has_clean_opts) {
+        lbls[r] = "Show Recently Played: ";
+        snprintf(vals[r], 128, "%s", on_off(st == VIEW_PSISH ? g_app.cfg.ps5ShowRecent : g_app.cfg.xishShowRecent));
+        r++;
+        lbls[r] = "Show Button Hints: ";
+        snprintf(vals[r], 128, "%s", on_off(st == VIEW_PSISH ? g_app.cfg.ps5ShowFooterHints : g_app.cfg.xishShowFooterHints));
+        r++;
+        lbls[r] = "Show Game Counter: ";
+        snprintf(vals[r], 128, "%s", on_off(st == VIEW_PSISH ? g_app.cfg.ps5ShowGameCount : g_app.cfg.xishShowGameCount));
+        r++;
+    }
     lbls[r] = "Reset Theme: ";
     snprintf(vals[r], 128, "%s", s_reset_armed ? "Press Select again to confirm" : "Select to reset");
     r++;
-    int vis[14];
+    int vis[20];
     int nvis = theme_rows(st, reset_item, vis);
     for (int i = 0; i < nvis; i++) {
         int from = o + vis[i];
@@ -2808,7 +2899,9 @@ static void settings_ink_colors(unsigned int *pri, unsigned int *mut) {
 static void draw_menu12(bool is_preview, int sel) {
     int o = page_has_back_row(12) ? 1 : 0;
     bool mus = (g_app.cfg.setMusic != 0);
-    int cnt = o + (mus ? 4 : 3);
+    bool snd = (g_app.cfg.setSounds != 0);
+    int cnt = o + (mus ? 4 : 3) + (snd ? 2 : 0);
+    if (sel >= cnt) sel = cnt - 1;
     mskin_begin_page(12, lang_get(LK_Audio), sel, cnt, s_menu2_last, is_preview);
     int r = 0;
     if (o) {
@@ -2821,6 +2914,37 @@ static void draw_menu12(bool is_preview, int sel) {
     }
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Shuffle_music_colon), on_off(g_app.cfg.setMusicShuffle), sel == r, NULL, false); r++;
     mskin_draw_row(r, 92.0f + (float)r * 47.0f, lang_get(LK_Sounds_colon), on_off(g_app.cfg.setSounds), sel == r, NULL, false); r++;
+    if (snd) {
+        mskin_draw_row(r, 92.0f + (float)r * 47.0f, "Theme UI Sounds:", on_off(g_app.cfg.themeUiSounds), sel == r, NULL, false); r++;
+        int vpct = g_app.cfg.sfxVolume;
+        if (vpct < 10) vpct = 70;
+        if (vpct > 100) vpct = 100;
+        vpct = (vpct / 10) * 10;
+        char vstr[16];
+        snprintf(vstr, sizeof(vstr), "%d%%", vpct);
+        float ry = 92.0f + (float)r * 47.0f;
+        mskin_draw_row(r, ry, "UI Sound Volume:", vstr, sel == r, NULL, false);
+        if (!is_preview) {
+            float hx0, hx1; mskin_content_x(&hx0, &hx1);
+            unsigned int ip, im; settings_ink_colors(&ip, &im);
+            unsigned int accent = ip;
+            int st = g_app.cfg.ps5ViewStyle;
+            if (st == VIEW_NSWISH) accent = ui_nsw_hl(255);
+            else if (st == VIEW_XISH) accent = ui_xbox_hl(255);
+            else if (st == VIEW_DECKISH || st == VIEW_FLIXISH) accent = ui_steam_hl(255);
+            else if (st == VIEW_PSISH) accent = ui_ps5_hl(255);
+            float sw = 140.0f;
+            float sx0 = hx1 - sw - 74.0f;
+            float sy_mid = ry - g_mskin.scroll + 13.5f;
+            float sh = 6.0f;
+            float frac = (float)(vpct - 10) / 90.0f;
+            float fw = sw * frac;
+            gfx_draw_rounded_rect(sx0, sy_mid - sh * 0.5f, sw, sh, 3.0f, ui_alpha_mul(im, 0.35f));
+            if (fw > 2.0f) gfx_draw_rounded_rect(sx0, sy_mid - sh * 0.5f, fw, sh, 3.0f, (sel == r) ? accent : ip);
+            gfx_draw_circle(sx0 + fw, sy_mid, (sel == r) ? 7.0f : 5.5f, (sel == r) ? accent : ip);
+        }
+        r++;
+    }
     if (!is_preview) {
         mskin_add_footer(g_ui_assets.btn_o, mskin_o_label());
         mskin_add_footer(g_ui_assets.btn_x, lang_get(LK_Select));
@@ -3063,7 +3187,7 @@ void menus_settings_draw(void) {
         float cy_off = (g_app.cfg.ps5ViewStyle == VIEW_CARTRIDGE) ? 30.0f : 0.0f;
         float ytxt = 144.0f + cy_off;
         if (m == 18) {
-            snprintf(val, sizeof(val), "ModernFlow v0.57 Native C  |  Sounds %s",
+            snprintf(val, sizeof(val), "ModernFlow v" MF_APP_VERSION " Native C  |  Sounds %s",
                      g_app.cfg.setSounds ? "On" : "Off");
             gfx_draw_text_clipped(hx0 + 8.0f, 144.0f + cy_off, hw, 18, hip, val);
             ytxt = 178.0f + cy_off;

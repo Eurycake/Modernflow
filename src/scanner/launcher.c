@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <zlib.h>
+#include <psp2/io/fcntl.h>
 #define ADR_OPTS_FILE MF_DATA_DIR "/adrenaline_overrides.dat"
 #define LAST_LAUNCHED_FILE MF_DATA_DIR "/last_launched.dat"
 #define RETROLNCR_DIR "ux0:/app/RETROLNCR"
@@ -207,6 +209,164 @@ bool launcher_install_adrenaline_vpk(void) {
 int launcher_install_adrenaline_vpk_poll(void) {
     return sys_install_vpk_poll();
 }
+static bool adr_file_crc32(const char *path, uint32_t *out_crc) {
+    if (!path || !out_crc) return false;
+    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+    if (fd < 0) return false;
+    uint8_t buf[16384];
+    uLong crc = crc32(0L, Z_NULL, 0);
+    int rd;
+    while ((rd = sceIoRead(fd, buf, sizeof(buf))) > 0) {
+        crc = crc32(crc, buf, (uInt)rd);
+    }
+    sceIoClose(fd);
+    if (rd < 0) return false;
+    *out_crc = (uint32_t)crc;
+    return true;
+}
+static bool adr_in_list(uint32_t crc, const uint32_t *list, int n) {
+    for (int i = 0; i < n; i++) {
+        if (crc == list[i]) return true;
+    }
+    return false;
+}
+bool launcher_ensure_adrenaline_modules(bool silent_if_ok) {
+    const char *adr_dir = "ux0:/app/PSPEMUCFW";
+    const char *mod_dir = "ux0:/app/PSPEMUCFW/sce_module";
+    if (!sys_does_dir_exist(mod_dir)) return false;
+
+    static const char *const k_names[5] = {
+        "adrbubblebooter.suprx",
+        "adrenaline_kernel.skprx",
+        "adrenaline_user.suprx",
+        "adrenaline_vsh.suprx",
+        "bootconv.suprx"
+    };
+    static const uint32_t k_target_v7[5]   = { 0x039095fdU, 0x21bd6d72U, 0x2c6fb429U, 0x485293a1U, 0xd072fe17U };
+    static const uint32_t k_target_802[5]  = { 0x02c3104eU, 0x373bd9d6U, 0xa046ad91U, 0x2a23114dU, 0x84bf1418U };
+    static const uint32_t k_target_810[5]  = { 0x0fb44ed7U, 0xe4ed80a9U, 0x594f61c5U, 0x00e238abU, 0x508a48eaU };
+
+    static const uint32_t k_v7_k[]  = { 0x20f7c5cdU, 0xc9f84053U, 0x21bd6d72U };
+    static const uint32_t k_v7_u[]  = { 0x5487a9c3U, 0xf5116106U, 0x9e1b321aU, 0x2c6fb429U };
+    static const uint32_t k_v7_v[]  = { 0xfa85cd74U, 0x485293a1U };
+
+    static const uint32_t k_802_k[] = { 0x3b998f83U, 0x373bd9d6U };
+    static const uint32_t k_802_u[] = { 0xeddf100eU, 0xcb75a035U, 0x6c4b9257U, 0xa046ad91U };
+    static const uint32_t k_802_v[] = { 0xcae14c01U, 0x2a23114dU };
+
+    static const uint32_t k_810_k[] = { 0xa075dc96U, 0xe4ed80a9U };
+    static const uint32_t k_810_u[] = { 0x440f05dfU, 0x594f61c5U };
+    static const uint32_t k_810_v[] = { 0x0c0f9dd8U, 0x00e238abU };
+
+    uint32_t ck = 0, cu = 0, cv = 0;
+    bool hk = adr_file_crc32("ux0:/app/PSPEMUCFW/sce_module/adrenaline_kernel.skprx", &ck);
+    bool hu = adr_file_crc32("ux0:/app/PSPEMUCFW/sce_module/adrenaline_user.suprx", &cu);
+    bool hv = adr_file_crc32("ux0:/app/PSPEMUCFW/sce_module/adrenaline_vsh.suprx", &cv);
+
+    const char *src_dir = NULL;
+    const uint32_t *target = NULL;
+    const char *fam_label = NULL;
+    if (hk && hu && hv &&
+        adr_in_list(ck, k_v7_k, 3) && adr_in_list(cu, k_v7_u, 4) && adr_in_list(cv, k_v7_v, 2)) {
+        src_dir = "app0:/payloads/abm/modules/sce_module_abm_v7";
+        target = k_target_v7;
+        fam_label = "Adrenaline v7";
+    } else if (hk && hu && hv &&
+               adr_in_list(ck, k_802_k, 2) && adr_in_list(cu, k_802_u, 4) && adr_in_list(cv, k_802_v, 2)) {
+        src_dir = "app0:/payloads/abm/modules/sce_module_abm_8.0.2";
+        target = k_target_802;
+        fam_label = "Adrenaline 8.0.2";
+    } else if (hk && hu && hv &&
+               adr_in_list(ck, k_810_k, 2) && adr_in_list(cu, k_810_u, 2) && adr_in_list(cv, k_810_v, 2)) {
+        src_dir = "app0:/payloads/abm/modules/sce_module_abm_8.1.0";
+        target = k_target_810;
+        fam_label = "Adrenaline 8.1.0";
+    } else {
+        if (!silent_if_ok) {
+            input_msg_alert("Unsupported Adrenaline version detected.\nNo Adrenaline files were modified.");
+        }
+        return false;
+    }
+
+    bool need_copy[5] = { false, false, false, false, false };
+    int update_cnt = 0;
+    char dst_p[256], src_p[256], new_p[256];
+    for (int i = 0; i < 5; i++) {
+        snprintf(dst_p, sizeof(dst_p), "%s/%s", mod_dir, k_names[i]);
+        uint32_t cur_crc = 0;
+        if (!adr_file_crc32(dst_p, &cur_crc) || cur_crc != target[i]) {
+            need_copy[i] = true;
+            update_cnt++;
+        }
+    }
+    char abin_dst[256], mcol_dst[256];
+    snprintf(abin_dst, sizeof(abin_dst), "%s/adrenaline.bin", adr_dir);
+    snprintf(mcol_dst, sizeof(mcol_dst), "%s/menucolor.bin", adr_dir);
+    bool copy_bins = false;
+    if (!sys_does_file_exist(abin_dst) && sys_does_file_exist("app0:/payloads/abm/bubbles/adrenaline.bin")) {
+        sys_copy_file("app0:/payloads/abm/bubbles/adrenaline.bin", abin_dst);
+        copy_bins = true;
+    }
+    if (!sys_does_file_exist(mcol_dst) && sys_does_file_exist("app0:/payloads/abm/bubbles/menucolor.bin")) {
+        sys_copy_file("app0:/payloads/abm/bubbles/menucolor.bin", mcol_dst);
+        copy_bins = true;
+    }
+    if (update_cnt == 0 && !copy_bins) return true;
+    if (update_cnt == 0) {
+        if (!silent_if_ok) input_msg_alert("Adrenaline launcher files are up to date.");
+        return true;
+    }
+
+    bool ready = true;
+    for (int i = 0; i < 5; i++) {
+        if (!need_copy[i]) continue;
+        snprintf(src_p, sizeof(src_p), "%s/%s", src_dir, k_names[i]);
+        snprintf(new_p, sizeof(new_p), "%s/%s.new", mod_dir, k_names[i]);
+        if (sys_does_file_exist(new_p)) sys_delete_file(new_p);
+        uint32_t scrc = 0, ncrc = 0;
+        if (ready && adr_file_crc32(src_p, &scrc) && scrc == target[i] &&
+            sys_copy_file(src_p, new_p) && adr_file_crc32(new_p, &ncrc) && ncrc == target[i]) {
+            continue;
+        }
+        ready = false;
+    }
+    if (!ready) {
+        for (int i = 0; i < 5; i++) {
+            if (!need_copy[i]) continue;
+            snprintf(new_p, sizeof(new_p), "%s/%s.new", mod_dir, k_names[i]);
+            if (sys_does_file_exist(new_p)) sys_delete_file(new_p);
+        }
+        if (!silent_if_ok) input_msg_alert("Failed to prepare Adrenaline module updates.");
+        return false;
+    }
+
+    bool failed = false;
+    for (int i = 0; i < 5; i++) {
+        if (!need_copy[i]) continue;
+        snprintf(src_p, sizeof(src_p), "%s/%s", src_dir, k_names[i]);
+        snprintf(dst_p, sizeof(dst_p), "%s/%s", mod_dir, k_names[i]);
+        snprintf(new_p, sizeof(new_p), "%s/%s.new", mod_dir, k_names[i]);
+        if (sys_does_file_exist(dst_p)) sys_delete_file(dst_p);
+        sys_rename(new_p, dst_p);
+        uint32_t dcrc = 0;
+        if (!adr_file_crc32(dst_p, &dcrc) || dcrc != target[i]) {
+            sys_copy_file(src_p, dst_p);
+            if (!adr_file_crc32(dst_p, &dcrc) || dcrc != target[i]) failed = true;
+        }
+    }
+    if (failed) {
+        input_msg_alert("Failed to install some Adrenaline modules.\nPlease reinstall Adrenaline if issues occur.");
+        return false;
+    }
+    char msg[256];
+    snprintf(msg, sizeof(msg),
+             "Updated Adrenaline modules for %s.\n\nRestart your PS Vita now for changes to take effect?",
+             fam_label);
+    if (input_msg_confirm(msg)) {
+        sys_reboot();
+    }
+    return false;
+}
 bool launcher_launch_default_app(const char *title_id) {
     if (!title_id || !title_id[0]) return false;
     if (strcmp(title_id, "NPXS10015") == 0) {
@@ -364,6 +524,7 @@ static void record_game_launch(const GameEntry *g) {
     cache_push_recently_played(g);
     save_last_launched(g);
     plugin_mark_launch_req();
+    audio_wait_sfx_brief(500);
 }
 bool launcher_launch_game(const GameEntry *g) {
     if (!g) return false;
@@ -413,6 +574,7 @@ bool launcher_launch_game(const GameEntry *g) {
             return false;
         }
         if (!ensure_emulator("PSPEMUCFW", lang_get(LK_Emulator_not_installed_Adrenaline))) return false;
+        if (!launcher_ensure_adrenaline_modules(true)) return false;
         if (!sys_does_file_exist(g->game_path) && !sys_does_dir_exist(g->game_path)) {
             input_msg_alert(lang_get(LK_Game_not_installed_rescan));
             return false;

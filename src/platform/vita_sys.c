@@ -31,21 +31,30 @@
 static bool s_sys_inited = false;
 static bool s_shellutil_inited = false;
 static volatile bool s_suspended = false;
+static volatile bool s_app_suspended = false;
 static SceUID s_pwr_cb = -1;
 static int power_cb(int notifyId, int notifyCount, int powerInfo, void *common) {
     (void)notifyId; (void)notifyCount; (void)common;
-    /* Ignore APP_SUSPEND so LiveArea switches cannot freeze. */
     if (powerInfo & (SCE_POWER_CB_SYSTEM_SUSPEND |
                      SCE_POWER_CB_LOW_BATTERY_SUSPEND |
                      SCE_POWER_CB_THERMAL_SUSPEND)) {
         s_suspended = true;
         audio_set_suspended(true);
         net_close_idle_connections();
-    } else if (powerInfo & (SCE_POWER_CB_SYSTEM_RESUMING |
-                            SCE_POWER_CB_SYSTEM_RESUME |
-                            SCE_POWER_CB_AFTER_SYSTEM_RESUME |
-                            SCE_POWER_CB_APP_RESUME)) {
+    }
+    if (powerInfo & SCE_POWER_CB_APP_SUSPEND) {
+        s_app_suspended = true;
+    }
+    if (powerInfo & (SCE_POWER_CB_SYSTEM_RESUMING |
+                     SCE_POWER_CB_SYSTEM_RESUME |
+                     SCE_POWER_CB_AFTER_SYSTEM_RESUME)) {
         s_suspended = false;
+        audio_set_suspended(false);
+    }
+    if (powerInfo & (SCE_POWER_CB_APP_RESUMING |
+                     SCE_POWER_CB_APP_RESUME)) {
+        s_suspended = false;
+        s_app_suspended = false;
         audio_set_suspended(false);
     }
     return 0;
@@ -97,7 +106,13 @@ void sys_poll_power_events(void) {
     sceKernelCheckCallback();
 }
 bool sys_is_suspended(void) {
-    return s_suspended;
+    return s_suspended || (scePowerIsSuspendRequired() == SCE_TRUE);
+}
+bool sys_is_app_suspended(void) {
+    return s_app_suspended;
+}
+void sys_clear_app_suspended(void) {
+    s_app_suspended = false;
 }
 uint64_t sys_get_time_ms(void) {
     return sceKernelGetProcessTimeWide() / 1000ULL;

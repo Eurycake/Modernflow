@@ -522,6 +522,7 @@ void view_psish_draw(void) {
             }
         }
     }
+    if (!g_app.cfg.ps5ShowRecent) g_ui.focus = 0;
     const GameEntry *focused = NULL;
     if (g_ui.focus == 1 && g_ui.rsel >= 1 && g_ui.rsel <= g_app.recently_played.count) {
         focused = &g_app.recently_played.items[g_ui.rsel - 1];
@@ -577,8 +578,14 @@ void view_psish_draw(void) {
         g_ui.gt = 0.0f; g_ui.gt_dir = 0; g_ui.lib = false;
         draw_ps5_top_overlay();
         gfx_draw_text_center(SCREEN_W * 0.5f, 250, 22, ui_text_muted(), lang_get(LK_Search_No_Results));
-        draw_ps5_footer_actions(490.0f, gfx_rgba(255, 255, 255, 255));
-        draw_ps5_recent();
+        if (g_app.cfg.ps5ShowFooterHints) {
+            draw_ps5_footer_actions(490.0f, gfx_rgba(255, 255, 255, 255));
+        }
+        if (g_app.cfg.ps5ShowRecent) {
+            draw_ps5_recent();
+        } else {
+            g_ui.recent_hit_count = 0;
+        }
         return;
     }
     if (g_app.selected_index < 0) g_app.selected_index = 0;
@@ -862,8 +869,9 @@ void view_psish_draw(void) {
         unsigned int FS = ui_fade_color(gfx_rgba(0, 0, 0, 170), kp);
         float CX = 254.0f;
         float cmax = fminf(iw_max, 640.0f);
-        float TY = 84.0f + yoff + 266.0f + i_panel;
-        float PYL_ref = 84.0f + yoff + 334.0f + i_panel;
+        float clean_shift = g_app.cfg.ps5ShowRecent ? 0.0f : 46.0f;
+        float TY = 84.0f + yoff + 266.0f + i_panel + clean_shift;
+        float PYL_ref = 84.0f + yoff + 334.0f + i_panel + clean_shift;
         bool show_info = config_show_info_get(sel_game);
         bool is_continue = (show_info && g_app.recently_played.count > 0 &&
                             strcmp(g_app.recently_played.items[0].game_path, sel_game->game_path) == 0);
@@ -875,19 +883,25 @@ void view_psish_draw(void) {
             int raw_h = (int)vita2d_texture_get_height(logo_tex);
             if (raw_w > 0 && raw_h > 0) {
                 float logo_bot = show_info ? (TY + 34.0f) : (PYL_ref - 10.0f);
-                float max_cap_h = show_info ? 96.0f : 120.0f;
+                float avail_h = fmaxf(56.0f, logo_bot - (tile_y + PS5_MAXH + 8.0f));
+                float max_cap_h = fminf(avail_h * 0.95f, 150.0f);
+                float max_cap_w = fminf(440.0f + fmaxf(0.0f, avail_h - 110.0f) * 1.1f, 500.0f);
                 float aspect = (float)raw_w / (float)raw_h;
-                float lh = sqrtf((show_info ? 31000.0f : 42000.0f) / fmaxf(aspect, 0.5f));
+                float eff_h = (avail_h <= 135.0f) ? avail_h : (135.0f + (avail_h - 135.0f) * 0.55f);
+                float lh = sqrtf((eff_h * 365.0f) / fmaxf(aspect, 0.5f));
+                float min_y_fill = fminf(max_cap_h, avail_h * 0.78f);
+                if (aspect <= 2.4f && lh < min_y_fill) {
+                    lh = min_y_fill;
+                }
                 if (lh > max_cap_h) lh = max_cap_h;
-                if (lh < 66.0f) lh = 66.0f;
+                if (lh < 66.0f) lh = fminf(66.0f, avail_h);
                 float lw = lh * aspect;
-                if (lw > 440.0f) {
-                    lw = 440.0f;
+                if (lw > max_cap_w) {
+                    lw = max_cap_w;
                     lh = lw / aspect;
                 }
-                float max_lh = logo_bot - (tile_y + PS5_MAXH + 6.0f);
-                if (max_lh > 56.0f && lh > max_lh) {
-                    lh = max_lh;
+                if (lh > avail_h) {
+                    lh = avail_h;
                     lw = lh * aspect;
                 }
                 lw = floorf(lw + 0.5f);
@@ -957,7 +971,8 @@ void view_psish_draw(void) {
     if (pf > 0.01f && sel_game && !g_ui.grid_mode && g_ui.gt_dir == 0) {
         const unsigned int pill_font = 24;
         float CX = 254.0f;
-        float PYL = 84.0f + yoff + 334.0f + i_panel;
+        float clean_shift = g_app.cfg.ps5ShowRecent ? 0.0f : 46.0f;
+        float PYL = 84.0f + yoff + 334.0f + i_panel + clean_shift;
         float ph = 48.0f;
         int pr = (int)(ph * 0.5f);
         float pill_gap = 12.0f;
@@ -1004,8 +1019,15 @@ void view_psish_draw(void) {
         g_ui.pill_hits[1] = (UiHitRect){(int)PXP, (int)(PYL - 2), (int)(PXP + play_w), (int)(PYL + ph + 2), 1};
         g_ui.pill_hits[2] = (UiHitRect){(int)ox_btn, (int)(PYL - 2), (int)(ox_btn + opt_w), (int)(PYL + ph + 2), 2};
     }
-    draw_ps5_footer_actions(490.0f + yoff + i_label, FWL);
-    if (!g_ui.lib && !g_ui.grid_mode && g_ui.gt_dir == 0 && total > 0) {
+    if (g_app.cfg.ps5ShowFooterHints) {
+        draw_ps5_footer_actions(490.0f + yoff + i_label, FWL);
+    } else {
+        memset(&g_ui.layout_btn_hit, 0, sizeof(g_ui.layout_btn_hit));
+        memset(&g_ui.pill_hits[3], 0, sizeof(g_ui.pill_hits[3]));
+        memset(&g_ui.pill_hits[4], 0, sizeof(g_ui.pill_hits[4]));
+        memset(&g_ui.pill_hits[5], 0, sizeof(g_ui.pill_hits[5]));
+    }
+    if (g_app.cfg.ps5ShowGameCount && !g_ui.lib && !g_ui.grid_mode && g_ui.gt_dir == 0 && total > 0) {
         char cnt_str[32];
         snprintf(cnt_str, sizeof(cnt_str), "%d/%d", p, total);
         int cw = gfx_text_width(cnt_str, 16);
@@ -1014,7 +1036,11 @@ void view_psish_draw(void) {
         gfx_draw_text(cx_cnt + 1.0f, cy_cnt + 1.0f, 16, gfx_rgba(0, 0, 0, 120), cnt_str);
         gfx_draw_text(cx_cnt, cy_cnt, 16, FWL, cnt_str);
     }
-    draw_ps5_recent();
+    if (g_app.cfg.ps5ShowRecent) {
+        draw_ps5_recent();
+    } else {
+        g_ui.recent_hit_count = 0;
+    }
     if (g_ui.grid_mode) ui_grid_draw(def);
     draw_ps5_top_overlay();
     if (g_ui.ps5_intro_active) {
@@ -1065,10 +1091,11 @@ void view_psish_update(void) {
     const GameList *def = &g_app.active_view_list;
     int total = def->count;
     int seq_total = total + 1;
-    int recent_n = g_app.recently_played.count;
+    int recent_n = g_app.cfg.ps5ShowRecent ? g_app.recently_played.count : 0;
     if (recent_n > 5) recent_n = 5;
+    if (!g_app.cfg.ps5ShowRecent) g_ui.focus = 0;
     if (input_pressed(SCE_CTRL_START)) {
-        audio_play_click();
+        audio_play_deck_modal(true);
         g_app.show_menu = 2;
         return;
     }
@@ -1110,7 +1137,7 @@ void view_psish_update(void) {
             else if (g_ui.top == 3) ui_launch_default_app("files");
             else if (g_ui.top == 4) ui_launch_default_app("media");
             else if (g_ui.top == 5) ui_open_search();
-            else if (g_ui.top == 6) { g_app.show_menu = 2; audio_play_click(); }
+            else if (g_ui.top == 6) { g_app.show_menu = 2; audio_play_deck_modal(true); }
         }
         return;
     }
@@ -1185,7 +1212,7 @@ void view_psish_update(void) {
             if (hit_rect(&g_ui.top_files_hit, tx, ty)) { ui_launch_default_app("files"); return; }
             if (hit_rect(&g_ui.top_media_hit, tx, ty)) { ui_launch_default_app("media"); return; }
             if (hit_rect(&g_ui.top_search_hit, tx, ty)) { ui_open_search(); return; }
-            if (hit_rect(&g_ui.top_gear_hit, tx, ty)) { g_app.show_menu = 2; audio_play_click(); return; }
+            if (hit_rect(&g_ui.top_gear_hit, tx, ty)) { g_app.show_menu = 2; audio_play_deck_modal(true); return; }
             if (hit_rect(&g_ui.layout_btn_hit, tx, ty)) { ui_grid_toggle_layout(true); return; }
             if (hit_rect(&g_ui.pill_hits[3], tx, ty)) { ui_step_category(1); return; }
             if (hit_rect(&g_ui.pill_hits[4], tx, ty)) { ui_step_category(-1); return; }
@@ -1203,7 +1230,7 @@ void view_psish_update(void) {
                 if (g_ui.focus == 1) launch_or_details_recent(g_ui.rsel, true);
                 else if (total > 0) {
                     ui_ps5_track_new_game_view(&def->items[g_app.selected_index], true);
-                    audio_play_click();
+                    audio_play_deck_modal(true);
                     g_app.show_menu = 1;
                 }
                 return;
@@ -1322,7 +1349,7 @@ void view_psish_update(void) {
     }
     if (input_pressed(SCE_CTRL_TRIANGLE) && !g_ui.lib && total > 0) {
         ui_ps5_track_new_game_view(&def->items[g_app.selected_index], true);
-        audio_play_click();
+        audio_play_deck_modal(true);
         g_app.show_menu = 1;
         return;
     }

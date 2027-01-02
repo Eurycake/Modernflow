@@ -265,6 +265,7 @@ int main(int argc, char *argv[]) {
     uint64_t sf_since = sys_get_time_ms();
     bool sf_skip = false;
     bool prev_boot_busy = false;
+    bool was_paused = false;
     extern uint32_t g_fx_part_us[10];
     float sf_fx[10] = {0};
     for (int i = 0; i < s_bs_n; i++) debug_log_ram("boot_step: %s at=%lu", s_bs_name[i], s_bs_at[i]);
@@ -273,11 +274,33 @@ int main(int argc, char *argv[]) {
     debug_log_flush("boot: ms=%lu", (unsigned long)((sceKernelGetProcessTimeWide() - boot_t0) / 1000ULL));
     while (g_app.running) {
         sys_poll_power_events();
-        if (sys_is_suspended()) {
+        bool sys_susp = sys_is_suspended();
+        if (!sys_susp && sys_is_app_suspended()) {
+            input_update(g_app.cfg.setSwap_X_O_buttons != 0);
+            const InputState *inp = input_get();
+            if (inp->buttons != 0 || inp->pressed != 0 || inp->touch_down || inp->touch_just_pressed ||
+                inp->lx < -32 || inp->lx > 32 || inp->ly < -32 || inp->ly > 32 ||
+                inp->rx < -32 || inp->rx > 32 || inp->ry < -32 || inp->ry > 32) {
+                sys_clear_app_suspended();
+            }
+        }
+        if (sys_susp || sys_is_app_suspended()) {
+            if (!was_paused) {
+                vita2d_wait_rendering_done();
+                was_paused = true;
+            }
             sceKernelDelayThreadCB(50000);
             gfx_mark_gpu_recovery();
             prev_frame_ms = sys_get_time_ms();
             continue;
+        }
+        if (was_paused) {
+            was_paused = false;
+            sceKernelDelayThreadCB(100000);
+            gfx_mark_gpu_recovery();
+            sys_set_overclock();
+            sf_skip = true;
+            prev_frame_ms = sys_get_time_ms();
         }
         {
             uint64_t fnow = sys_get_time_ms();

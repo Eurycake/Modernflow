@@ -20,6 +20,7 @@ extern "C" {
 #define MF_COLLECTIONS_DIR "ux0:/data/ModernFlow/COLLECTIONS"
 #define MF_DATABASES_DIR  "ux0:/data/ModernFlow/DATABASES"
 #define MF_RETROFLOW_DIR  "ux0:/data/RetroFlow"
+#define MF_APP_VERSION    "0.6.9"
 #define ART_DL_SGDB       (1 << 0)
 #define ART_DL_HEXFLOW    (1 << 1)
 #define ART_DL_LIBRETRO   (1 << 2)
@@ -165,6 +166,8 @@ typedef struct {
     int ps5DynamicTheme;
     int deckLayoutMode;
     int deckUiSounds;
+    int themeUiSounds;
+    int sfxVolume;
     int bgTransition;
     int coverSize[MF_VIEW_COUNT];
     int focusZoom[MF_VIEW_COUNT];
@@ -173,6 +176,12 @@ typedef struct {
     int cartPatOpacity;
     int cartVignette;
     int showInfoInMain;
+    int ps5ShowRecent;
+    int ps5ShowFooterHints;
+    int ps5ShowGameCount;
+    int xishShowRecent;
+    int xishShowFooterHints;
+    int xishShowGameCount;
     char startCategory_collection[128];
     char username[32];
     char def_store[8][32];

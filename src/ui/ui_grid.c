@@ -631,6 +631,7 @@ static void draw_ps5_grid(const GameList *def) {
         if (fabsf(sd) < 0.02f || fabsf(sd) > 8.0f) s_ps5_sf = (float)g_ui.grid_scroll;
         else s_ps5_sf += sd * 0.30f;
     }
+    g_ui.dk_scroll_pos = s_ps5_sf;
     int d_first = (int)floorf(s_ps5_sf) * GL.cols + 1;
     if (d_first < 1) d_first = 1;
     int d_last = ((int)ceilf(s_ps5_sf) + GL.rows_vis + 1) * GL.cols;

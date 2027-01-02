@@ -115,6 +115,8 @@ void config_theme_defaults(AppConfig *cfg) {
     cfg->ps5DynamicTheme   = 0;
     cfg->deckLayoutMode    = 1;
     cfg->deckUiSounds      = 1;
+    cfg->themeUiSounds     = 1;
+    cfg->sfxVolume         = 70;
     cfg->bgTransition = 1;
     for (int v = 0; v < MF_VIEW_COUNT; v++) { cfg->coverSize[v] = 1; cfg->focusZoom[v] = 2; }
     cfg->cartThemeMode  = 0;
@@ -122,6 +124,12 @@ void config_theme_defaults(AppConfig *cfg) {
     cfg->cartPatOpacity = 10;
     cfg->cartVignette   = 42;
     cfg->showInfoInMain = 1;
+    cfg->ps5ShowRecent = 1;
+    cfg->ps5ShowFooterHints = 1;
+    cfg->ps5ShowGameCount = 1;
+    cfg->xishShowRecent = 1;
+    cfg->xishShowFooterHints = 1;
+    cfg->xishShowGameCount = 1;
     cfg->setBackground = cfg->viewWall[cfg->ps5ViewStyle];
 }
 void config_reset_theme(void) {
@@ -311,12 +319,20 @@ void config_load(void) {
     if (parse_named_int(str, "PSish_Dynamic_Theme", &tmp) && tmp >= 0 && tmp <= 3) c->ps5DynamicTheme = tmp;
     if (parse_named_int(str, "DECKish_Layout_Mode", &tmp) && (tmp == 0 || tmp == 1)) c->deckLayoutMode = tmp;
     if (parse_named_int(str, "DECKish_UI_Sounds", &tmp) && (tmp == 0 || tmp == 1)) c->deckUiSounds = tmp;
+    if (parse_named_int(str, "Theme_UI_Sounds", &tmp) && (tmp == 0 || tmp == 1)) c->themeUiSounds = tmp;
+    if (parse_named_int(str, "SFX_Volume", &tmp) && tmp >= 10 && tmp <= 100) c->sfxVolume = (tmp / 10) * 10;
     if (parse_named_int(str, "BG_Transition", &tmp) && tmp >= 0 && tmp <= 6) c->bgTransition = tmp;
     if (parse_named_int(str, "Cartridge_Theme_Mode", &tmp) && tmp >= 0 && tmp <= 3) c->cartThemeMode = tmp;
     if (parse_named_int(str, "Cartridge_Pattern", &tmp) && tmp >= 0 && tmp <= 3) c->cartPattern = tmp;
     if (parse_named_int(str, "Cartridge_Pat_Opacity", &tmp) && tmp >= 0 && tmp <= 40) c->cartPatOpacity = tmp;
     if (parse_named_int(str, "Cartridge_Vignette", &tmp) && tmp >= 0 && tmp <= 80) c->cartVignette = tmp;
     if (parse_named_int(str, "Show_Info_Main", &tmp) && (tmp == 0 || tmp == 1)) c->showInfoInMain = tmp;
+    if (parse_named_int(str, "PS5_Show_Recent", &tmp) && (tmp == 0 || tmp == 1)) c->ps5ShowRecent = tmp;
+    if (parse_named_int(str, "PS5_Show_Footer_Hints", &tmp) && (tmp == 0 || tmp == 1)) c->ps5ShowFooterHints = tmp;
+    if (parse_named_int(str, "PS5_Show_Game_Count", &tmp) && (tmp == 0 || tmp == 1)) c->ps5ShowGameCount = tmp;
+    if (parse_named_int(str, "Xish_Show_Recent", &tmp) && (tmp == 0 || tmp == 1)) c->xishShowRecent = tmp;
+    if (parse_named_int(str, "Xish_Show_Footer_Hints", &tmp) && (tmp == 0 || tmp == 1)) c->xishShowFooterHints = tmp;
+    if (parse_named_int(str, "Xish_Show_Game_Count", &tmp) && (tmp == 0 || tmp == 1)) c->xishShowGameCount = tmp;
     if (parse_named_int(str, "HD_Backgrounds", &tmp) && (tmp == 0 || tmp == 1)) c->hdBackgrounds = tmp;
     if (parse_named_int(str, "Art_Sources_Mask", &tmp) && tmp > 0 && tmp <= 15) c->artSourcesMask = tmp;
     if (parse_named_int(str, "Use_RetroFlow_Art", &tmp) && (tmp == 0 || tmp == 1)) c->useRetroFlowArt = tmp;
@@ -416,6 +432,8 @@ void config_save(void) {
         "PSish_Dynamic_Theme=%d \n"
         "DECKish_Layout_Mode=%d \n"
         "DECKish_UI_Sounds=%d \n"
+        "Theme_UI_Sounds=%d \n"
+        "SFX_Volume=%d \n"
         "Color_Palette=3 \n"
         "BG_Transition=%d \n"
         "Cover_Size_0=%d \n" "Cover_Size_1=%d \n" "Cover_Size_2=%d \n" "Cover_Size_3=%d \n" "Cover_Size_4=%d \n" "Cover_Size_5=%d \n"
@@ -424,6 +442,12 @@ void config_save(void) {
         "Flixish_BG_Source=%d \n" "Flixish_Wallpaper=%d \n" "Flixish_Cover_Shape=%d \n" "Flixish_Cover_Edge=%d \n"
         "Cartridge_Theme_Mode=%d \n" "Cartridge_Pattern=%d \n" "Cartridge_Pat_Opacity=%d \n" "Cartridge_Vignette=%d \n"
         "Show_Info_Main=%d \n"
+        "PS5_Show_Recent=%d \n"
+        "PS5_Show_Footer_Hints=%d \n"
+        "PS5_Show_Game_Count=%d \n"
+        "Xish_Show_Recent=%d \n"
+        "Xish_Show_Footer_Hints=%d \n"
+        "Xish_Show_Game_Count=%d \n"
         "HD_Backgrounds=%d \n"
         "Art_Sources_Mask=%d \n"
         "Use_RetroFlow_Art=%d \n"
@@ -446,12 +470,14 @@ void config_save(void) {
         c->viewCoverShape[0], c->viewCoverShape[1], c->viewCoverShape[2], c->viewCoverShape[3], c->viewCoverShape[4],
         c->viewCoverEdge[0], c->viewCoverEdge[1], c->viewCoverEdge[2], c->viewCoverEdge[3], c->viewCoverEdge[4],
         c->ps5CarouselLayout, c->ps5SmoothBounce, c->ps5DynamicTheme,
-        c->deckLayoutMode, c->deckUiSounds, c->bgTransition, c->coverSize[0], c->coverSize[1], c->coverSize[2], c->coverSize[3], c->coverSize[4], c->coverSize[5],
+        c->deckLayoutMode, c->deckUiSounds, c->themeUiSounds, c->sfxVolume, c->bgTransition, c->coverSize[0], c->coverSize[1], c->coverSize[2], c->coverSize[3], c->coverSize[4], c->coverSize[5],
         c->focusZoom[0], c->focusZoom[1], c->focusZoom[2], c->focusZoom[3], c->focusZoom[4], c->focusZoom[5],
         c->flixThemeColor, c->flixPanelColor, c->flixHighlightColor,
         c->viewBgMode[5], c->viewWall[5], c->viewCoverShape[5], c->viewCoverEdge[5],
         c->cartThemeMode, c->cartPattern, c->cartPatOpacity, c->cartVignette,
         c->showInfoInMain,
+        c->ps5ShowRecent, c->ps5ShowFooterHints, c->ps5ShowGameCount,
+        c->xishShowRecent, c->xishShowFooterHints, c->xishShowGameCount,
         c->hdBackgrounds,
         c->artSourcesMask,
         c->useRetroFlowArt,

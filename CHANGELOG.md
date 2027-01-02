@@ -1,3 +1,16 @@
+## v0.6.9 - 2027-01-02
+
+### What's New
+- **Adrenaline 8.1.0 support (#23):** Auto-detects and updates modules for Adrenaline v7, 8.0.2, and 8.1.0 (credits: [RetroFlow Adrenaline Launcher](https://github.com/jimbob4000/RetroFlow-Launcher) by jimbob4000, [AdrenalineBubbleManager](https://github.com/ONElua/AdrenalineBubbleManager) by ONElua & [shoui520](https://github.com/shoui520), and Adrenaline by [TheOfficialFloW](https://github.com/TheOfficialFloW/Adrenaline) & [isage](https://github.com/isage/Adrenaline)).
+- **Theme UI sounds:** Custom navigation and select sounds (AI-made) for PSish, DECKish, Flixish, Xish, and NSWish, with a toggle and volume slider in **Settings > Audio**.
+- **Clean layout & dynamic logos (#24):** Hide Recently Played, button hints, or game counter in PSish and Xish (**Settings > Theme & Layout**) to show more background; PSish logos now scale to fill the extra space.
+
+### Fixes & Improvements
+- **NSWish:** Switch-style icons, solid highlight ring, better circle scrolling.
+- **Covers (#15):** Fixed custom collection covers and PSish Grid cover/crop updates.
+- **Cartridge:** Fixed playtime and Game Gear cart size.
+- **UI & Stability:** Fixed Details D-pad navigation, updated Guide, better sleep/GPU stability.
+
 ## v0.6.8 - 2026-12-30
 
 ### What's New

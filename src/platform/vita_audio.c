@@ -1,3 +1,4 @@
+#include "core/types.h"
 #include "platform/vita_audio.h"
 #include "platform/vita_sys.h"
 #include <psp2/audioout.h>
@@ -22,8 +23,20 @@ typedef struct {
 static SfxClip s_sfx_click = { NULL, 0 };
 static SfxClip s_sfx_ps    = { NULL, 0 };
 static SfxClip s_sfx_cart_insert = { NULL, 0 };
+static SfxClip s_sfx_ps_move     = { NULL, 0 };
+static SfxClip s_sfx_deck_move   = { NULL, 0 };
+static SfxClip s_sfx_nsw_move    = { NULL, 0 };
+static SfxClip s_sfx_xish_move   = { NULL, 0 };
+static SfxClip s_sfx_xish_confirm = { NULL, 0 };
+static SfxClip s_sfx_confirm     = { NULL, 0 };
+static SfxClip s_sfx_nsw_confirm = { NULL, 0 };
+static SfxClip s_sfx_nsw_tab     = { NULL, 0 };
+static SfxClip s_sfx_nsw_back    = { NULL, 0 };
 static volatile bool s_sfx_enabled = true;
+static volatile bool s_theme_sfx_enabled = true;
+static int s_sfx_vol_pct = 70;
 static volatile bool s_deck_mode = false;
+static volatile int s_view_style = 0;
 static volatile bool s_running = false;
 static volatile bool s_suspended = false;
 static SceUID s_audio_mutex = -1;
@@ -228,14 +241,19 @@ static void consume_sfx_queue(void) {
         int oldest_pos = -1;
         for (int i = 0; i < SFX_VOICES; i++) {
             if (s_active_sfx[i].active && s_active_sfx[i].clip == clip && s_active_sfx[i].fade_out == 0) {
-                same_cnt++;
-                if (s_active_sfx[i].pos > oldest_pos) {
-                    oldest_pos = s_active_sfx[i].pos;
-                    oldest_same = i;
+                if (!force) {
+                    s_active_sfx[i].fade_out = 768;
+                    s_active_sfx[i].fade_total = 768;
+                } else {
+                    same_cnt++;
+                    if (s_active_sfx[i].pos > oldest_pos) {
+                        oldest_pos = s_active_sfx[i].pos;
+                        oldest_same = i;
+                    }
                 }
             }
         }
-        if (same_cnt >= 3 && oldest_same >= 0) {
+        if (force && same_cnt >= 3 && oldest_same >= 0) {
             s_active_sfx[oldest_same].fade_out = 128;
             s_active_sfx[oldest_same].fade_total = 128;
         }
@@ -306,7 +324,7 @@ static int sfx_thread_fn(SceSize args, void *argp) {
             int n = rem < AUDIO_SAMPLES ? rem : AUDIO_SAMPLES;
             if (v->fade_out > 0 && v->fade_total > 0) {
                 for (int f = 0; f < n; f++) {
-                    int gain = (v->fade_out > 0) ? ((v->fade_out * 256) / v->fade_total) : 0;
+                    int gain = (v->fade_out > 0) ? ((v->fade_out * 224) / v->fade_total) : 0;
                     int si = (v->pos + f) * 2;
                     acc[f * 2 + 0] += ((int32_t)c->pcm[si + 0] * gain) >> 8;
                     acc[f * 2 + 1] += ((int32_t)c->pcm[si + 1] * gain) >> 8;
@@ -420,11 +438,25 @@ void audio_init(void) {
     load_ogg_clip("app0:/DATA/click1.ogg", &s_sfx_click);
     load_ogg_clip("app0:/DATA/click_ps.ogg", &s_sfx_ps);
     load_wav_clip("app0:/DATA/cart_insert.wav", &s_sfx_cart_insert);
+    load_ogg_clip("app0:/DATA/sfx_ps_move.ogg", &s_sfx_ps_move);
+    load_ogg_clip("app0:/DATA/sfx_deck_move.ogg", &s_sfx_deck_move);
+    load_ogg_clip("app0:/DATA/sfx_nsw_move.ogg", &s_sfx_nsw_move);
+    load_ogg_clip("app0:/DATA/sfx_xish_move.ogg", &s_sfx_xish_move);
+    load_ogg_clip("app0:/DATA/sfx_xish_confirm.ogg", &s_sfx_xish_confirm);
+    load_ogg_clip("app0:/DATA/sfx_confirm.ogg", &s_sfx_confirm);
+    load_ogg_clip("app0:/DATA/sfx_nsw_confirm.ogg", &s_sfx_nsw_confirm);
+    load_ogg_clip("app0:/DATA/sfx_nsw_tab.ogg", &s_sfx_nsw_tab);
+    load_ogg_clip("app0:/DATA/sfx_nsw_back.ogg", &s_sfx_nsw_back);
     /* MAIN port avoids blocking standby or Music app. */
     s_sfx_port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, AUDIO_SAMPLES, AUDIO_RATE, SCE_AUDIO_OUT_MODE_STEREO);
     if (s_sfx_port < 0) return;
-    int vols[2] = { SCE_AUDIO_VOLUME_0DB, SCE_AUDIO_VOLUME_0DB };
-    sceAudioOutSetVolume(s_sfx_port, SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH, vols);
+    {
+        int pv = (s_sfx_vol_pct * s_sfx_vol_pct * SCE_AUDIO_VOLUME_0DB) / 10000;
+        if (pv < 0) pv = 0;
+        if (pv > SCE_AUDIO_VOLUME_0DB) pv = SCE_AUDIO_VOLUME_0DB;
+        int vols[2] = { pv, pv };
+        sceAudioOutSetVolume(s_sfx_port, SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH, vols);
+    }
     s_audio_mutex = sceKernelCreateMutex("mf_aud_mtx", 0, 0, NULL);
     s_sfx_wake_sema = sceKernelCreateSema("mf_sfx_sem", 0, 0, 1, NULL);
     s_bgm_wake_sema = sceKernelCreateSema("mf_bgm_sem", 0, 0, 1, NULL);
@@ -473,13 +505,45 @@ void audio_shutdown(void) {
     free(s_sfx_click.pcm); s_sfx_click.pcm = NULL;
     free(s_sfx_ps.pcm);    s_sfx_ps.pcm = NULL;
     free(s_sfx_cart_insert.pcm); s_sfx_cart_insert.pcm = NULL;
+    free(s_sfx_ps_move.pcm);     s_sfx_ps_move.pcm = NULL;
+    free(s_sfx_deck_move.pcm);   s_sfx_deck_move.pcm = NULL;
+    free(s_sfx_nsw_move.pcm);    s_sfx_nsw_move.pcm = NULL;
+    free(s_sfx_xish_move.pcm);    s_sfx_xish_move.pcm = NULL;
+    free(s_sfx_xish_confirm.pcm); s_sfx_xish_confirm.pcm = NULL;
+    free(s_sfx_confirm.pcm);      s_sfx_confirm.pcm = NULL;
+    free(s_sfx_nsw_confirm.pcm); s_sfx_nsw_confirm.pcm = NULL;
+    free(s_sfx_nsw_tab.pcm);     s_sfx_nsw_tab.pcm = NULL;
+    free(s_sfx_nsw_back.pcm);    s_sfx_nsw_back.pcm = NULL;
     mpg123_exit();
 }
 void audio_set_sfx_enabled(bool enabled) {
     s_sfx_enabled = enabled;
 }
+static void apply_sfx_port_volume(void) {
+    if (s_sfx_port < 0) return;
+    int pct = s_sfx_vol_pct;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    int v = (pct * pct * SCE_AUDIO_VOLUME_0DB) / 10000;
+    if (v < 0) v = 0;
+    if (v > SCE_AUDIO_VOLUME_0DB) v = SCE_AUDIO_VOLUME_0DB;
+    int vols[2] = { v, v };
+    sceAudioOutSetVolume(s_sfx_port, SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH, vols);
+}
+void audio_set_theme_sfx_enabled(bool enabled) {
+    s_theme_sfx_enabled = enabled;
+}
+void audio_set_sfx_volume(int percent) {
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    s_sfx_vol_pct = percent;
+    apply_sfx_port_volume();
+}
 void audio_set_deck_mode(bool enabled) {
     s_deck_mode = enabled;
+}
+void audio_set_view_style(int view_style) {
+    s_view_style = view_style;
 }
 void audio_set_suspended(bool suspended) {
     s_suspended = suspended;
@@ -500,23 +564,72 @@ void audio_play_click(void) {
     uint64_t now = sys_get_time_ms();
     if (now >= s_last_click_ms && (now - s_last_click_ms) < 45ULL) return;
     s_last_click_ms = now;
-    const SfxClip *c = s_sfx_ps.pcm ? &s_sfx_ps : &s_sfx_click;
+    const SfxClip *c = NULL;
+    if (s_theme_sfx_enabled) {
+        switch (s_view_style) {
+            case VIEW_CARTRIDGE: c = NULL; break;
+            case VIEW_DECKISH:
+            case VIEW_FLIXISH:   c = s_sfx_deck_move.pcm ? &s_sfx_deck_move : NULL; break;
+            case VIEW_NSWISH:    c = s_sfx_nsw_move.pcm  ? &s_sfx_nsw_move  : NULL; break;
+            case VIEW_XISH:      c = s_sfx_xish_move.pcm ? &s_sfx_xish_move : NULL; break;
+            case VIEW_PSISH:
+            default:             c = s_sfx_ps_move.pcm   ? &s_sfx_ps_move   : NULL; break;
+        }
+    }
+    if (!c) c = s_sfx_ps.pcm ? &s_sfx_ps : &s_sfx_click;
     trigger_sfx(c, false);
 }
 void audio_play_ps_click(void) {
     s_last_click_ms = sys_get_time_ms();
-    const SfxClip *c = s_sfx_ps.pcm ? &s_sfx_ps : &s_sfx_click;
+    const SfxClip *c = NULL;
+    if (s_theme_sfx_enabled) {
+        if (s_view_style == VIEW_CARTRIDGE) {
+            c = NULL;
+        } else if (s_view_style == VIEW_NSWISH && s_sfx_nsw_confirm.pcm) {
+            c = &s_sfx_nsw_confirm;
+        } else if (s_view_style == VIEW_XISH && s_sfx_xish_confirm.pcm) {
+            c = &s_sfx_xish_confirm;
+        } else if (s_sfx_confirm.pcm) {
+            c = &s_sfx_confirm;
+        }
+    }
+    if (!c) c = s_sfx_ps.pcm ? &s_sfx_ps : &s_sfx_click;
     trigger_sfx(c, true);
 }
 void audio_play_deck_tab(void) {
+    if (s_theme_sfx_enabled && s_view_style == VIEW_NSWISH && s_sfx_nsw_tab.pcm) {
+        trigger_sfx(&s_sfx_nsw_tab, false);
+        return;
+    }
     audio_play_click();
 }
 void audio_play_deck_modal(bool open) {
-    (void)open;
+    if (s_theme_sfx_enabled && s_view_style == VIEW_NSWISH) {
+        const SfxClip *c = open ? (s_sfx_nsw_tab.pcm ? &s_sfx_nsw_tab : NULL)
+                                : (s_sfx_nsw_back.pcm ? &s_sfx_nsw_back : NULL);
+        if (c) { trigger_sfx(c, true); return; }
+    }
     audio_play_click();
 }
 void audio_play_deck_launch(void) {
     audio_play_ps_click();
+}
+void audio_wait_sfx_brief(unsigned int max_ms) {
+    if (!s_sfx_enabled || !s_running || s_suspended || max_ms == 0) return;
+    unsigned int elapsed = 0;
+    sys_sleep_ms(20);
+    elapsed += 20;
+    while (elapsed < max_ms && s_running && !s_suspended) {
+        bool busy = (s_sfx_q_r != s_sfx_q_w);
+        if (!busy) {
+            for (int i = 0; i < SFX_VOICES; i++) {
+                if (s_active_sfx[i].active) { busy = true; break; }
+            }
+        }
+        if (!busy) break;
+        sys_sleep_ms(15);
+        elapsed += 15;
+    }
 }
 void audio_play_cart_insert(void) {
     if (s_sfx_cart_insert.pcm) trigger_sfx(&s_sfx_cart_insert, true);

@@ -705,7 +705,8 @@ static void gnav(int count, int vis) {
 }
 static void gback(int parent) {
     if (parent == 0) cancel_game_size_check();
-    audio_play_click();
+    if (parent == 0) audio_play_deck_modal(false);
+    else audio_play_click();
     g_app.show_menu = parent;
     menus_game_reset(parent);
 }
@@ -1926,6 +1927,9 @@ static void open_crop_modal(const GameEntry *g, int initial_kind) {
     } else if (initial_kind == ART_CROP_CART) {
         initial_kind = ART_CROP_PORTRAIT;
     }
+    if (g_app.cfg.ps5ViewStyle == VIEW_PSISH && g_ui.grid_mode && initial_kind == ART_CROP_PORTRAIT) {
+        initial_kind = ART_CROP_SQUARE;
+    }
     if (initial_kind < 0 || initial_kind >= ART_CROP_COUNT) initial_kind = is_cart ? ART_CROP_CART : ART_CROP_PORTRAIT;
     for (int i = 0; i < ART_CROP_COUNT; i++) {
         config_art_crop_get(g, i, &s_crop_all[i]);
@@ -2512,7 +2516,10 @@ static void dk_det_update(GameEntry *g) {
             if (strcmp(tabname, "INFO") == 0) {
                 if (dy < 0) s_dk_zone = 1;
                 else if (dx > 0 && has_sz && s_dk_art_row == 0) s_dk_art_row = 1;
-                else if (dx < 0 && s_dk_art_row == 1) s_dk_art_row = 0;
+                else if (dx < 0) {
+                    if (s_dk_art_row == 1) s_dk_art_row = 0;
+                    else { s_dk_zone = 0; s_dk_act_col = 0; }
+                }
             } else {
                 int max_cr = cores_get_system_id_for_apptype(g->app_type) ? 2 : 1;
                 if (dy < 0) { if (s_dk_art_row > 0) s_dk_art_row--; else s_dk_zone = 1; }
@@ -2531,8 +2538,6 @@ static void dk_det_update(GameEntry *g) {
         } else if (s_dk_zone == 1) {
             s_dk_zone = 0;
             if (is_flix) s_dk_act_col = 1;
-        } else if (is_flix && s_dk_zone == 0 && s_dk_act_col == 0) {
-            s_dk_act_col = 1;
         }
         audio_play_click();
     } else if (input_repeated(SCE_CTRL_DOWN)) {
@@ -2571,7 +2576,7 @@ static void dk_det_update(GameEntry *g) {
         if (is_flix) {
             if (s_dk_zone == 0) {
                 if (lr < 0 && s_dk_act_col == 1) { s_dk_act_col = 0; audio_play_click(); }
-                else if (lr > 0 && s_dk_act_col == 0) { s_dk_act_col = 1; audio_play_click(); }
+                else if (lr > 0 && s_dk_act_col == 0) { s_dk_zone = 1; s_dk_tab = 0; audio_play_click(); }
                 else if (lr > 0 && s_dk_act_col == 1) { s_dk_zone = 1; s_dk_tab = 0; audio_play_click(); }
             } else if (s_dk_zone == 1) {
                 if (lr < 0) {
@@ -2580,7 +2585,7 @@ static void dk_det_update(GameEntry *g) {
                         s_dk_art_row = 0; s_dk_opt_row = 0;
                         audio_play_deck_tab();
                     } else {
-                        s_dk_zone = 0; s_dk_act_col = 1;
+                        s_dk_zone = 0; s_dk_act_col = 0;
                         audio_play_click();
                     }
                 } else if (s_dk_tab + 1 < nt) {
@@ -2591,7 +2596,10 @@ static void dk_det_update(GameEntry *g) {
             } else if (s_dk_zone == 2) {
                 if (strcmp(tabname, "INFO") == 0) {
                     if (lr > 0 && has_sz && s_dk_art_row == 0) { s_dk_art_row = 1; audio_play_click(); }
-                    else if (lr < 0 && s_dk_art_row == 1) { s_dk_art_row = 0; audio_play_click(); }
+                    else if (lr < 0) {
+                        if (s_dk_art_row == 1) { s_dk_art_row = 0; audio_play_click(); }
+                        else { s_dk_zone = 0; s_dk_act_col = 0; audio_play_click(); }
+                    }
                 } else if (strcmp(tabname, "ARTWORK") == 0) {
                     if (lr < 0 && (s_dk_art_row & 1) == 0) { s_dk_zone = 0; s_dk_act_col = 0; audio_play_click(); }
                     else { int alt = s_dk_art_row ^ 1; if (alt < 7) { s_dk_art_row = alt; audio_play_click(); } }
@@ -3664,6 +3672,9 @@ static void ps5_det_update(GameEntry *g) {
         } else if (s_ps_zone == 2 && strcmp(tabname, "INFO") == 0) {
             if (s_ps_tab_row == 1) {
                 s_ps_tab_row = 0;
+                audio_play_click();
+            } else {
+                s_ps_zone = 0;
                 audio_play_click();
             }
         } else if (s_ps_zone == 2 || s_ps_zone == 3) {
